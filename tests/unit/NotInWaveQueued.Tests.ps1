@@ -176,7 +176,11 @@ Describe 'Set-VmfWavePlan refuses a wave named as the product names no wave' {
     It 'says the same names as the wave editor' {
         $page = Get-Content (Join-Path $script:repoRoot 'src' 'dashboard' 'waves.js') -Raw
         $page | Should -Match "const RESERVED_WAVE_NAMES = \['unscheduled', 'unplanned'\];"
-        $src = Get-Content (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Public' 'Set-VmfWavePlan.ps1') -Raw
-        $src | Should -Match "\`$name -cne 'unscheduled' -and \`$name -in @\('unscheduled', 'unplanned'\)"
+        # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: rewritten. The save's names now
+        # come from the engine's one list, which the start, the acceptance,
+        # the approval, the schedule and the approval gate also ask; the tests
+        # above run the save's refusals. This read the save's own copy.
+        $engine = InModuleScope VmMigrationFactory { $script:VmfReservedWaveNames }
+        "['$(@($engine) -join "', '")']" | Should -Be "['unscheduled', 'unplanned']"
     }
 }

@@ -67,7 +67,53 @@ BeforeAll {
         $null = New-RtCommit $seed 'one'
         $main = New-RtCommit $seed 'two' -Push
         git clone -q $bare $work 2>$null
-        [pscustomobject]@{ Root = $root; Bare = $bare; Seed = $seed; Work = $work; Main = $main }
+        $export = New-RtExportStandIn -Root $root -Bare $bare
+        [pscustomobject]@{ Root = $root; Bare = $bare; Seed = $seed; Work = $work; Main = $main; Export = $export; ExportLog = (Join-Path $root 'export-calls.txt'); ExportMode = (Join-Path $root 'export-mode.txt') }
+    }
+
+    # RELEASE-EXPORT-FIRST-1: a stand-in for tools/Export-VmfPublicRelease.ps1.
+    # It takes the parameters the real tool takes, writes one line per call
+    # (the arguments, and the refs of the remote at that moment, so a test can
+    # see that nothing was pushed or tagged yet), and writes the report the
+    # real tool writes beside OutDir. export-mode.txt in the fixture picks how
+    # it answers: pass (no file), refuse, wrong-version, no-ready, not-passed,
+    # wrong-sha, no-report or throw.
+    function script:New-RtExportStandIn([string]$Root, [string]$Bare) {
+        $file = Join-Path $Root 'Export-StandIn.ps1'
+        $body = @'
+param([Parameter(Mandatory)][string]$Ref, [Parameter(Mandatory)][string]$OutDir, [string]$PreviousExport, [switch]$SkipSuite, [switch]$AllowNoReadyGate, [string]$RepoRoot)
+$fixture = '__ROOT__'
+$refs = @(git -C '__BARE__' for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags) -join ','
+$line = [ordered]@{ Ref = $Ref; SkipSuite = [bool]$SkipSuite; AllowNoReadyGate = [bool]$AllowNoReadyGate; Previous = [bool]$PreviousExport; RepoRoot = $RepoRoot; OutDirEmpty = -not (Test-Path -LiteralPath $OutDir); Refs = $refs }
+Add-Content -LiteralPath (Join-Path $fixture 'export-calls.txt') -Value ($line | ConvertTo-Json -Compress)
+$modeFile = Join-Path $fixture 'export-mode.txt'
+$mode = if (Test-Path -LiteralPath $modeFile) { (Get-Content -LiteralPath $modeFile -Raw).Trim() } else { 'pass' }
+if ($mode -eq 'throw') { throw 'the stand-in export threw' }
+$sha = (git -C $RepoRoot rev-parse "$Ref^{commit}")
+$psd = (git -C $RepoRoot show "${sha}:src/VmMigrationFactory/VmMigrationFactory.psd1") -join "`n"
+$version = [regex]::Match($psd, "ModuleVersion = '([^']+)'").Groups[1].Value
+$report = [ordered]@{ ref = $Ref; sha = $sha; moduleVersion = $version; readyGate = 'passed'; suite = 'skipped'; findings = @(); passed = $true }
+$code = 0
+switch ($mode) {
+    'refuse' { $report.passed = $false; $report.findings = @("code.ps1: code 'notes/plan.md' points at 'notes/', which the export leaves out"); $code = 1 }
+    'wrong-version' { $report.moduleVersion = '9.9.9' }
+    'no-ready' { $report.readyGate = 'missing (allowed by -AllowNoReadyGate)' }
+    'not-passed' { $report.passed = $false }
+    'wrong-sha' { $report.sha = '0000000000000000000000000000000000000000' }
+}
+$null = New-Item -ItemType Directory -Force -Path $OutDir
+if ($mode -ne 'no-report') {
+    [System.IO.File]::WriteAllText((Join-Path (Split-Path $OutDir -Parent) 'export-report.json'), ($report | ConvertTo-Json))
+}
+exit $code
+'@
+        Set-Content -LiteralPath $file -Encoding utf8NoBOM -Value $body.Replace('__ROOT__', $Root).Replace('__BARE__', $Bare)
+        $file
+    }
+
+    function script:Get-RtExportCalls($Fx) {
+        if (-not (Test-Path -LiteralPath $Fx.ExportLog)) { return @() }
+        @(Get-Content -LiteralPath $Fx.ExportLog | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
     }
 
     # A stand-in GitHub. -Ci maps a commit to the state of its CI run:
@@ -102,13 +148,14 @@ BeforeAll {
 
     # Runs the tool in the release job's own checkout, with the git identity
     # a runner has, and every variable put back after.
-    function script:Invoke-RtTool($Fx, $GitHub, [string]$Version = '1.1.0', [string]$RepoRoot) {
+    function script:Invoke-RtTool($Fx, $GitHub, [string]$Version = '1.1.0', [string]$RepoRoot, [string]$ExportScript) {
         if (-not $RepoRoot) { $RepoRoot = $Fx.Work }
+        if (-not $ExportScript) { $ExportScript = $Fx.Export }
         $vars = @{ GIT_AUTHOR_NAME = 'github-actions[bot]'; GIT_AUTHOR_EMAIL = 'bot@example.com'; GIT_COMMITTER_NAME = 'github-actions[bot]'; GIT_COMMITTER_EMAIL = 'bot@example.com' }
         $before = @{}
         foreach ($k in $vars.Keys) { $before[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item -LiteralPath "env:$k" -Value $vars[$k] }
         $err = $null; $result = $null
-        try { $result = & $script:tool -Version $Version -Repository 'contoso/repo' -Token 'fake' -RepoRoot $RepoRoot -NewReleaseScript (Join-Path $RepoRoot 'tools' 'New-VmfRelease.ps1') -Rest $GitHub.Rest 6>$null 3>$null }
+        try { $result = & $script:tool -Version $Version -Repository 'contoso/repo' -Token 'fake' -RepoRoot $RepoRoot -NewReleaseScript (Join-Path $RepoRoot 'tools' 'New-VmfRelease.ps1') -ExportScript $ExportScript -Rest $GitHub.Rest 6>$null 3>$null }
         catch { $err = $_ }
         finally {
             foreach ($k in $vars.Keys) {
@@ -264,7 +311,7 @@ Describe 'RELEASE-FLOW-RESTORE-1: the release checks CI on the head of main, com
         $names = 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'
         $before = @{}; foreach ($k in $names) { $before[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item -LiteralPath "env:$k" -Value 'b@example.com' }
         try {
-            { & $script:tool -Version '1.1.0' -Repository 'contoso/repo' -Token 'fake' -RepoRoot $work -NewReleaseScript $broken -Rest (New-RtGitHub -Ci @{ $fx.Main = 'success' }).Rest 6>$null 3>$null } |
+            { & $script:tool -Version '1.1.0' -Repository 'contoso/repo' -Token 'fake' -RepoRoot $work -NewReleaseScript $broken -ExportScript $fx.Export -Rest (New-RtGitHub -Ci @{ $fx.Main = 'success' }).Rest 6>$null 3>$null } |
                 Should -Throw '*not one commit of the version on top of main*'
         }
         finally {
@@ -429,6 +476,143 @@ Describe 'RELEASE-FLOW-RESTORE-1: pressing Release again finishes a run that sto
         $refs = Get-RtRefs $fx
         $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' })
         "$($r.Error)" | Should -Match 'main does not hold'
+        Get-RtRefs $fx | Should -Be $refs
+    }
+}
+
+Describe 'RELEASE-EXPORT-FIRST-1: the release checks the public export of the commit it will tag, before it pushes or tags anything' {
+
+    # On 1.0.0 and on 1.1.0 the public send refused the export after the
+    # version commit, the tag and the private release were made, and a person
+    # deleted them and made them again. The public send exports the tag with
+    # -SkipSuite (PUBLIC-RELEASE-SKIP-SUITE-1); the release now runs the same
+    # export, with the same settings, on the same commit, before its push.
+
+    BeforeEach { Mock Start-Sleep { } }
+
+    It 'the normal press: one export of the version commit, on top of the commit CI passed on, before the push and the tag, with -SkipSuite and the public-ready check' {
+        $fx = New-RtFixture
+        $refsBefore = (Get-RtRefs $fx) -join ','
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' })
+        $r.Error | Should -BeNullOrEmpty -Because "$($r.Error)"
+        $calls = @(Get-RtExportCalls $fx)
+        $calls.Count | Should -Be 1
+        $calls[0].Ref | Should -Be $r.Result.Sha -Because 'the export reads the commit the tag goes on, with the version in it'
+        git -C $fx.Work rev-parse "$($calls[0].Ref)~1" | Should -Be $r.Result.CheckedSha -Because 'the exported commit is one version commit on the commit CI passed on'
+        $r.Result.CheckedSha | Should -Be $fx.Main
+        (git -C $fx.Work show "$($calls[0].Ref):README.md") -join "`n" | Should -Match ([regex]::Escape('Version **1.1.0**'))
+        $calls[0].SkipSuite | Should -BeTrue -Because 'CI result on that commit proved the suite (RELEASE-NO-SECOND-SUITE-1)'
+        $calls[0].AllowNoReadyGate | Should -BeFalse -Because 'the public-ready check always runs, as in the public send'
+        $calls[0].RepoRoot | Should -Be $fx.Work
+        $calls[0].OutDirEmpty | Should -BeTrue -Because 'the export needs a folder that is not there yet'
+        $calls[0].Refs | Should -Be $refsBefore -Because 'when the export ran, nothing was pushed or tagged'
+        git -C $fx.Bare rev-parse 'refs/tags/v1.1.0^{commit}' | Should -Be $r.Result.Sha
+    }
+
+    It 'REFUSES when the export <Mode>: nothing pushed, nothing tagged, and the run says so' -ForEach @(
+        @{ Mode = 'refuse'; Said = 'did not pass its checks' }
+        @{ Mode = 'throw'; Said = 'stand-in export threw' }
+        @{ Mode = 'wrong-version'; Said = "module version '9\.9\.9'" }
+        @{ Mode = 'no-ready'; Said = 'public-ready check' }
+        @{ Mode = 'not-passed'; Said = 'does not say that it passed' }
+        @{ Mode = 'wrong-sha'; Said = 'names the commit 0000000000000000000000000000000000000000' }
+        @{ Mode = 'no-report' ; Said = 'no export-report\.json' }
+    ) {
+        $fx = New-RtFixture
+        Set-Content -LiteralPath $fx.ExportMode -Value $Mode
+        $refs = Get-RtRefs $fx
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' })
+        "$($r.Error)" | Should -Match $Said
+        "$($r.Error)" | Should -Match 'Nothing was pushed, tagged or released'
+        @(Get-RtExportCalls $fx).Count | Should -Be 1
+        Get-RtRefs $fx | Should -Be $refs
+    }
+
+    It 'a refused export names what the export found' {
+        $fx = New-RtFixture
+        Set-Content -LiteralPath $fx.ExportMode -Value 'refuse'
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' })
+        "$($r.Error)" | Should -Match ([regex]::Escape("points at 'notes/'"))
+    }
+
+    It 'the export runs after the CI check: a refused CI check exports nothing' {
+        $fx = New-RtFixture
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'failure' })
+        "$($r.Error)" | Should -Match "ended 'failure'"
+        @(Get-RtExportCalls $fx).Count | Should -Be 0
+    }
+
+    It 'main already states the version: the export reads the head of main before the tag, and a refusal tags nothing' {
+        $fx = New-RtFixture
+        Set-RtVersion $fx.Seed '1.1.0'
+        $versionCommit = New-RtCommit $fx.Seed 'Release v1.1.0' -Push
+        git -C $fx.Work pull -q 2>$null
+        Set-Content -LiteralPath $fx.ExportMode -Value 'refuse'
+        $refs = Get-RtRefs $fx
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' })
+        "$($r.Error)" | Should -Match 'Nothing was pushed, tagged or released'
+        @(Get-RtExportCalls $fx)[0].Ref | Should -Be $versionCommit
+        Get-RtRefs $fx | Should -Be $refs
+        Remove-Item -LiteralPath $fx.ExportMode
+        $ok = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' })
+        $ok.Error | Should -BeNullOrEmpty -Because "$($ok.Error)"
+        @(Get-RtExportCalls $fx)[1].Refs | Should -Not -Match 'refs/tags/' -Because 'the export ran before the tag'
+        git -C $fx.Bare rev-parse 'refs/tags/v1.1.0^{commit}' | Should -Be $versionCommit
+    }
+
+    It 'the tag is already there: the export reads the tagged commit, and a refusal stops the run before the release' {
+        $fx = New-RtFixture
+        $first = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' })
+        $first.Error | Should -BeNullOrEmpty -Because "$($first.Error)"
+        $again = Join-Path $fx.Root 'again'
+        git clone -q $fx.Bare $again 2>$null
+        Set-Content -LiteralPath $fx.ExportMode -Value 'refuse'
+        $refs = Get-RtRefs $fx
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Main = 'success' }) -RepoRoot $again
+        "$($r.Error)" | Should -Match 'did not pass its checks'
+        $r.Result | Should -BeNullOrEmpty -Because 'the run stops, so the publish step never runs'
+        @(Get-RtExportCalls $fx)[1].Ref | Should -Be $first.Result.Sha
+        Get-RtRefs $fx | Should -Be $refs
+    }
+}
+
+Describe 'RELEASE-EXPORT-FIRST-1: with the real export, a planted left-out reference stops the release before its tag' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Export-VmfPublicRelease.ps1'))) {
+
+    # The real tools/Export-VmfPublicRelease.ps1 against a small repository
+    # with its own export list. The public repository does not hold the export
+    # tool, so this skips there.
+
+    BeforeAll {
+        $script:realExport = Join-Path $script:repoRoot 'tools' 'Export-VmfPublicRelease.ps1'
+        function script:New-RtExportFixture([string]$Code) {
+            $fx = New-RtFixture
+            $null = New-Item -ItemType Directory -Path (Join-Path $fx.Seed 'notes')
+            Set-Content -LiteralPath (Join-Path $fx.Seed 'notes' 'plan.md') -Value '# a file the export leaves out'
+            Set-Content -LiteralPath (Join-Path $fx.Seed 'tools' 'public-export.json') -Value '{ "include": ["README.md", "code.ps1", "src/", "tools/"] }'
+            Set-Content -LiteralPath (Join-Path $fx.Seed 'tools' 'Test-VmfPublicReady.ps1') -Value "param([string]`$Root)`nexit 0"
+            Set-Content -LiteralPath (Join-Path $fx.Seed 'code.ps1') -Value $Code
+            $head = New-RtCommit $fx.Seed 'the export list' -Push
+            git -C $fx.Work pull -q 2>$null
+            $fx | Add-Member -NotePropertyName Head -NotePropertyValue $head -PassThru
+        }
+    }
+
+    BeforeEach { Mock Start-Sleep { } }
+
+    It 'a clean tree: the real export passes, and the version commit is pushed and tagged' {
+        $fx = New-RtExportFixture "Write-Output 'the product'"
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Head = 'success' }) -ExportScript $script:realExport
+        $r.Error | Should -BeNullOrEmpty -Because "$($r.Error)"
+        git -C $fx.Bare rev-parse 'refs/tags/v1.1.0^{commit}' | Should -Be $r.Result.Sha
+    }
+
+    It 'a shipped file that reads a left-out path: the real export refuses, and nothing is pushed or tagged' {
+        $fx = New-RtExportFixture "Get-Content (Join-Path `$PSScriptRoot 'notes/plan.md')"
+        $refs = Get-RtRefs $fx
+        $r = Invoke-RtTool $fx (New-RtGitHub -Ci @{ $fx.Head = 'success' }) -ExportScript $script:realExport
+        "$($r.Error)" | Should -Match 'did not pass its checks'
+        "$($r.Error)" | Should -Match ([regex]::Escape("points at 'notes/'"))
+        "$($r.Error)" | Should -Match 'Nothing was pushed, tagged or released'
         Get-RtRefs $fx | Should -Be $refs
     }
 }

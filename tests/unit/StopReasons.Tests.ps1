@@ -441,9 +441,12 @@ Describe 'RETRY-1: where a retry re-enters' {
     }
 
     It 'only a failed validation re-validates - the conversion already succeeded' {
+        # RETRY-STALE-FAILURE-1: the stop must also say the machine is changed
+        # (on its new size). A stop that does not say so is unknown, and unknown
+        # is Checking - the fixture below holds that case.
         InModuleScope VmMigrationFactory { Get-VmfRetryEntryState -Document ([pscustomobject]@{
             state = 'FAILED_NEEDS_ATTENTION'
-            history = @([pscustomobject]@{ outcome = 'fail'; reasonCode = 'validationFailedAfterConversion' })
+            history = @([pscustomobject]@{ outcome = 'fail'; reasonCode = 'validationFailedAfterConversion'; machineState = 'changed' })
         }) } | Should -Be 'VALIDATING'
     }
 
@@ -467,6 +470,37 @@ Describe 'RETRY-1: where a retry re-enters' {
             }) | Should -Be 'PRECHECK'
         }
     }
+}
+
+Describe 'RETRY-STALE-FAILURE-1: a retry repeats Verifying only for a failure of this attempt' {
+    # MOVE-1 of CODE-AUDIT-1: the rule took the newest failed entry of ANY
+    # attempt. A machine whose earlier attempt failed Verifying and rolled back,
+    # and whose next attempt stopped untouched with a returned stop (outcome
+    # ok), went to Verifying - and the failed Verifying rolled back a machine
+    # that never moved. The cases are shared with the run page
+    # (tests/js/retry-entry-state.test.js).
+    BeforeAll {
+        $script:entryCases = (Get-Content (Join-Path $PSScriptRoot '..' 'fixtures' 'retry-entry-state.json') -Raw |
+            ConvertFrom-Json -Depth 20).cases
+    }
+
+    It 'the fixture loaded, with both answers in it' {
+        @($script:entryCases).Count | Should -BeGreaterOrEqual 12
+        @($script:entryCases | Where-Object { $_.returnTo -eq 'VALIDATING' }).Count | Should -BeGreaterOrEqual 2
+        @($script:entryCases | Where-Object { $_.returnTo -eq 'PRECHECK' }).Count | Should -BeGreaterOrEqual 10
+    }
+
+    It 'every case: the engine gives the entry state the fixture says' {
+        $asked = 0
+        foreach ($c in @($script:entryCases)) {
+            $got = InModuleScope VmMigrationFactory -Parameters @{ d = $c.doc } { param($d) Get-VmfRetryEntryState -Document $d }
+            $got | Should -Be ([string]$c.returnTo) -Because $c.why
+            $asked++
+        }
+        $asked | Should -Be @($script:entryCases).Count
+    }
+    # Resolve-VmfDecision, the one caller, is driven with these histories in
+    # tests/unit/RetryGate.Tests.ps1.
 }
 
 Describe 'RETRY-1: the state document records the code' {
@@ -519,7 +553,7 @@ Describe 'RETRY-1: the state document records the code' {
         $stateDoc | Should -Match 'schemaVersion = \$script:VmfStateDocSchemaVersion'
         $written = @([regex]::Matches($store, '\$script:VmfStateDocSchemaVersion = (\d+)') | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique)
         @($written).Count | Should -Be 1 -Because 'the state document must be written at one version, not two'
-        $schema.properties.schemaVersion.const | Should -Be $written[0]
+        @($schema.properties.schemaVersion.enum)[-1] | Should -Be $written[0]
         $schema.properties.history.items.properties.reasonCode.description | Should -Match 'stop-reasons'
         @($schema.properties.history.items.properties.machineState.enum) |
             Should -Be @('untouched', 'restored', 'changed')

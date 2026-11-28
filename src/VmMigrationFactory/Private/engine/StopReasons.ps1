@@ -155,16 +155,61 @@ function Get-VmfRetryEntryState {
 
         PRECHECK is the safe default in every ambiguous case, because it
         cannot skip a check.
+
+        RETRY-STALE-FAILURE-1 (MOVE-1 of CODE-AUDIT-1): the failed Verifying
+        must be the stop of THIS attempt, and must say it left the machine on
+        its new size. The rule took the newest failed entry of ANY attempt, and
+        a stop a step returns is written with outcome ok - so a machine whose
+        earlier attempt failed Verifying and rolled back, and whose next
+        attempt stopped untouched, went to Verifying. Verifying failed on the
+        original size, and the rollback deallocated the machine and swapped its
+        disks to a copy taken days before. So:
+          - the attempt starts at the last history entry at PRECHECK (the
+            start of the first attempt, and every retry from Checking);
+          - its stop is the newest entry of that attempt that has a reason
+            code or a machine state;
+          - only a stop validationFailedAfterConversion with machine state
+            changed repeats Verifying, and only when no restore came after it.
+        The run page asks the same rule (retryEntryState in migrations.js);
+        both are held to tests/fixtures/retry-entry-state.json.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][object]$Document)
 
-    if ($Document.state -ne 'FAILED_NEEDS_ATTENTION') { return 'PRECHECK' }
+    $f = { param($o, $n) Get-VmfRecordField -Object $o -Name $n }
+    if ([string](& $f $Document 'state') -ne 'FAILED_NEEDS_ATTENTION') { return 'PRECHECK' }
 
-    $last = @($Document.history) | Where-Object { $_.outcome -eq 'fail' } | Select-Object -Last 1
-    if ($last -and [string]$last.reasonCode -eq 'validationFailedAfterConversion') { return 'VALIDATING' }
-    'PRECHECK'
+    $history = @(@(& $f $Document 'history') | Where-Object { $null -ne $_ })
+    $start = 0
+    for ($i = $history.Count - 1; $i -ge 0; $i--) {
+        if ([string](& $f $history[$i] 'state') -eq 'PRECHECK') { $start = $i + 1; break }
+    }
+    $stop = $null
+    for ($i = $history.Count - 1; $i -ge $start; $i--) {
+        if ([string](& $f $history[$i] 'reasonCode') -or [string](& $f $history[$i] 'machineState')) { $stop = $history[$i]; break }
+    }
+    if (-not $stop -or [string](& $f $stop 'reasonCode') -ne 'validationFailedAfterConversion' -or
+        [string](& $f $stop 'machineState') -ne 'changed') { return 'PRECHECK' }
+
+    # A restore after the stop put the machine back: it is not on the size the
+    # failed Verifying checked. A time that cannot be read is no proof that the
+    # restore came first.
+    $restoredUtc = & $f (& $f $Document 'restore') 'restoredUtc'
+    if ($null -ne $restoredUtc -and [string]$restoredUtc) {
+        $utc = {
+            param($v)
+            if ($v -is [datetime]) { return $v.ToUniversalTime() }
+            $parsed = [datetime]::MinValue
+            if ($v -and [datetime]::TryParse([string]$v, [Globalization.CultureInfo]::InvariantCulture,
+                    [Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$parsed)) { return $parsed }
+            $null
+        }
+        $restoredAt = & $utc $restoredUtc
+        $stoppedAt = & $utc (& $f $stop 'tsUtc')
+        if ($null -eq $restoredAt -or $null -eq $stoppedAt -or $restoredAt -ge $stoppedAt) { return 'PRECHECK' }
+    }
+    'VALIDATING'
 }
 
 function Get-VmfWaitingDecisionStop {

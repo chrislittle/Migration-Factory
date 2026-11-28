@@ -124,7 +124,7 @@ Describe 'OLD-VERSION-READERS-REMOVE-1: the contracts hold no shape of an earlie
 
     It 'captures no SQL virtual machine resource or data collection rule association for a rebuild (vm-state v42)' {
         $s = OvrSchema 'vm-state.schema.json'
-        $s.properties.schemaVersion.const | Should -Be 51
+        $s.properties.schemaVersion.enum | Should -Be @(51, 52)
         $s.properties.captured.properties.Keys | Should -Not -Contain 'sqlVirtualMachine'
         $s.properties.captured.properties.Keys | Should -Not -Contain 'dataCollectionRuleAssociations'
         (Get-VmfCodeOnly -Path (Join-Path $script:moduleRoot 'Private' 'engine' 'StateMachine.ps1')) |

@@ -140,12 +140,15 @@ function Get-VmfResumeLeaseHold {
             of a machine in that set. A worker hold that no entry places names
             no wave (''). Every hold that is not a restore is a wave worker's
             (schemas/lease.schema.json).
-          - only a restore ('restore:<operation id>'): HoldBy 'restore'.
+          - only a restore, or another job that holds a machine as a restore
+            does ('<kind>:<operation id>', Test-VmfPutBackLeaseHolder): HoldBy 'restore'.
         A wave worker is named before a restore, and of several waves the
         first by name, so the cause does not change from pass to pass while
         the holds stay.
     .OUTPUTS
-        @{ HoldBy = 'wave' | 'restore'; HoldWave = <wave or ''> } or $null.
+        @{ HoldBy = 'wave' | 'restore'; HoldWave = <wave or ''> } or $null. A
+        'restore' hold also gives HoldAction, the action of the job that holds
+        the machine (HOLD-WAIT-JOB-WORDS-1).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -171,8 +174,11 @@ function Get-VmfResumeLeaseHold {
     }
     $workerWaves = [System.Collections.Generic.List[string]]::new()
     $restore = $false
+    # HOLD-WAIT-JOB-WORDS-1: the kinds of the put-back holds, to name the job.
+    $putBackKinds = [System.Collections.Generic.List[string]]::new()
     foreach ($lease in @($Leases | Where-Object { $_ })) {
-        if ([string]$lease.workerId -like 'restore:*') { $restore = $true; continue }
+        # PUTBACK-BUSY-WORDS-1: every job that holds a machine as a restore does.
+        if (Test-VmfPutBackLeaseHolder -WorkerId ([string]$lease.workerId)) { $restore = $true; $putBackKinds.Add((Get-VmfPutBackHolderKind -WorkerId ([string]$lease.workerId))); continue }
         $w = & $waveOfLease $lease
         if ($w -ieq $Wave) { return $null }
         $workerWaves.Add($w)
@@ -181,7 +187,12 @@ function Get-VmfResumeLeaseHold {
         $named = @($workerWaves | Where-Object { $_ } | Sort-Object -Unique)
         return @{ HoldBy = 'wave'; HoldWave = $(if ($named.Count) { [string]$named[0] } else { '' }) }
     }
-    if ($restore) { return @{ HoldBy = 'restore'; HoldWave = '' } }
+    if ($restore) {
+        # HOLD-WAIT-JOB-WORDS-1: of several, the first by the order of the
+        # actions, so the cause does not change from pass to pass.
+        $kind = @($script:VmfPutBackHolderActions.Keys | Where-Object { $_ -in $putBackKinds }) | Select-Object -First 1
+        return @{ HoldBy = 'restore'; HoldWave = ''; HoldAction = [string]$script:VmfPutBackHolderActions[$kind] }
+    }
     $null
 }
 
@@ -221,7 +232,7 @@ function Write-VmfResumeHoldLine {
         start line says 'resumed', so the cause is said again when it comes
         back. A line that cannot be written is said again on the next pass.
     .PARAMETER Hold
-        @{ HoldBy = 'wave' | 'restore' | 'gate'; HoldWave; Gate; Reason }.
+        @{ HoldBy = 'wave' | 'restore' | 'gate'; HoldWave; Gate; Reason; HoldAction }.
         For 'gate', Gate is the start gate's code and Reason its words
         (New-VmfStartGateRefusal).
     .PARAMETER Events
@@ -243,12 +254,15 @@ function Write-VmfResumeHoldLine {
     $holdWave = [string]$Hold.HoldWave
     $gate = [string]$Hold.Gate
     $reason = [string]$Hold.Reason
+    # HOLD-WAIT-JOB-WORDS-1: the job of a 'restore' hold. A restore, or no
+    # action given, keeps the restore words.
+    $action = if ($by -eq 'restore' -and [string]$Hold.HoldAction -and [string]$Hold.HoldAction -ne [string]$script:VmfPutBackHolderActions['restore']) { [string]$Hold.HoldAction } else { '' }
     if ($null -eq $Events) { $Events = @(Read-VmfEvents -RunPath $RunPath -Step 'resume') }
     $last = @($Events | Where-Object {
             $_ -and [string]$_.step -eq 'resume' -and $_.PSObject.Properties['wave'] -and [string]$_.wave -ieq $Wave -and
             $_.PSObject.Properties['code'] -and [string]$_.code -in @('held', 'resumed') }) | Select-Object -Last 1
     if ($last -and [string]$last.code -eq 'held' -and [string]$last.holdBy -eq $by -and [string]$last.holdWave -eq $holdWave -and
-        [string]$last.gate -eq $gate -and [string]$last.reason -eq $reason) {
+        [string]$last.gate -eq $gate -and [string]$last.reason -eq $reason -and [string]$last.holdAction -eq $action) {
         $sinceUtc = ConvertTo-VmfResumeHoldUtc $Since
         $lastUtc = ConvertTo-VmfResumeHoldUtc $last.tsUtc
         if (-not $sinceUtc -or ($lastUtc -and $lastUtc -ge $sinceUtc)) { return $false }
@@ -258,12 +272,15 @@ function Write-VmfResumeHoldLine {
             if ($holdWave) { "A machine in wave $Wave waits for wave $holdWave to finish. Then the service starts wave $Wave again." }
             else { "A machine in wave $Wave waits for a running wave to finish. Then the service starts wave $Wave again." }
         }
-        'restore' { "A machine in wave $Wave waits for a restore to finish. Then the service starts wave $Wave again." }
+        'restore' {
+            if ($action) { "A machine in wave $Wave waits for the job of $action to finish. Then the service starts wave $Wave again." }
+            else { "A machine in wave $Wave waits for a restore to finish. Then the service starts wave $Wave again." }
+        }
         'gate' { "A machine in wave $Wave waits, because wave $Wave cannot start yet. $reason" }
         default { throw "Write-VmfResumeHoldLine: unknown cause '$by'." }
     }
     $lost = $null
     Write-VmfStepLine -RunPath $RunPath -Step 'resume' -Outcome info -Detail $detail -WarningVariable lost -Data @{
-        wave = $Wave; code = 'held'; holdBy = $by; holdWave = $holdWave; gate = $gate; reason = $reason }
+        wave = $Wave; code = 'held'; holdBy = $by; holdWave = $holdWave; gate = $gate; reason = $reason; holdAction = $action }
     -not $lost
 }

@@ -325,7 +325,7 @@ function Request-VmfQuota {
         # not turn requests Azure took into a failed operation. The page then
         # waits out its window and says the activity log shows each request.
         Write-VmfStepLine -RunPath $OutPath -Step 'quotaResult' -Outcome $(if ($filed -eq $out.Count) { 'ok' } else { 'warn' }) `
-            -Detail "The engine filed $filed of $($out.Count) quota increase requests." `
+            -Detail "The product filed $filed of $($out.Count) quota increase requests." `
             -Data @{ requests = $rows }
         # QUOTA-REQUEST-POLL-1: then the answer of Azure to each filed request.
         # A 202 continues without us, and nothing read it again, so the page

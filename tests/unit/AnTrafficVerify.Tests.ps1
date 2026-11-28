@@ -31,6 +31,7 @@ BeforeAll {
     Block-VmfAzureCalls -TestFile $PSCommandPath
     . (Join-Path $PSScriptRoot '_TempWork.ps1')
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+    . (Join-Path $PSScriptRoot '_TestBash.ps1')
 
     $script:vmId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-lab/providers/Microsoft.Compute/virtualMachines/vm-antraffic'
     $script:work = New-VmfTestTemp -Prefix 'antraffic'
@@ -274,10 +275,15 @@ Describe 'AN-TRAFFIC-VERIFY-1: the Linux script reads the counters after traffic
             @(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Git' 'bin' 'bash.exe' }) |
             Where-Object { $_ -and (Test-Path $_) -and $_ -notmatch 'WindowsApps|System32' }) | Select-Object -First 1
         # Git Bash on Windows takes /c/... paths; a Linux bash takes the path as it is.
-        $script:hasCygpath = [bool](& $script:bash -c 'command -v cygpath' | Out-String).Trim()
+        # AN-TRAFFIC-VERIFY-FLAKY-1: never the path cygpath gives. The case
+        # folder is under the temp folder, so cygpath gave /tmp/<rest>, and Git's
+        # bash mounts /tmp on the temp folder of the first of its processes that
+        # is alive. In the suite each group has its own temp folder: the script
+        # run that started while another group's bash was alive read /tmp in
+        # that group's folder, found no stand-ins and no interfaces, and said
+        # "unknown". /c/<rest> goes through no mount.
         function script:ConvertTo-AtvUnix([string]$PathText) {
-            if ($script:hasCygpath) { return (& $script:bash -c "cygpath -u '$PathText'" | Out-String).Trim() }
-            $PathText
+            ConvertTo-VmfTestBashPath -Path $PathText -Kind $(if ($IsWindows) { 'git' } else { 'native' })
         }
         function script:Invoke-AtvLinux {
             # Interfaces: name -> @{ driver; state; stats = @(before, after) or a single text }.

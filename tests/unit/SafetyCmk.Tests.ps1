@@ -361,7 +361,7 @@ Describe 'SAFETY-CMK-1: PRECHECK records the key of every disk' {
             $doc.captured.vmConfig.osDisk.diskEncryptionSetId | Should -Be $script:desCmk
             @($doc.captured.vmConfig.dataDisks)[0].encryptionType | Should -Be $script:dbl
             $doc.captured.original.vmConfig.osDisk.diskEncryptionSetId | Should -Be $script:desCmk -Because 'the first capture keeps it too'
-            $doc.schemaVersion | Should -Be 51   # v21 added the encryption; ROLLBACK-DISKS-FIRST-1 took v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
+            $doc.schemaVersion | Should -Be 52   # v21 added the encryption; ROLLBACK-DISKS-FIRST-1 took v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
             # NIC-JOIN-1's way: each set is asked about at its OWN scope.
             @($global:cmkScopes) | Should -Contain $script:desCmk
             @($global:cmkScopes) | Should -Contain $script:desDbl
@@ -717,13 +717,13 @@ Describe 'SAFETY-CMK-1: Restore this machine, and a rebuild when the machine is 
 Describe 'SAFETY-CMK-1: the contract, v21' {
     It 'the store writes the current version (v23 since RECOVER-ALL-DISKS-1), and the sample shows a customer-managed key, double encryption and a platform key' {
         $schema = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
         @($schema.'$defs'.diskEncryptionType.enum) | Should -Be @('EncryptionAtRestWithPlatformKey', 'EncryptionAtRestWithCustomerKey', 'EncryptionAtRestWithPlatformAndCustomerKeys')
         $known = InModuleScope VmMigrationFactory { @($script:VmfDiskEncryptionTypes.Keys) }
         @($known) | Should -Be @($schema.'$defs'.diskEncryptionType.enum) -Because 'the engine and the contract know the same types'
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw | ConvertFrom-Json
-        $sample.schemaVersion | Should -Be 51
+        $sample.schemaVersion | Should -Be 52
         $sample.captured.vmConfig.osDisk.encryptionType | Should -Be 'EncryptionAtRestWithCustomerKey'
         @($sample.captured.vmConfig.dataDisks.encryptionType) | Should -Contain 'EncryptionAtRestWithPlatformAndCustomerKeys'
         @($sample.captured.vmConfig.dataDisks.encryptionType) | Should -Contain 'EncryptionAtRestWithPlatformKey'

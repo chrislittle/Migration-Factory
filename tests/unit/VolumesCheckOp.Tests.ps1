@@ -64,7 +64,7 @@ Describe 'VOLUMES-RESTORE-MIGRATED-1: the service starts checkvolumes for one ma
     It 'is refused while another job of the machine runs, while a hold stands on it, and with the engine''s own refusal' {
         $global:vckAsked = $null
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { $global:vckAsked = @($Operation); $VmId -eq $script:vmId }
-        { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'checkvolumes' -RunId 'run-x' -VmId $script:vmId } | Should -Throw '400: The engine works on this machine now*'
+        { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'checkvolumes' -RunId 'run-x' -VmId $script:vmId } | Should -Throw '400: The product runs * on *. Wait until that job ends, then try again.'
         foreach ($o in 'restore', 'finish', 'deleteearlier', 'deletemade', 'checkvolumes') { @($global:vckAsked) | Should -Contain $o }
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { $false }
         Mock -ModuleName VmMigrationFactory Get-VmfMachineLeaseRefusal { "A wave migrates 'app-01' now." }
@@ -147,7 +147,7 @@ Describe 'VOLUMES-CHECK-JOB-STOP-1: the service starts again a check of the volu
         $rec = (Script:JsDoc).captured.volumesCheckPower
         [string]$rec.stoppedUtc | Should -Not -BeNullOrEmpty
         [int]$rec.resumes | Should -Be 1
-        @(Script:JsLines)[-1].detail | Should -BeExactly "The check of the volumes of 'app-01' started the machine. The check did not finish. The engine started the check again (execution exec-9). The check returns the machine to the power state Stopped (deallocated)."
+        @(Script:JsLines)[-1].detail | Should -BeExactly "The check of the volumes of 'app-01' started the machine. The check did not finish. The service started the check again (execution exec-9). The check returns the machine to the power state Stopped (deallocated)."
     }
 
     It 'a hold, or a job of the machine that runs, is left alone' {

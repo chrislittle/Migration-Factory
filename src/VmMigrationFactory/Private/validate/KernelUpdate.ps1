@@ -408,7 +408,7 @@ function Get-VmfKernelUpdateOutcome {
         }
     }
     $why = if ($GuestOutput -and $GuestOutput.PSObject.Properties['error'] -and $GuestOutput.error) { [string]$GuestOutput.error }
-           elseif ($result) { "The update script reported $result, which is not an answer the engine accepts." }
+           elseif ($result) { "The update script reported $result, which is not an answer the product accepts." }
            else { 'The update script returned no answer.' }
     $out.Detail = "$($first)The kernel could not be updated. $why"
     $out

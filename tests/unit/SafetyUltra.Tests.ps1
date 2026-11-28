@@ -357,7 +357,7 @@ Describe 'SAFETY-ULTRA-1: PRECHECK records each Premium SSD v2 and Ultra Disk da
             $d.diskMBpsReadWrite | Should -Be 200
             $d.logicalSectorSize | Should -Be 512
             @($doc.captured.original.vmConfig.dataDisks)[0].diskIOPSReadWrite | Should -Be 5000 -Because 'the first capture keeps them too'
-            $doc.schemaVersion | Should -Be 51   # SAFETY-CMK-1 took v21, ROLLBACK-DISKS-FIRST-1 v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
+            $doc.schemaVersion | Should -Be 52   # SAFETY-CMK-1 took v21, ROLLBACK-DISKS-FIRST-1 v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
         }
         finally { UlDrop $script:rp; Remove-Variable ulLive -Scope Global -ErrorAction SilentlyContinue }
     }
@@ -982,19 +982,19 @@ Describe 'SAFETY-ULTRA-1: the contract, v20' {
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         Test-Json -Json $sample -SchemaFile $schema -ErrorAction Stop | Should -BeTrue
         $s = $sample | ConvertFrom-Json
-        $s.schemaVersion | Should -Be 51
+        $s.schemaVersion | Should -Be 52
         (@($s.captured.vmConfig.dataDisks) | Where-Object skuName -EQ 'PremiumV2_LRS').diskIOPSReadWrite | Should -Not -BeNullOrEmpty
         @($s.safety.pristineDataCopies)[0].instantAccessMinutes | Should -Be 300
         @($s.rollback.keptDataDisks).Count | Should -BeGreaterThan 0
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
     }
 
     It 'the closed parts stay closed: an unknown field on a copy or a kept disk is refused' {
         $schema = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         # The current version, or the document is refused for the version and
         # the check proves nothing (found when SAFETY-CMK-1 took v21; v23 since RECOVER-ALL-DISKS-1).
-        $bad1 = '{"schemaVersion":51,"runId":"r","vmId":"v","state":"PLANNED","history":[],"safety":{"pristineDataCopies":[{"lun":1,"diskId":"d","snapshotId":"s","madeUp":1}]}}'
-        $bad2 = '{"schemaVersion":51,"runId":"r","vmId":"v","state":"PLANNED","history":[],"rollback":{"rolledBackUtc":"2026-10-10T00:00:00Z","path":"A","osDisk":null,"dataDisks":[],"keptDataDisks":[{"lun":1,"name":"n"}]}}'
+        $bad1 = '{"schemaVersion":52,"runId":"r","vmId":"v","state":"PLANNED","history":[],"safety":{"pristineDataCopies":[{"lun":1,"diskId":"d","snapshotId":"s","madeUp":1}]}}'
+        $bad2 = '{"schemaVersion":52,"runId":"r","vmId":"v","state":"PLANNED","history":[],"rollback":{"rolledBackUtc":"2026-10-10T00:00:00Z","path":"A","osDisk":null,"dataDisks":[],"keptDataDisks":[{"lun":1,"name":"n"}]}}'
         # SWAP-REFUSED-AFTER-STOP-1: Test-Json returns False, and does not throw, for a
         # fault inside a nested list (measured on PowerShell 7.6.7, 2026-10-23), so a
         # check that waits for a throw fails on a document the schema refuses. Each now

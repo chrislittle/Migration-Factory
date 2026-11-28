@@ -150,7 +150,7 @@ Describe 'ROLLBACK-ORIGINALS-LEFT-1: the rollback records each disk it swapped o
         Script:RoSeed -State 'CONVERTING'
         Script:RoRecord -OsDisk $script:rbOs
         $doc = Script:RoDoc
-        $doc.schemaVersion | Should -Be 51
+        $doc.schemaVersion | Should -Be 52
         @($doc.rollbackOriginals).Count | Should -Be 1
         $doc.rollbackOriginals[0].diskId | Should -Be $script:osOld
         $doc.rollbackOriginals[0].diskName | Should -Be 'app-01-os'
@@ -241,7 +241,7 @@ Describe 'ROLLBACK-ORIGINALS-LEFT-1: Delete these disks deletes the original dis
         foreach ($d in $global:roDeleted) { $d.MachineId | Should -Be $script:vmId; @($d.Groups) | Should -Contain 'rg-app' }
         @($r.Deleted) | Should -Be @('app-01-os', 'app-01-data0', 'app-01-data1')
         $doc = Script:RoDoc
-        $doc.schemaVersion | Should -Be 51
+        $doc.schemaVersion | Should -Be 52
         foreach ($row in @($doc.rollbackOriginals)) {
             [string]$row.deletedUtc | Should -Not -BeNullOrEmpty
             $row.deletedBy | Should -Be 'operator@example.com'
@@ -409,13 +409,13 @@ Describe 'ROLLBACK-ORIGINALS-LEFT-1: the service and the engine start it (rule 1
 Describe 'ROLLBACK-ORIGINALS-LEFT-1: the contract (vm-state v41)' {
     It 'the schema, the store and the sample say v41, and the sample holds the record' {
         $schema = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $item = $schema.properties.rollbackOriginals.items
         @($item.required) | Should -Be @('diskId', 'diskName', 'lun', 'detachedUtc')
         $item.additionalProperties | Should -BeFalse
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw | ConvertFrom-Json
-        $sample.schemaVersion | Should -Be 51
+        $sample.schemaVersion | Should -Be 52
         @($sample.rollbackOriginals).Count | Should -BeGreaterThan 0
     }
     It 'the migration note says what changed and how an older record is read' {

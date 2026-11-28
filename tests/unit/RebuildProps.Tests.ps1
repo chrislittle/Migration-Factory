@@ -295,9 +295,9 @@ Describe 'REBUILD-PROPS-1: vm-state v31, the contract' {
     }
 
     It 'the schema, the writer and the sample are on the current version' {
-        $script:schema.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
-        $script:sample.schemaVersion | Should -Be 51
+        $script:schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
+        $script:sample.schemaVersion | Should -Be 52
     }
 
     It 'the schema describes every field the capture writes for this item' {
@@ -327,7 +327,7 @@ Describe 'REBUILD-PROPS-1: vm-state v31, the contract' {
                 New-VmfStateDoc -RunPath $rp -RunId 'rp' -VmId $id | Out-Null
                 (Read-VmfStateDoc -RunPath $rp -VmId $id).schemaVersion
             }
-            $v | Should -Be 51
+            $v | Should -Be 52
         }
         finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
     }

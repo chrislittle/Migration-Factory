@@ -489,7 +489,7 @@ $final = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath; p
                 { Invoke-VmfStateMachine -PlanEntry $plan -RunPath $rp -RunId 'sm-test' } | Should -Throw
                 $doc = Read-VmfStateDoc -RunPath $rp -VmId $plan.vmId
                 $doc.captured.original.vmConfig.size | Should -Be 'Standard_D2s_v4'
-                $doc.schemaVersion | Should -Be 51   # v16 added captured.original; v22 (ROLLBACK-DISKS-FIRST-1) holds it, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
+                $doc.schemaVersion | Should -Be 52   # v16 added captured.original; v22 (ROLLBACK-DISKS-FIRST-1) holds it, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
                 $at = [string]$doc.captured.original.capturedUtc
                 # Killed and resumed: PRECHECK runs again on the same attempt.
                 Add-VmfStateTransition -RunPath $rp -VmId $plan.vmId -NewState 'PRECHECK' -Outcome ok | Out-Null

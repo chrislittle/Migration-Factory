@@ -670,7 +670,7 @@ Describe 'Scheduling a wave (SCHED-1)' {
         . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
         $code =Get-VmfCodeOnly -Path (Join-Path $repoRoot 'src' 'dashboard' 'migrations.js')
         # STOP-STATE-SHOWN-1: and whether a person stopped the migration.
-        $code | Should -Match ([regex]::Escape('waveScheduleHtml(wave, sched, canOperate(), Boolean(runStop))'))
+        $code | Should -Match ([regex]::Escape('waveScheduleHtml(wave, sched, canOperate(), Boolean(runStop),'))
         $code | Should -Match ([regex]::Escape("['starting', 'started'].includes(sched.state)"))
         $code | Should -Match "scheduleStarting:\s*'The wave is starting\.'"
         $manual = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'docs' 'manual' 'use' 'start.md'))
@@ -1447,7 +1447,7 @@ Describe 'TIMER-WORDS-1: a run-level failure from the timers has words, and its 
     It 'the timer records a release failure and a resume failure separately, each in its own words' {
         $script:runner | Should -Match "Step 'schedule' -Outcome fail"
         $script:runner | Should -Match "Step 'resume' -Outcome fail"
-        $script:runner | Should -Match 'The engine could not be checked for a wave that stopped mid-flight: \$why\.'
+        $script:runner | Should -Match 'The service could not check the engine job of a wave that stopped before it finished: \$why\.'
         ([regex]::Matches($script:runner, '(?m)^\s+try \{')).Count | Should -BeGreaterOrEqual 3 -Because 'release and resume no longer share one catch'
     }
 

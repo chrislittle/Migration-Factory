@@ -105,14 +105,14 @@ Describe 'ENGINE-START-PART-1: a start that Azure accepted is reported as made' 
         & $script:MockArm -Codes @(409)
         $fresh = Join-Path $script:root 'never'
         { Invoke-VmfFacadeStartEngine -Principal $script:operator -Operation 'assess' -RunId 'never' } |
-            Should -Throw 'Engine start failed: HTTP 409*'
+            Should -Throw 'The product could not start the job: HTTP 409*'
         Test-Path (Join-Path $fresh 'run.json') | Should -BeFalse -Because 'the manifest is written only after Azure accepts the start'
     }
 
     It 'a wave whose first container Azure refuses is still a failed start, and nothing is said to run' {
         & $script:MockArm -Codes @(409)
         { Invoke-VmfFacadeStartEngine -Principal $script:operator -Operation 'wave' -RunId 'esp' -Wave 'w1' -Note 'tonight' } |
-            Should -Throw 'Engine start failed: HTTP 409*'
+            Should -Throw 'The product could not start the job: HTTP 409*'
         $script:starts.Count | Should -Be 1 -Because 'nothing runs, so no later container is asked for'
         @(& $script:Events $script:rp | Where-Object { $_.step -eq 'engine' }).Count | Should -Be 0
     }

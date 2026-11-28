@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 51,
+  "schemaVersion": 52,
   "runId": "run1-prod2-20261102",
   "vmId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-app01/providers/Microsoft.Compute/virtualMachines/app01-web-03",
   "wave": "prod-2",

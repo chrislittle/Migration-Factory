@@ -264,9 +264,14 @@ frame with no script (SEC-REPORT-1), or as a saved file. Their one stylesheet
 is the report's (`$script:VmfReportCss`), with the dashboard's own light and
 dark values, and the record reads it from the service - never a copy in a
 page. The page that shows the report writes `data-theme` on its root from the
-theme it SHOWS; with no mark the operating system decides; print is light; and
-every file the product hands over is marked light, because the person who
-opens it is not the person who saved it (REPORT-THEME-1).
+theme it SHOWS; with no mark the operating system decides. A file the product
+hands over is marked with the theme the person saw when they saved it
+(`VmfTheme.current()` is light or dark even when they follow the system), and
+print keeps the colours shown (`print-color-adjust: exact`). A file the engine
+writes with no person is stored unmarked, so the reader's system decides. The
+user's theme is honoured on screen, in downloads and in print; this replaced
+REPORT-THEME-1's "always light" rule (`src/dashboard/reports.js`,
+`downloadRecord` and `openReport`).
 
 CHECK: `ReportTheme.Tests.ps1`, `tests/js/report-theme.test.js`.
 

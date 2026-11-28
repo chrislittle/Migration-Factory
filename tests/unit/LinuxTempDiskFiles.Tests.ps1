@@ -25,6 +25,7 @@ BeforeAll {
     Import-Module (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') -Force
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+    . (Join-Path $PSScriptRoot '_TestBash.ps1')
     Block-VmfAzureCalls -TestFile $PSCommandPath
 
     $script:linux = Join-Path $script:repoRoot 'src' 'guest' 'linux'
@@ -42,9 +43,11 @@ BeforeAll {
            Rg = 'rg'; VmName = 'vm'; VmId = '/vm'; RunPath = (Join-Path ([System.IO.Path]::GetTempPath()) 'vmf-no-store') }
     }
 
+    # AN-TRAFFIC-VERIFY-FLAKY-1: /c/<rest> for Git's bash, never what cygpath
+    # gives. Under the temp folder cygpath gives /tmp/<rest>, and the next bash
+    # can read /tmp in the temp folder of another group of the suite.
     function Script:LtUnix([string]$Path) {
-        if ($IsWindows) { return (& $script:bash -c "cygpath -u '$Path'" | Out-String).Trim() }
-        $Path
+        ConvertTo-VmfTestBashPath -Path $Path -Kind $(if ($IsWindows) { 'git' } else { 'native' })
     }
     # A stand-in machine root: proc/mounts and proc/swaps, the mount points
     # with their items, and etc/waagent.conf when given. The Azure device

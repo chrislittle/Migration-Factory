@@ -180,7 +180,7 @@ Describe 'ROLLBACK-RETRY-CAPTURE-1: the first capture is written once' {
             $ctx = [pscustomobject]@{ RunPath = $rp; VmId = $id }
             Save-VmfCapturedFacts -Context $ctx -Facts @{ original = [ordered]@{ vmConfig = [ordered]@{ size = 'Standard_D2s_v4' } } }
             # The version the store writes (v16 added captured.original; v19, PREP-ROLLBACK-1, holds it).
-            (Read-VmfStateDoc -RunPath $rp -VmId $id).schemaVersion | Should -Be 51   # SAFETY-CMK-1 took v21, ROLLBACK-DISKS-FIRST-1 v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
+            (Read-VmfStateDoc -RunPath $rp -VmId $id).schemaVersion | Should -Be 52   # SAFETY-CMK-1 took v21, ROLLBACK-DISKS-FIRST-1 v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
             Save-VmfCapturedFacts -Context $ctx -Facts @{ original = [ordered]@{ vmConfig = [ordered]@{ size = 'Standard_D2s_v6' } }; vmConfig = [ordered]@{ size = 'Standard_D2s_v6' } }
             $after = Read-VmfStateDoc -RunPath $rp -VmId $id
             $after.captured.original.vmConfig.size | Should -Be 'Standard_D2s_v4'

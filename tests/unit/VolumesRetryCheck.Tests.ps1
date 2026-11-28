@@ -937,13 +937,13 @@ Describe 'VOLUMES-RETRY-CHECK-1: the retry checks the volumes first' {
 Describe 'VOLUMES-RETRY-CHECK-1: the contract and the words' {
     It 'vm-state v50 declares volumesCheckOwed, and the sample and the migration note follow' {
         $s = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
-        $s.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $s.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $o = $s.properties.volumesCheckOwed
         $o | Should -Not -BeNullOrEmpty
         @($o.properties.reason.enum) | Should -Be @('volumesNotBack', 'notChecked')
         @($o.properties.kind.enum) | Should -Be @('rollback', 'restore')
-        (Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw | ConvertFrom-Json).schemaVersion | Should -Be 51
+        (Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw | ConvertFrom-Json).schemaVersion | Should -Be 52
         (Get-Content (Join-Path $script:repoRoot 'docs' 'schema-migrations.md') -Raw) | Should -Match 'vm-state v49 -> v50'
     }
 

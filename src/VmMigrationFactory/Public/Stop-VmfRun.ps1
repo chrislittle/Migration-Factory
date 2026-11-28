@@ -21,6 +21,8 @@ function Stop-VmfRun {
         Test-VmfMachineLeftChanged): another migration would take its first
         safety copy of the changed machine. Restore this machine, Rebuild this
         machine and Leave this machine out release it once it is mended.
+        RESTORE-CROSS-RUN-2: a machine whose restore or finish has not ended,
+        or left it part way, keeps its claim too (Test-VmfMachineClaimKept).
 
         A machine that is mid-conversion RIGHT NOW is a different matter: a
         live worker is still driving it, and marking it skipped underneath that
@@ -219,7 +221,11 @@ function Stop-VmfRun {
         # for them (Restore-VmfMachinePower); this touches nothing in Azure.
         $leftDoc = Read-VmfStateDoc -RunPath $RunPath -VmId $vmId
         if (Get-VmfPowerOwed -Doc $leftDoc) { $powerOwed.Add($vmId) }
-        if (Test-VmfMachineLeftChanged -Doc $leftDoc) { $kept++; continue }
+        # RESTORE-CROSS-RUN-2: and a machine whose restore or finish has not
+        # ended, or left it part way, keeps its claim the same way
+        # (Test-VmfMachineClaimKept). With -Force the hold of that job is gone
+        # above; its resume needs the machine as it left it.
+        if (Test-VmfMachineClaimKept -Doc $leftDoc) { $kept++; continue }
         if ((Remove-VmfVmClaim -RunPath $RunPath -VmId $vmId -RunId $runId).Released) { $released++ }
     }
 

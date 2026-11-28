@@ -13,7 +13,7 @@
       "type": "array",
       "minItems": 1,
       "items": { "type": "string", "minLength": 1 },
-      "description": "The waves the approver was signing, in the order they run - a record of what was on the screen. The gate relies on planHash, not on this list."
+      "description": "The waves the approver was signing, in the order they run - a record of what was on the screen. The approval gate passes a wave on this record only while planHash is the plan's version AND the wave is in this list (UNSCHEDULED-WAVE-START-BY-SIGNOFF-1): the machines in no wave are never in it."
     },
     "approvedBy": {
       "type": "object",

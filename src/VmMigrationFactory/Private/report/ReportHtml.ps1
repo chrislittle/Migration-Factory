@@ -225,7 +225,7 @@ function ConvertTo-VmfReportHtml {
         $a = $allTimes[0]; $b = $allTimes[-1]
         if ($a.Date -eq $b.Date) { "$(& $day $a), $(& $hm $a)&ndash;$(& $hm $b) UTC" } else { "$(& $day $a) $(& $hm $a) &ndash; $(& $day $b) $(& $hm $b) UTC" }
     } else { 'Not started' }
-    $waves = @($machines | ForEach-Object { [string]$_.wave } | Where-Object { $_ } | Select-Object -Unique)
+    $waves = @($machines | ForEach-Object { [string]$_.wave } | Where-Object { $_ -and $_ -cne 'unscheduled' } | Select-Object -Unique)
     $subs = @($machines | ForEach-Object { if ([string]$_.vmId -match '(?i)/subscriptions/([^/]+)/') { $Matches[1] } } | Select-Object -Unique)
 
     $sb = [System.Text.StringBuilder]::new()
@@ -270,7 +270,7 @@ function ConvertTo-VmfReportHtml {
     $null = $sb.AppendLine('<tr><th>Machine</th><th>Size</th><th>Kind of change</th><th>Time (UTC)</th><th>Result</th></tr>')
     # Waves in the order they ran; a wave that has not started goes last.
     $firstOf = { param($grp) $ts = @(foreach ($m in $grp.Group) { $s = & $spanOf $m; if ($s) { $s[0] } }) | Sort-Object; if ($ts.Count) { $ts[0] } else { [datetime]::MaxValue } }
-    foreach ($w in @($machines | Group-Object { [string]$_.wave } | Sort-Object { & $firstOf $_ }, Name)) {
+    foreach ($w in @($machines | Group-Object { if ([string]$_.wave -ceq 'unscheduled') { '' } else { [string]$_.wave } } | Sort-Object { & $firstOf $_ }, Name)) {
         $wt = @(foreach ($m in $w.Group) { $s = & $spanOf $m; if ($s) { $s } }) | Sort-Object
         $wWhen = if ($wt.Count) { " &middot; $(& $hm $wt[0])&ndash;$(& $hm $wt[-1])" } else { '' }
         $wName = if ($w.Name) { $w.Name } else { 'Not in a wave' }

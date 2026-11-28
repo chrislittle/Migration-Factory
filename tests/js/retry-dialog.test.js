@@ -7,7 +7,7 @@
 const { liftAll, liftConst, test, eq, ok, run } = require('./_harness');
 
 const UX_ACT = liftConst('migrations.html', 'UX_ACT');
-const page = liftAll('migrations.html', ['retryFacts', 'askResolve']);
+const page = liftAll('migrations.html', ['retryEntryState', 'retryFacts', 'askResolve']);
 
 function world() {
   const w = { modal: null };

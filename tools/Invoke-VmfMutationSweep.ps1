@@ -15,10 +15,11 @@ Set-Location $RepoRoot
 $mutations = @(
     @{ n = 'CI-RUNNER-3: upstream-drift back on a GitHub runner'
        f = '.github/workflows/upstream-drift.yml'; t = 'tests/unit/CiRunner.Tests.ps1'
-       a = 'runs-on: [self-hosted, Linux, vmf-ci-linux]'; b = 'runs-on: ubuntu-latest' }
+       # CI-RUNNER-LABELS-VARIABLES-1: the line now names the runner variable.
+       a = 'runs-on: ${{ fromJSON(vars.VMF_CI_LINUX_RUNS_ON || ''["self-hosted", "Linux", "vmf-ci-linux"]'') }}'; b = 'runs-on: ubuntu-latest' }
     @{ n = 'CI-RUNNER-3: a runner label this project does not own'
        f = '.github/workflows/upstream-drift.yml'; t = 'tests/unit/CiRunner.Tests.ps1'
-       a = 'runs-on: [self-hosted, Linux, vmf-ci-linux]'; b = 'runs-on: [self-hosted, Linux, vmf-ci-imaginary]' }
+       a = 'runs-on: ${{ fromJSON(vars.VMF_CI_LINUX_RUNS_ON || ''["self-hosted", "Linux", "vmf-ci-linux"]'') }}'; b = 'runs-on: ${{ fromJSON(vars.VMF_CI_LINUX_RUNS_ON || ''["self-hosted", "Linux", "vmf-ci-imaginary"]'') }}' }
 
     @{ n = 'DRILL-SWITCH-1: take -ReportPath back out of the flow drill'
        f = 'tests/lab/Invoke-FlowDrill.ps1'; t = 'tests/unit/DrillFlow.Tests.ps1'

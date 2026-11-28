@@ -5,7 +5,7 @@
   "why": "UPST-3: the v6/v7 migration documentation is the SOURCE of most rules this tool enforces - temp-disk categories, OS floors, hibernation, quota families, NVMe readiness. A change here can invalidate an engine rule with nothing in our code moving. Watched as a FOLDER so a NEW page is reported too.",
   "how": "DOCS-DRIFT-LEARN-1: each page is read from the site with Accept: text/markdown, and the sha256 of the text AFTER the front matter is pinned here. The accepted text itself is kept in textFolder, at the page's Learn path, so a change is shown as a difference from it. Each folder names the toc.json that lists its pages, so a NEW page is still found. A folder path is the Learn path of the GitHub folder it was watched in: articles/ became azure/ for azure-compute-docs and azure-docs, and docs/ became entra/ for entra-docs. Every page's own front matter (source_path) confirmed its GitHub path on 2026-10-03.",
   "license": "The stored text is Microsoft documentation, kept for comparison only. Microsoft publishes it under CC BY 4.0 (azure-compute-docs, azure-docs) and MIT (entra-docs), per each repository's LICENSE file, read 2026-10-03. Each file is named by the Learn page it came from.",
-  "checkedUtc": "2026-11-20T15:31:51.3274571Z",
+  "checkedUtc": "2026-11-27T17:22:16.5190579Z",
   "folders": [
     {
       "path": "azure/virtual-machines/sizes/lifecycle",
@@ -14,7 +14,7 @@
       "githubSource": "MicrosoftDocs/azure-compute-docs/articles/virtual-machines/sizes/lifecycle (watched there until 2026-10-03)",
       "localDerivatives": [
         "docs/ms-guide-traceability.md (DOC-2 decision-flow map - the per-decision wiring; start there)",
-        "CLAUDE.md domain facts",
+        "the agent skills with the domain facts: targets-and-sizes, temporary-disks, networking, quota-and-capacity",
         "src/VmMigrationFactory/data/supported-images.json",
         "src/VmMigrationFactory/data/driver-floors.json",
         "src/VmMigrationFactory/data/target-families.json (SCOPE-DATA-1 - the approved target PLATFORMS, read from the overview page's target-families table. If that table gains or loses a platform, this file is the thing to change)",
@@ -101,7 +101,7 @@
       "include": "^scsi-to-nvme-migration$",
       "githubSource": "MicrosoftDocs/azure-compute-docs/articles/virtual-machines/migration (watched there until 2026-10-03)",
       "localDerivatives": [
-        "CLAUDE.md domain facts (Path A is Microsoft's in-place upgrade; the VMTempDiskResizePreview contradiction)",
+        "the agent skills with the domain facts: targets-and-sizes (Path A is Microsoft's in-place upgrade) and temporary-disks (the VMTempDiskResizePreview contradiction)",
         "docs/research/temp-disk-in-place-preview.md",
         "engine:path choice (Path A / Path B)"
       ],
@@ -200,7 +200,7 @@
         },
         {
           "name": "trusted-launch-existing-vm-gen-1",
-          "sha256": "3a2d36ddc85fd6286411cdfe62b4b88e9778834ee1a03bd88c9e52e3a897fe88"
+          "sha256": "e549bf5367d18f05599e7d087327d0ec17231cbfa0bee1b1059c63b207eb0e16"
         },
         {
           "name": "trusted-launch-faq",
@@ -269,7 +269,7 @@
       "note": "OLD-FAM-4: b-family is watched for target-families.json burstableFamilies - the B series are the only sizes that use CPU credits. BSV2-TARGET-1: bsv2-series is watched for target-families.json burstableTargets. basv2-series and bpsv2-series are not watched, because they are never offered.",
       "githubSource": "MicrosoftDocs/azure-compute-docs/articles/virtual-machines/sizes/general-purpose (watched there until 2026-10-03)",
       "localDerivatives": [
-        "CLAUDE.md domain facts: accelerated networking REQUIRED on every D and E v6 size since 2026-10-27 (DRIFT-11) and SUPPORTED on v7, where a Linux machine with no MANA driver keeps it off (AN-KEEP-1); temporary disk counts (TEMPPOOL-1); NIC and data-disk counts that shrink on v6 (NIC-1, DISK-3); host caching (DISK-3)",
+        "the agent skills with the domain facts (networking, temporary-disks, disks-and-safety-copies): accelerated networking REQUIRED on every D and E v6 size since 2026-10-27 (DRIFT-11) and SUPPORTED on v7, where a Linux machine with no MANA driver keeps it off (AN-KEEP-1); temporary disk counts (TEMPPOOL-1); NIC and data-disk counts that shrink on v6 (NIC-1, DISK-3); host caching (DISK-3)",
         "src/VmMigrationFactory/data/target-families.json",
         "engine:planner (target size choice)",
         "src/VmMigrationFactory/data/target-families.json microsoftSizes (SIZE-LISTING-D-1): every D and Dl size page of v5, v6 and v7 (Intel and AMD) gives the size names Microsoft lists. A size not in the list is refused as one Microsoft does not list, never as a size the region does not have, so a new size or a new page here can change which machines are told that",
@@ -449,7 +449,7 @@
       "include": "^((?!dc|ec|dp|ep|dn|en)[def][a-z]*v[5-7]-series|[de]-family|(da|das|ea|eas|d|dd|e|ed)v4-series|(ens|ends|dns|dnds|dnls|dnlds)v[67]-series|eb-family|(?!ec|ep)e[a-z]*v[5-7]-e[a-z]*v[5-7]-series)$",
       "githubSource": "MicrosoftDocs/azure-compute-docs/articles/virtual-machines/sizes/memory-optimized (watched there until 2026-10-03)",
       "localDerivatives": [
-        "CLAUDE.md domain facts: accelerated networking REQUIRED on every D and E v6 size since 2026-10-27 (DRIFT-11) and SUPPORTED on v7, where a Linux machine with no MANA driver keeps it off (AN-KEEP-1); temporary disk counts (TEMPPOOL-1); NIC and data-disk counts that shrink on v6 (NIC-1, DISK-3); host caching (DISK-3)",
+        "the agent skills with the domain facts (networking, temporary-disks, disks-and-safety-copies): accelerated networking REQUIRED on every D and E v6 size since 2026-10-27 (DRIFT-11) and SUPPORTED on v7, where a Linux machine with no MANA driver keeps it off (AN-KEEP-1); temporary disk counts (TEMPPOOL-1); NIC and data-disk counts that shrink on v6 (NIC-1, DISK-3); host caching (DISK-3)",
         "src/VmMigrationFactory/data/target-families.json",
         "engine:planner (target size choice)",
         "src/VmMigrationFactory/data/target-families.json generations.v5 (GEN-V5-1): accelerated networking Required on Intel D and Intel E v5 (E since 2026-10-01, DRIFT-5) and Supported on AMD v5; Generation 1 and 2 on v5",
@@ -491,19 +491,19 @@
       "pages": [
         {
           "name": "dndsv6-series",
-          "sha256": "f1aa0e07a905dedd152f41ed744bd35689d4fc52454120e556ad2c62c3b1f5c7"
+          "sha256": "e8f3ee00bb50107b42eae2a35af97eed0a54880aa4308c759f99c755e05ec4b5"
         },
         {
           "name": "dnldsv6-series",
-          "sha256": "881ccf2a3ac3af6f82427ead3264db2871cfb53469c0fd543dcdd30d7d16e90f"
+          "sha256": "bf1503dedbd7e60a2ed92df19fb10abcc4fa0fba8ccb4ddc435bd2bc0bdcf847"
         },
         {
           "name": "dnlsv6-series",
-          "sha256": "446bd9c17a67221083c3b749b7e0bbec2843d0ff181a6001f69045716a3fdf12"
+          "sha256": "7ac8d12c16e61fc694ef0321e392d511b2187c62a2b4c4101ee3170c8b5015fa"
         },
         {
           "name": "dnsv6-series",
-          "sha256": "918e7c44ac42df0e5bb38a3a5aca3ef0da31dd72fd057d50d5f6d0ebb131920b"
+          "sha256": "c903a35253b5107560fefff3f56fd8c6b51147c7d489e49b33a18c85bea38b1d"
         },
         {
           "name": "e-family",
@@ -579,11 +579,11 @@
         },
         {
           "name": "endsv6-series",
-          "sha256": "0fa4bd7d5ef23f6e7930c156bf29f317620e7f4ffa5eff6def58af334bb62cd4"
+          "sha256": "b84a6b1cc1c1ac8c6478160758b7aa66da52eaa8220b18c86fc04ff1b6323a37"
         },
         {
           "name": "ensv6-series",
-          "sha256": "daa257c119337ebd241c6bd5f738ad83f3e3054d0bca46a59cf23f46fbfffed2"
+          "sha256": "eff0747613007f701cb97d93a559d08d03a779daa562973ba4ca535b0d057ba9"
         },
         {
           "name": "esv5-series",
@@ -613,7 +613,7 @@
       "include": "^(?!dc|ec|dp|ep|dn|en)[def][a-z]*v[67]-series$",
       "githubSource": "MicrosoftDocs/azure-compute-docs/articles/virtual-machines/sizes/compute-optimized (watched there until 2026-10-03)",
       "localDerivatives": [
-        "CLAUDE.md domain facts: accelerated networking REQUIRED on every D and E v6 size since 2026-10-27 (DRIFT-11) and SUPPORTED on v7, where a Linux machine with no MANA driver keeps it off (AN-KEEP-1); temporary disk counts (TEMPPOOL-1); NIC and data-disk counts that shrink on v6 (NIC-1, DISK-3); host caching (DISK-3)",
+        "the agent skills with the domain facts (networking, temporary-disks, disks-and-safety-copies): accelerated networking REQUIRED on every D and E v6 size since 2026-10-27 (DRIFT-11) and SUPPORTED on v7, where a Linux machine with no MANA driver keeps it off (AN-KEEP-1); temporary disk counts (TEMPPOOL-1); NIC and data-disk counts that shrink on v6 (NIC-1, DISK-3); host caching (DISK-3)",
         "src/VmMigrationFactory/data/target-families.json",
         "engine:planner (target size choice)"
       ],
@@ -666,7 +666,7 @@
         "AN-KEEP-1 and RHEL8-MANA-1 (Resolve-VmfAcceleratedNetworkingForMove, Get-VmfManaDriverPresence, Find-VmfManaTableEntry)",
         "MANA-WIN-1 (src/guest/windows/Install-ManaDriver.ps1: the MANA device it looks for in the Windows driver store, and the pinned driver from the download link)",
         "docs/research/accelerated-networking-by-os.md",
-        "CLAUDE.md domain facts on MANA, Mellanox and the virtual switch fallback"
+        "the agent skill with the domain facts on MANA, Mellanox and the virtual switch fallback (networking)"
       ],
       "pages": [
         {

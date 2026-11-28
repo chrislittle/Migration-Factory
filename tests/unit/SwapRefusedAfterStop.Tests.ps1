@@ -1891,8 +1891,8 @@ Describe 'SWAP-REFUSED-AFTER-STOP-1: Finish is reachable from the app (rule 12)'
 Describe 'SWAP-REFUSED-AFTER-STOP-1: the contract (rule 1)' {
     It 'vm-state v25 declares swapPending, and the sample holds one that validates' {
         $schema = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $schema.properties.swapPending | Should -Not -BeNullOrEmpty
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         ($sample | ConvertFrom-Json).swapPending.kind | Should -Be 'restore'
@@ -1902,14 +1902,14 @@ Describe 'SWAP-REFUSED-AFTER-STOP-1: the contract (rule 1)' {
     It 'FINISH-EMPTY-LUN-PROOF-1: vm-state v28 declares the copy of each disk that waits, the sample holds one that validates, and a row with any other field is refused' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
         @($schema.properties.swapPending.properties.swaps.items.properties.snapshotId.type) | Should -Be @('string')
         @($schema.properties.swapPending.properties.swaps.items.required) | Should -Contain 'snapshotId' -Because 'OLD-STATE-READERS-FINISH-1: every row a swap of this version leaves names its copy (v48)'
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         [string](($sample | ConvertFrom-Json).swapPending.swaps[0].snapshotId) | Should -Match '/snapshots/'
         Test-Json -Json $sample -SchemaFile $schemaFile | Should -BeTrue
         $row = '{"lun":1,"name":"d1","diskId":"/d/x","diskName":"x","lunHolds":"had","snapshotId":'
-        $base = { param($r) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"swapPending":{"kind":"restore","leftUtc":"2026-10-25T00:00:00Z","error":"e","swaps":[' + $r + '],"swapped":[],"kept":[]}}' }
+        $base = { param($r) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"swapPending":{"kind":"restore","leftUtc":"2026-10-25T00:00:00Z","error":"e","swaps":[' + $r + '],"swapped":[],"kept":[]}}' }
         Test-Json -Json (& $base ($row + '"/s/copy-d1"}')) -SchemaFile $schemaFile | Should -BeTrue
         Test-Json -Json (& $base ($row + 'null}')) -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse
         Test-Json -Json (& $base '{"lun":1,"name":"d1","diskId":"/d/x","diskName":"x","lunHolds":"had"}') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse -Because 'a row with no copy is refused (v48)'
@@ -1920,8 +1920,8 @@ Describe 'SWAP-REFUSED-AFTER-STOP-1: the contract (rule 1)' {
     It 'FINISH-KEPT-DISKS-1: vm-state v29 declares the data disks kept as they are on the record of the waiting swap, the sample holds one that validates, and a kept row with any other field is refused' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $kept = $schema.properties.swapPending.properties.kept
         $kept.type | Should -Be 'array'
         @($kept.items.required) | Should -Be @('lun', 'name', 'why')
@@ -1929,7 +1929,7 @@ Describe 'SWAP-REFUSED-AFTER-STOP-1: the contract (rule 1)' {
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         @(($sample | ConvertFrom-Json).swapPending.kept).Count | Should -BeGreaterThan 0
         Test-Json -Json $sample -SchemaFile $schemaFile | Should -BeTrue
-        $base = { param($k) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"swapPending":{"kind":"restore","leftUtc":"2026-10-25T00:00:00Z","error":"e","swaps":[],"swapped":[]' + $k + '}}' }
+        $base = { param($k) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"swapPending":{"kind":"restore","leftUtc":"2026-10-25T00:00:00Z","error":"e","swaps":[],"swapped":[]' + $k + '}}' }
         Test-Json -Json (& $base ',"kept":[{"lun":1,"name":"d1","why":"It is a shared disk."}]') -SchemaFile $schemaFile | Should -BeTrue
         Test-Json -Json (& $base '') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse -Because 'a swap record with no kept list is refused (v48)'
         Test-Json -Json (& $base ',"kept":[{"lun":1,"name":"d1","why":"w","shared":true}]') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse

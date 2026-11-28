@@ -131,7 +131,7 @@ foreach ($m in $machines) {
     $vmc = { [ordered]@{ size = $m.from; controller = 'SCSI'; capturedUtc = (& $at 0); capacityReservationGroupId = $null; patchSettings = $null
             osDisk = @{ name = "$($m.n)-osdisk"; encryptionType = 'EncryptionAtRestWithPlatformKey'; diskEncryptionSetId = $null }; dataDisks = @() } }
     Save "state/$($m.n).json" ([ordered]@{
-            schemaVersion = 51; runId = $runId; vmId = (VmId $m.n); wave = $m.wave; state = $m.state
+            schemaVersion = 52; runId = $runId; vmId = (VmId $m.n); wave = $m.wave; state = $m.state
             captured = [ordered]@{ vmConfig = (& $vmc); original = [ordered]@{ vmConfig = (& $vmc); capturedUtc = (& $at 0) } }
             safety = [ordered]@{ pristineSnapshotId = "/subscriptions/$sub/resourceGroups/rg-billing/providers/Microsoft.Compute/snapshots/$($m.n)-vmf-pristine"
                 snapshotId = "/subscriptions/$sub/resourceGroups/rg-billing/providers/Microsoft.Compute/snapshots/$($m.n)-vmf-copy"

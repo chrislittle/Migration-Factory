@@ -265,7 +265,7 @@ Describe 'MADE-DISK-DELETE-1: the engine deletes the disks a put-back made that 
         Mock -ModuleName VmMigrationFactory Enter-VmfMachineLease { $global:mdHolder = $Holder; [pscustomobject]@{ RunPath = $RunPath; VmId = $VmId; Holder = $Holder } }
         Mock -ModuleName VmMigrationFactory Exit-VmfMachineLease { }
         Script:MdDelete | Out-Null
-        $global:mdHolder | Should -Be 'restore:op-md-1'
+        $global:mdHolder | Should -Be 'restore:deletemade:op-md-1' -Because 'PUTBACK-BUSY-WORDS-1: a refusal names the job'
     }
 
     It 'reads the record again under the hold: a refusal that came while it waited for the hold stops it' {
@@ -364,7 +364,7 @@ Describe 'MADE-DISK-DELETE-1: the service starts it as it starts a delete of the
     It 'is refused where a restore of the machine is refused: a job of the machine runs, a hold stands, a restore has not ended, the move has not ended' {
         $global:mdAsked = $null
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { $global:mdAsked = @($Operation); $VmId -eq $script:vmId }
-        { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'deletemade' -RunId 'run-x' -VmId $script:vmId } | Should -Throw '400: The engine works on this machine now*'
+        { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'deletemade' -RunId 'run-x' -VmId $script:vmId } | Should -Throw '400: The product runs * on *. Wait until that job ends, then try again.'
         foreach ($o in 'restore', 'finish', 'deleteearlier', 'deletemade') { @($global:mdAsked) | Should -Contain $o }
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { $false }
         Mock -ModuleName VmMigrationFactory Get-VmfMachineLeaseRefusal { "A wave migrates 'app-01' now." }

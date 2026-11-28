@@ -118,14 +118,16 @@ function Set-VmfWavePlan {
             throw "Wave name '$name' is not usable - use letters, numbers, dashes, dots or underscores."
         }
         # NOT-IN-WAVE-QUEUED-1: the names the product uses for no wave. The
-        # engine skips a wave named unscheduled in any case, and the Migrations
+        # engine refuses to start, accept, approve or schedule a wave with
+        # such a name (UNSCHEDULED-WAVE-START-BY-SIGNOFF-1), and the Migrations
         # page uses unplanned for its own group, so a wave with such a name
         # would not run, or would show no Start. Exactly 'unscheduled' is the
         # planner's own word, and a layout that uses it puts those machines in
         # no wave, as the plan holds them. Every other case of it, and
-        # unplanned in any case, is refused. The wave editor refuses all of
-        # them as they are typed (reservedWaveName in waves.js).
-        if ($name -cne 'unscheduled' -and $name -in @('unscheduled', 'unplanned')) {
+        # unplanned in any case, is refused. One list (Test-VmfReservedWaveName).
+        # The wave editor refuses all of them as they are typed
+        # (reservedWaveName in waves.js).
+        if ($name -cne 'unscheduled' -and (Test-VmfReservedWaveName -Wave $name)) {
             throw "Wave name '$name' is not usable - the product uses this name for the machines that are not in a wave. Use a different name."
         }
         foreach ($vmId in @($w.vmIds)) {

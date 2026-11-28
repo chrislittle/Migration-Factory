@@ -14,7 +14,8 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 51
+      "enum": [51, 52],
+      "description": "RESTORE-RESUME-SAME-COPY-1: the product writes 52, the last value here, and reads 51 and 52. 1.0.0 and 1.1.0 wrote 51, so every installation holds v51 documents; v52 only added the optional putBackJob.dataOriginalsRemoved, so a v51 document is a valid document of this schema, and its next write is v52."
     },
     "runId": {
       "type": "string",
@@ -699,6 +700,19 @@
           "description": "RESTORE-ORIGINAL-DELETE-RESTART-1 (v43): a restore that keeps the names: Azure refused the delete of the original OS disk, so the restore did not happen. Saved with the step originalKept, before the original OS disk goes back on the machine. A resume reads it and goes on to put the original OS disk back.",
           "properties": { "why": { "type": "string", "description": "Azure's words for the refused delete." } }
         },
+        "dataOriginalsRemoved": {
+          "type": ["array", "null"],
+          "description": "RESTORE-RESUME-SAME-COPY-1 (v52): a restore that keeps the names: each original data disk this job deleted to reuse its name, saved after the delete and before the disk under the name is made. That disk has the same resource id, and a rollback or an earlier restore can have made the original from the same copy, so a resume counts a disk at that id as made by this job only when this list names it. Written by Add-VmfPutBackJobOriginalRemoved; read only by the engine. A v51 record (1.0.0, 1.1.0) has none: its checkpoint names no original as deleted, so a resume treats the disk under each name as the original.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lun", "diskId"],
+            "properties": {
+              "lun": { "type": "integer", "minimum": 0 },
+              "diskId": { "type": "string", "minLength": 1, "description": "The resource id of the original data disk the job deleted." }
+            }
+          }
+        },
         "phaseUtc": { "type": "string", "format": "date-time" },
         "powerAtStart": { "enum": ["PowerState/running", "PowerState/deallocated", "PowerState/stopped", null], "description": "POWER-AFTER-MOVE-1 (v39, 2026-11-06): a restore: the power state Azure gave for the machine when the job started, read before it changed anything. The job returns the machine to it at its end, and a resume uses this value, never one taken after the job started the machine. Null: Azure gave another power state, or the product could not read it - the machine runs at the end, as before." },
         "resumes": { "type": "integer", "minimum": 0, "description": "How many times the service started it again. At the limit the service stops trying, ends the row and removes this record." },
@@ -721,7 +735,7 @@
         "held": {
           "type": ["object", "null"],
           "additionalProperties": false,
-          "description": "RESUME-GIVEUP-KEEP-1: this restore started over a record the service gave up on, and carries that mark until it finishes - so a later job that also fails still keeps the copies.",
+          "description": "RESUME-GIVEUP-KEEP-1: this restore started over a record the service gave up on, and carries that mark until it finishes - so a later job that also fails still keeps the copies. RESTORE-KEEP-NAME-MIX-1: a restore that ended with the machine stopped on disks from two moments (it deleted the original OS disk, and Azure then refused the OS disk under the old name or the swap onto it) gets the mark itself, with its own operation id, so the copies stay until a restore of the machine finishes.",
           "properties": {
             "operationId": { "type": "string" },
             "sinceUtc": { "type": "string", "format": "date-time" },

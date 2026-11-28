@@ -286,7 +286,7 @@ Describe 'TIMER-EXEC-LIST-1: the start reads Azure itself, and empties the kept 
             Test-VmfFacadeEngineRunning -Operation @('restore', 'finish') -RunId 'r1' -VmId '/s/rg/vm/a' | Should -BeFalse
         }
         { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'restore' -RunId 'r1' -VmId '/s/rg/vm/a' -Note 'n' } |
-            Should -Throw '400: The engine works on this machine now*'
+            Should -Throw '400: The product runs Restore this machine on *'
     }
 
     It 'the delete check of the start reads Azure itself' {

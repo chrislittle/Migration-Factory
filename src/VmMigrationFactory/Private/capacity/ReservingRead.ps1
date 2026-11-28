@@ -152,10 +152,10 @@ function Update-VmfReservingClaimFromAzure {
             if ($claim.PSObject.Properties['reservationUnconfirmedUtc'] -and $claim.reservationUnconfirmedUtc) { return (& $said 'unchanged' $state) }
             $claim | Add-Member -NotePropertyName reservationUnconfirmedUtc -NotePropertyValue $now -Force
             $claim | Add-Member -NotePropertyName notes -NotePropertyValue (
-                @(@($claim.notes) | Where-Object { $_ }) + @("Azure did not confirm the on-demand capacity reservation. Azure reported provisioningState $stateWord after the engine stopped.")) -Force
+                @(@($claim.notes) | Where-Object { $_ }) + @("Azure did not confirm the on-demand capacity reservation. Azure reported provisioningState $stateWord after the job stopped.")) -Force
             $line = @{ Outcome = 'warn'
                 Detail = ("Azure is still making the on-demand capacity reservation for $size in $region`: provisioningState is $stateWord. " +
-                          'The engine stopped, so the on-demand capacity reservation is not confirmed, and it can bill. ' +
+                          'The job stopped, so the on-demand capacity reservation is not confirmed, and it can bill. ' +
                           'Select Release beside it, or wait. The service reads it again in 5 minutes.') }
         }
         'held' {
@@ -168,7 +168,7 @@ function Update-VmfReservingClaimFromAzure {
             & $dropUnconfirmed
             $line = @{ Outcome = 'ok'
                 Detail = ("Azure holds the on-demand capacity reservation for $size in $region, and it bills. " +
-                          'The engine stopped before it recorded this, so the service recorded it. ' +
+                          'The job stopped before it recorded this, so the service recorded it. ' +
                           'The wave can use it. Select Release on the wave if the wave does not need it.') }
         }
         'failed' {
@@ -179,7 +179,7 @@ function Update-VmfReservingClaimFromAzure {
             & $dropUnconfirmed
             $line = @{ Outcome = 'fail'
                 Detail = ("Azure did not make the on-demand capacity reservation for $size in $region`: provisioningState is $stateWord. " +
-                          'The engine stopped before it recorded this, so the service recorded it. Nothing is held.') }
+                          'The job stopped before it recorded this, so the service recorded it. Nothing is held.') }
         }
         'gone' {
             $claim.state = 'RELEASED'
@@ -190,7 +190,7 @@ function Update-VmfReservingClaimFromAzure {
             & $dropUnconfirmed
             $line = @{ Outcome = 'info'
                 Detail = ("Azure has no on-demand capacity reservation for $size in $region, so nothing bills for it. " +
-                          'The engine stopped before it recorded an answer. To reserve again, check the quota on the wave, then reserve.') }
+                          'The job stopped before it recorded an answer. To reserve again, check the quota on the wave, then reserve.') }
         }
     }
     $claim.schemaVersion = $script:VmfCapacityClaimSchemaVersion

@@ -614,8 +614,21 @@ Describe 'SBOM-1: tools/Publish-VmfRelease.ps1 publishes only a release that has
         }
         $script:sbomFile = Join-Path $script:temp 'vm-migration-factory-1.2.3.spdx.json'
         Set-Content -LiteralPath $script:sbomFile -Value '{ "spdxVersion": "SPDX-2.3" }'
-        function script:Invoke-VmfPublish($Fake, [string]$Version = '1.2.3', [string]$Sbom = $script:sbomFile) {
-            & $script:publishTool -Repository 'contoso/vmf' -Version $Version -SbomPath $Sbom -Rest $Fake.Rest 6>$null
+        # RELEASE-NOTES-AUTO-1: the notes come from the version's section of
+        # the changelog, read before each release, never from
+        # GitHub's list of commits, which holds private item ids.
+        $script:notesFile = Join-Path $script:temp 'CHANGELOG.md'
+        $script:notesBody = "### Fixes`n`n- The wave editor shows the size.`n`n### After you update`n`n" + '- Run `azd up` on each installation.'
+        $notesText = "# Changelog`n`nThis file lists the changes of each release of the product.`n`n## 1.2.3 - 2026-12-01`n`n$script:notesBody`n`n## 1.2.2 - 2026-11-01`n`n### Fixes`n`n- An older fix.`n"
+        foreach ($v in '1.0.0', '0.9.0') { $notesText += "`n## $v - 2026-01-01`n`n### Fixes`n`n- A fix of $v.`n" }
+        [System.IO.File]::WriteAllText($script:notesFile, $notesText)
+        function script:Invoke-VmfPublish($Fake, [string]$Version = '1.2.3', [string]$Sbom = $script:sbomFile, [string]$Notes = $script:notesFile) {
+            & $script:publishTool -Repository 'contoso/vmf' -Version $Version -SbomPath $Sbom -NotesPath $Notes -Rest $Fake.Rest 6>$null
+        }
+        function script:New-VmfNotesFile([string]$Text) {
+            $file = Join-Path $script:temp ('notes-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.md')
+            [System.IO.File]::WriteAllText($file, $Text)
+            $file
         }
     }
 
@@ -630,11 +643,39 @@ Describe 'SBOM-1: tools/Publish-VmfRelease.ps1 publishes only a release that has
         $create.draft | Should -BeTrue -Because 'nobody sees a release before its bill of materials is on it'
         $create.tag_name | Should -Be 'v1.2.3'
         $create.name | Should -Be 'v1.2.3'
-        $create.generate_release_notes | Should -BeTrue
+        $create.body | Should -BeExactly $script:notesBody -Because 'the notes are the section of the version, without its heading, and nothing of the next one'
+        $create.PSObject.Properties.Name | Should -Not -Contain 'generate_release_notes' -Because 'GitHub would write the notes from the private commits'
         $calls[1].Uri | Should -Be 'https://uploads.github.com/repos/contoso/vmf/releases/42/assets?name=vm-migration-factory-1.2.3.spdx.json'
         $calls[1].InFile | Should -Be $script:sbomFile
-        ($calls[3].Body | ConvertFrom-Json).draft | Should -BeFalse
+        $publish = $calls[3].Body | ConvertFrom-Json
+        $publish.draft | Should -BeFalse
+        $publish.body | Should -BeExactly $script:notesBody -Because 'the publish carries the notes too, so a draft an earlier run left gets them'
         $r.Asset | Should -Be 'vm-migration-factory-1.2.3.spdx.json'
+    }
+
+    # RELEASE-NOTES-AUTO-1: unknown is its own answer. A release with no notes
+    # is never published, and the refusal comes before anything is made.
+    It 'REFUSES, before it reads or makes anything, when <Why>' -ForEach @(
+        @{ Why = 'the changelog is not there'; Text = $null; Says = '*no changelog*' }
+        @{ Why = 'the changelog has no section of the version'; Text = "# Changelog`n`n## 1.2.2 - 2026-11-01`n`n### Fixes`n`n- An older fix.`n"; Says = "*no section '## 1.2.3'*" }
+        @{ Why = 'the section of the version is empty'; Text = "# Changelog`n`n## 1.2.3 - 2026-12-01`n`n`n## 1.2.2 - 2026-11-01`n`n- An older fix.`n"; Says = '*no text*' }
+        @{ Why = 'the section is the last one and empty'; Text = "# Changelog`n`n## 1.2.3 - 2026-12-01`n   `n"; Says = '*no text*' }
+        @{ Why = 'the version has two sections'; Text = "# Changelog`n`n## 1.2.3 - 2026-12-01`n`n- One.`n`n## 1.2.3 - 2026-12-02`n`n- Two.`n"; Says = '*2 sections*' }
+    ) {
+        $gh = New-VmfFakeGitHub
+        $file = if ($null -eq $Text) { Join-Path $script:temp 'absent-CHANGELOG.md' } else { New-VmfNotesFile $Text }
+        { Invoke-VmfPublish $gh -Notes $file } | Should -Throw $Says
+        $gh.State.Calls.Count | Should -Be 0 -Because 'no draft, no read: nothing happens without notes'
+    }
+
+    It 'a section of another version whose number starts the same is not the version''s section' {
+        $gh = New-VmfFakeGitHub
+        $file = New-VmfNotesFile "# Changelog`n`n## 1.2.30 - 2026-12-01`n`n- Not this one.`n"
+        { Invoke-VmfPublish $gh -Notes $file } | Should -Throw "*no section '## 1.2.3'*"
+    }
+
+    It 'the -NotesPath parameter is required' {
+        (Get-Command $script:publishTool).Parameters['NotesPath'].Attributes.Where({ $_ -is [System.Management.Automation.ParameterAttribute] }).Mandatory | Should -BeTrue
     }
 
     It 'below 1.0.0 the release is a pre-release, and from 1.0.0 it is not' {
@@ -746,6 +787,27 @@ Describe 'SBOM-1: the release workflow makes the document and attaches it' -Skip
         foreach ($s in $script:make[0], $script:publish[0]) {
             $s.Script | Should -Match ([regex]::Escape('$sbom = Join-Path $env:RUNNER_TEMP "vm-migration-factory-$env:VMF_VERSION.spdx.json"'))
         }
+    }
+
+    # RELEASE-NOTES-AUTO-1: the private release publishes the notes of
+    # public/CHANGELOG.md, and a step reads them for the typed version before
+    # the version commit and the tag, so a release with no notes stops before
+    # it leaves a tag with no release.
+    It 'the publish takes its notes from public/CHANGELOG.md' {
+        $script:publish[0].Script | Should -Match '-NotesPath public/CHANGELOG\.md(\s|$)'
+    }
+
+    It 'a step checks the notes of the typed version against the items before the version commit and the tag' {
+        $check = @($script:steps | Where-Object Name -eq 'Check the release notes of the version')
+        $check.Count | Should -Be 1
+        $tag = @($script:steps | Where-Object Name -eq 'Check CI on main, commit the version, check the public export and tag it')
+        $check[0].Line | Should -BeLessThan $tag[0].Line
+        $check[0].If | Should -BeNullOrEmpty
+        # What the step runs is tested in ReleaseNotes.Tests.ps1, beside the
+        # tool it runs, which does not ship to the public repository.
+        $check[0].Script | Should -Not -Match '\$\{\{' -Because 'the typed version reaches the script through env'
+        $block = [regex]::Match($script:yaml, '(?s)- name: Check the release notes of the version(.*?)(?=\r?\n      - name: )').Groups[1].Value
+        $block | Should -Match ([regex]::Escape('VMF_VERSION: ${{ inputs.version }}'))
     }
 
     It 'the version reaches the scripts through the environment, never written into them' {

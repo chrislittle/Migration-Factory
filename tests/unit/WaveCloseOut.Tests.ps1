@@ -169,6 +169,23 @@ Describe 'REACH-1: close-out gives finished waves their capacity back' {
         $events | Should -Match 'ARM said no'
     }
 
+    It 'RESERVATION-JOIN-RACE-1: a release that Azure refused for one reservation says how many it released and how many it did not' {
+        NewCloseOutClaim -RunPath $script:runPath -Name 'c1'
+        Mock -ModuleName VmMigrationFactory Remove-VmfCapacityReservations {
+            $ex = [System.InvalidOperationException]::new("The product released 2 of the on-demand capacity reservations of wave 'prod-1', and 1 on-demand capacity reservation was not released. Azure said: still referenced")
+            $ex.Data['VmfReleaseOutcome'] = [pscustomobject]@{
+                Released = @([pscustomobject]@{ Size = 'Standard_D2s_v6' }, [pscustomobject]@{ Size = 'Standard_E2s_v6' })
+                NotReleased = @([pscustomobject]@{ Size = 'Standard_E4s_v6' }) }
+            throw $ex
+        }
+        $r = Invoke-VmfWaveCloseOut -RunPath $script:runPath -Wave 'prod-1' `
+            -Result (WaveResult @{ MIGRATED = 3 })
+        $r.Action | Should -Be 'held'
+        $r.Released | Should -Be 2
+        $events = Get-Content (Join-Path $script:runPath 'logs' 'events.jsonl') -Raw
+        $events | Should -Match 'The product released 2 on-demand capacity reservations, and 1 was not released, so Azure can still bill them. Select Release on the wave.'
+        $events | Should -Not -Match 'did not release its on-demand capacity reservations'
+    }
     It 'only this wave is considered' {
         NewCloseOutClaim -RunPath $script:runPath -Name 'other' -Wave 'prod-2'
         $r = Invoke-VmfWaveCloseOut -RunPath $script:runPath -Wave 'prod-1' `

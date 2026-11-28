@@ -61,9 +61,9 @@ Describe 'MANA-LINUX-KERNEL-1: the contracts' {
     # encryption of every disk); v21 keeps the record.
     It 'vm-state v18 declares the record, and the store writes v21, which keeps it' {
         $schema = Get-Content (Join-Path $script:schemas 'vm-state.schema.json') -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
         @($schema.properties.captured.properties.kernelUpdate.properties.result.enum) | Should -Be @('running', 'updated', 'failed', 'stopped')
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
     }
 
     It 'the stop has its own reason: the machine is put back, and a retry after the fix works' {
@@ -755,7 +755,7 @@ Describe 'MANA-LINUX-KERNEL-1: RUN the preparation step' {
             $rec.kernelAfter | Should -Be '5.15.0-1102-azure'
             $rec.package | Should -Be 'linux-azure'
             $rec.packageManager | Should -Be 'apt-get'
-            $doc.schemaVersion | Should -Be 51   # SAFETY-CMK-1 took v21, ROLLBACK-DISKS-FIRST-1 v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
+            $doc.schemaVersion | Should -Be 52   # SAFETY-CMK-1 took v21, ROLLBACK-DISKS-FIRST-1 v22, RECOVER-ALL-DISKS-1 v23, ROLLBACK-CRG-1 v24, SWAP-REFUSED-AFTER-STOP-1 v25, MADE-DISK-RECORD-1 v26, RESTORE-END-JOB-1 v27, FINISH-EMPTY-LUN-PROOF-1 v28, FINISH-KEPT-DISKS-1 v29, RESTORE-EARLIER-DELETE-1 v40
             $doc.captured.driver.facts.kernelVersion | Should -Be '5.15.0-1102-azure' -Because 'the reading on the new kernel replaces the old one'
             $doc.captured.acceleratedNetworking.manaDriver | Should -Be 'present'
         }

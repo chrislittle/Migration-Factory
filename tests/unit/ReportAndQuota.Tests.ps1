@@ -212,6 +212,8 @@ Describe 'New-VmfReport (REPORT-1)' {
         $script:runPath = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-crpt-$([guid]::NewGuid().ToString('N').Substring(0,8))"
         New-Item -ItemType Directory -Path (Join-Path $script:runPath 'state') -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $script:runPath 'capacity') -Force | Out-Null
+        $script:capacityClaimSchema = Join-Path $PSScriptRoot '..' '..' 'schemas' 'capacity-claim.schema.json'
+        $script:capacityHistorySchema = Join-Path $PSScriptRoot '..' '..' 'schemas' 'capacity-history.schema.json'
         # VERIFY-FP-1 part 3b: the report renders the migration record, which
         # starts from the run's manifest.
         @{ schemaVersion = 9; kind = 'migration'; runId = 'r1'; createdUtc = '2026-11-01T09:00:00Z' } |
@@ -258,10 +260,15 @@ Describe 'New-VmfReport (REPORT-1)' {
             )
         } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $script:runPath 'state' 'broken-01.json')
         @{
-            schemaVersion = 1; runId = 'r1'; wave = 'prod-1'; region = 'centralus'; zone = $null
+            schemaVersion = 15; runId = 'r1'; wave = 'prod-1'
+            subscriptionId = '00000000-0000-0000-0000-000000000000'; resourceGroup = 'rg-example'
+            region = 'centralus'; zone = $null
             size = 'Standard_D4ds_v6'; vmFamily = 'StandardDdsv6Family'; state = 'RELEASED'; blockReason = $null
-            demand = @{ instances = 1; reservableInstances = 1; vcpus = 4 }
-            quota = @{ limit = 10; used = 0; requestId = $null; requestedUtc = $null }
+            demand = @{ instances = 1; reservableInstances = 1; ownGroupVmIds = @(); vcpus = 4
+                familyVcpus = 4; regionalVcpus = 0; regionalAdds = 0 }
+            quota = @{ limit = 10; used = 0; regionalLimit = 10; regionalUsed = 0; name = $null
+                requestAccess = $null; requestId = $null; requestedUtc = $null; regionalRequestId = $null
+                regionalRequestedUtc = $null; checkedUtc = '2026-11-01T12:00:00Z' }
             reservation = @{ groupId = 'g'; reservationId = 'r'; createdUtc = '2026-11-01T14:00:00Z'
                              releasedUtc = '2026-11-02T03:00:00Z'; consumedInstances = 1 }
             associatedVmIds = @('/s/rg/vm/tf-web'); notes = @()
@@ -364,13 +371,191 @@ Describe 'New-VmfReport (REPORT-1)' {
             $section = [regex]::Match($html, '(?s)<h2>Capacity and cost</h2>.*?</table>').Value
             $section | Should -Not -BeNullOrEmpty -Because 'the heading says "and"'
             $html | Should -Not -Match 'Capacity &amp;'
-            $row = [regex]::Match($section, '<tr><td>Standard_E2s_v6 @ centralus</td>.*?</tr>').Value
+            # REPORT-CAPACITY-WAVE-1: the wave now precedes the size.
+            $row = [regex]::Match($section, '<tr><td>prod-1</td><td>Standard_E2s_v6 @ centralus</td><td>.*?</td><td>-</td>.*?</tr>').Value
             $row | Should -Match '<td>-</td><td>-</td><td>-</td><td>No capacity reservation</td>' -Because 'a claim with no reservation reserved nothing'
             $row | Should -Match '>Quota checked</span>'
             $section | Should -Match '>Released</span>' -Because 'every state is said in words'
             $section | Should -Not -MatchExactly 'QUOTA_VERIFIED|RELEASED|BestEffort|[Gg]eneral capacity'
         }
         finally { Remove-Item (Join-Path $script:runPath 'capacity' 'c3.json') -Force }
+    }
+
+    It 'names both waves on separate rows of the same size, with each record state' {
+        $firstClaimPath = Join-Path $script:runPath 'capacity' 'c1.json'
+        $firstClaim = Get-Content -LiteralPath $firstClaimPath -Raw | ConvertFrom-Json
+        $firstClaim.wave = 'wave-2'
+        $firstClaim.state = 'BLOCKED'
+        $firstClaim.blockReason = 'quota-shortfall'
+        $firstClaim.reservation = @{
+            groupId = $null; reservationId = $null; createdUtc = $null; releasedUtc = $null; consumedInstances = 0
+        }
+        $firstClaim | ConvertTo-Json -Depth 20 | Set-Content $firstClaimPath
+
+        $secondClaim = $firstClaim | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $secondClaim.wave = 'wave-3'
+        $secondClaim.state = 'QUOTA_VERIFIED'
+        $secondClaim.blockReason = $null
+        $secondClaim | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $script:runPath 'capacity' 'c2.json')
+
+        foreach ($claimFile in @($firstClaimPath, (Join-Path $script:runPath 'capacity' 'c2.json'))) {
+            $claimIsValid = Test-Json -Json (Get-Content -LiteralPath $claimFile -Raw) -SchemaFile $script:capacityClaimSchema -ErrorAction Stop
+            $claimIsValid | Should -BeTrue
+        }
+
+        $html = Get-Content -LiteralPath (New-VmfReport -OutPath $script:runPath) -Raw
+        $section = [regex]::Match($html, '(?s)<h2>Capacity and cost</h2>.*?</table>').Value
+        $section | Should -Match '<th>Wave</th><th>Size / region</th>'
+        $rows = @([regex]::Matches($section, '<tr><td>.*?</tr>') | ForEach-Object { $_.Value })
+        $rows.Count | Should -Be 2
+        @($rows | Where-Object { $_ -match '<td>wave-2</td><td>Standard_D4ds_v6 @ centralus</td><td>.*?</td><td>-</td>.*<span[^>]*>Blocked</span>' }).Count | Should -Be 1
+        @($rows | Where-Object { $_ -match '<td>wave-3</td><td>Standard_D4ds_v6 @ centralus</td><td>.*?</td><td>-</td>.*<span[^>]*>Quota checked</span>' }).Count | Should -Be 1
+    }
+
+    It 'encodes the wave as text rather than report markup' {
+        $claimPath = Join-Path $script:runPath 'capacity' 'c1.json'
+        $claim = Get-Content -LiteralPath $claimPath -Raw | ConvertFrom-Json
+        $claim.wave = '<b>Wave & "one"</b>'
+        $claim | ConvertTo-Json -Depth 20 | Set-Content $claimPath
+
+        $claimIsValid = Test-Json -Json (Get-Content -LiteralPath $claimPath -Raw) -SchemaFile $script:capacityClaimSchema -ErrorAction Stop
+        $claimIsValid | Should -BeTrue
+        $html = Get-Content -LiteralPath (New-VmfReport -OutPath $script:runPath) -Raw
+        $html | Should -Match ([regex]::Escape('<td>&lt;b&gt;Wave &amp; &quot;one&quot;&lt;/b&gt;</td>'))
+        $html | Should -Not -Match ([regex]::Escape($claim.wave))
+    }
+
+    It 'names the whole-plan capacity claim Not in a wave' {
+        $claimPath = Join-Path $script:runPath 'capacity' 'c1.json'
+        $claim = Get-Content -LiteralPath $claimPath -Raw | ConvertFrom-Json
+        $claim.wave = 'unscheduled'
+        $claim | ConvertTo-Json -Depth 20 | Set-Content $claimPath
+        $emptyPath = Join-Path $script:runPath 'capacity' 'c2.json'
+        $claim.wave = ''
+        $claim | ConvertTo-Json -Depth 20 | Set-Content $emptyPath
+        $casePath = Join-Path $script:runPath 'capacity' 'c3.json'
+        $claim.wave = 'Unscheduled'
+        $claim | ConvertTo-Json -Depth 20 | Set-Content $casePath
+        foreach ($file in @($claimPath, $emptyPath, $casePath)) {
+            (Test-Json -Json (Get-Content -LiteralPath $file -Raw) -SchemaFile $script:capacityClaimSchema -ErrorAction Stop) | Should -BeTrue
+        }
+
+        $section = [regex]::Match((Get-Content -LiteralPath (New-VmfReport -OutPath $script:runPath) -Raw), '(?s)<h2>Capacity and cost</h2>.*?</table>').Value
+        @([regex]::Matches($section, '<tr><td>Not in a wave</td>')).Count | Should -Be 2
+        @([regex]::Matches($section, '<tr><td>Unscheduled</td>')).Count | Should -Be 1
+        @([regex]::Matches($section, '<tr><td>unscheduled</td>')).Count | Should -Be 0
+    }
+
+    It 'distinguishes capacity claims by zone and subscription within one wave and size' {
+        $claimPath = Join-Path $script:runPath 'capacity' 'c1.json'
+        $claim = Get-Content -LiteralPath $claimPath -Raw | ConvertFrom-Json
+        $claim.state = 'QUOTA_VERIFIED'
+        $claim.reservation = @{
+            groupId = $null; reservationId = $null; createdUtc = $null; releasedUtc = $null; consumedInstances = 0
+        }
+        foreach ($cell in @(
+            @{ name = 'c1'; sub = '00000000-0000-0000-0000-000000000000'; zone = '1' },
+            @{ name = 'c2'; sub = '00000000-0000-0000-0000-000000000000'; zone = '2' },
+            @{ name = 'c3'; sub = '11111111-2222-3333-4444-555555555555'; zone = '1' },
+            @{ name = 'c4'; sub = '11111111-2222-3333-4444-555555555555'; zone = '2' }
+        )) {
+            $claim.subscriptionId = $cell.sub
+            $claim.zone = $cell.zone
+            $file = Join-Path $script:runPath 'capacity' "$($cell.name).json"
+            $claim | ConvertTo-Json -Depth 20 | Set-Content $file
+            (Test-Json -Json (Get-Content -LiteralPath $file -Raw) -SchemaFile $script:capacityClaimSchema -ErrorAction Stop) | Should -BeTrue
+        }
+
+        $section = [regex]::Match((Get-Content -LiteralPath (New-VmfReport -OutPath $script:runPath) -Raw), '(?s)<h2>Capacity and cost</h2>.*?</table>').Value
+        $section | Should -Match '<th>Subscription</th>'
+        $section | Should -Match '<th>Zone</th>'
+        $rows = @([regex]::Matches($section, '<tr><td>.*?</tr>') | ForEach-Object { $_.Value })
+        $rows.Count | Should -Be 4
+        foreach ($sub in @('00000000-0000-0000-0000-000000000000', '11111111-2222-3333-4444-555555555555')) {
+            foreach ($zone in @('1', '2')) {
+                @($rows | Where-Object { $_ -match "<td>$sub</td>" -and $_ -match "<td>$zone</td>" }).Count | Should -Be 1
+            }
+        }
+    }
+
+    It 'groups empty and unscheduled machine waves under one Not in a wave heading' {
+        $machine = { param($name, $wave)
+            [ordered]@{
+                vmId = "/s/rg/vm/$name"; name = $name; wave = $wave; path = 'A'; outcome = 'notStarted'
+                before = [ordered]@{ size = 'Standard_D4ds_v4'; controller = 'SCSI' }
+                target = [ordered]@{ size = 'Standard_D4ds_v6'; controller = 'NVMe' }
+                now = [ordered]@{ size = 'Standard_D4ds_v4' }; steps = @()
+            }
+        }
+        $record = [ordered]@{ runId = 'r1'; decisions = @(); machines = @((& $machine 'first' 'unscheduled'), (& $machine 'second' '')) }
+        $html = InModuleScope VmMigrationFactory -Parameters @{ reportRecord = $record } {
+            ConvertTo-VmfReportHtml -Record $reportRecord
+        }
+        $section = [regex]::Match($html, '(?s)3</span> Machines.*?</section>').Value
+        @([regex]::Matches($section, '<tr class="wave"><td colspan="5">Not in a wave')).Count | Should -Be 1
+        $section | Should -Match '2 machines'
+        $section | Should -Match '>first<'
+        $section | Should -Match '>second<'
+        $section | Should -Not -Match '<tr class="wave"><td colspan="5">unscheduled'
+        $html | Should -Match '2 machines &middot; 0 waves'
+    }
+
+    It 'counts only the real wave when a MANUAL machine is unscheduled' {
+        $machine = { param($name, $wave, $path)
+            [ordered]@{
+                vmId = "/s/rg/vm/$name"; name = $name; wave = $wave; path = $path; outcome = 'notStarted'
+                before = [ordered]@{ size = 'Standard_D4ds_v4'; controller = 'SCSI' }
+                target = [ordered]@{ size = 'Standard_D4ds_v6'; controller = 'NVMe' }
+                now = [ordered]@{ size = 'Standard_D4ds_v4' }; steps = @()
+            }
+        }
+        $record = [ordered]@{ runId = 'r1'; decisions = @(); machines = @(
+            (& $machine 'first' 'w1' 'A'), (& $machine 'second' 'unscheduled' 'MANUAL')
+        ) }
+        $html = InModuleScope VmMigrationFactory -Parameters @{ reportRecord = $record } {
+            ConvertTo-VmfReportHtml -Record $reportRecord
+        }
+        $html | Should -Match '2 machines &middot; 1 wave'
+        $section = [regex]::Match($html, '(?s)3</span> Machines.*?</section>').Value
+        $section | Should -Match '<tr class="wave"><td colspan="5">w1'
+        $section | Should -Match '<tr class="wave"><td colspan="5">Not in a wave'
+    }
+
+    It 'keeps the original wave and released state beside live claims for the same size' {
+        $historyClaimPath = Join-Path $script:runPath 'capacity' 'c1.json'
+        $historyClaim = Get-Content -LiteralPath $historyClaimPath -Raw | ConvertFrom-Json
+        $historyClaim.wave = 'wave-2'
+        $historyClaim.state = 'RELEASED'
+        $historyRecord = @{
+            schemaVersion = 1; clearedUtc = '2026-11-01T12:00:00Z'; because = 'checked'
+            claim = $historyClaim
+        }
+        Remove-Item -LiteralPath $historyClaimPath
+        New-Item -ItemType Directory -Path (Join-Path $script:runPath 'capacity-history') -Force | Out-Null
+        $historyFile = Join-Path $script:runPath 'capacity-history' 'first.json'
+        $historyRecord | ConvertTo-Json -Depth 20 | Set-Content $historyFile
+
+        $liveClaim = $historyClaim | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $liveClaim.wave = 'wave-3'
+        $liveClaim.state = 'QUOTA_VERIFIED'
+        $liveClaim.reservation = @{
+            groupId = $null; reservationId = $null; createdUtc = $null; releasedUtc = $null; consumedInstances = 0
+        }
+        $liveClaim | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $script:runPath 'capacity' 'c2.json')
+
+        $historyClaimIsValid = Test-Json -Json ($historyRecord.claim | ConvertTo-Json -Depth 20) -SchemaFile $script:capacityClaimSchema -ErrorAction Stop
+        $historyClaimIsValid | Should -BeTrue
+        $historyIsValid = Test-Json -Json (Get-Content -LiteralPath $historyFile -Raw) -SchemaFile $script:capacityHistorySchema -ErrorAction Stop
+        $historyIsValid | Should -BeTrue
+        $liveClaimIsValid = Test-Json -Json (Get-Content -LiteralPath (Join-Path $script:runPath 'capacity' 'c2.json') -Raw) -SchemaFile $script:capacityClaimSchema -ErrorAction Stop
+        $liveClaimIsValid | Should -BeTrue
+
+        $html = Get-Content -LiteralPath (New-VmfReport -OutPath $script:runPath) -Raw
+        $section = [regex]::Match($html, '(?s)<h2>Capacity and cost</h2>.*?</table>').Value
+        $rows = @([regex]::Matches($section, '<tr><td>.*?</tr>') | ForEach-Object { $_.Value })
+        $rows.Count | Should -Be 2
+        @($rows | Where-Object { $_ -match '<td>wave-2</td><td>Standard_D4ds_v6 @ centralus</td><td>.*?</td><td>-</td>.*<span[^>]*>Released</span>' }).Count | Should -Be 1
+        @($rows | Where-Object { $_ -match '<td>wave-3</td><td>Standard_D4ds_v6 @ centralus</td><td>.*?</td><td>-</td>.*<span[^>]*>Quota checked</span>' }).Count | Should -Be 1
     }
 
     It 'shows the reduced reservation guarantee for AvSet workloads (CAP-2)' {
@@ -386,11 +571,11 @@ Describe 'New-VmfReport (REPORT-1)' {
 
         $html = Get-Content (New-VmfReport -OutPath $script:runPath) -Raw
         # Reserved column carries the RESERVABLE count (2), never total demand (4)
-        $html | Should -Match 'Standard_D2s_v6 @ centralus</td><td>2</td><td>2</td>'
+        $html | Should -Match 'Standard_D2s_v6 @ centralus</td><td>[^<]*</td><td>-</td><td>2</td><td>2</td>'
         # the platform-limitation explanation is spelled out for stakeholders
         $html | Should -Match 'Azure does not allow a capacity reservation for a machine in an availability set\.'
         # the v1-shaped claim (no reservableInstances) shows no general-capacity portion
-        $html | Should -Match 'Standard_D4ds_v6 @ centralus</td><td>1</td><td>-</td>'
+        $html | Should -Match 'Standard_D4ds_v6 @ centralus</td><td>[^<]+</td><td>-</td><td>1</td><td>-</td>'
     }
 
     # REPORT-AUTO-1 REWROTE these two. The first pinned a sign-off typed into

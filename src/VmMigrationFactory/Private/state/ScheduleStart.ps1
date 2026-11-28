@@ -57,12 +57,95 @@ function Test-VmfScheduleDue {
         [Parameter(Mandatory)][datetime]$AsOf
     )
     if ([string]$Schedule.state -ne 'pending') { return $false }
-    # A document read with ConvertFrom-Json holds a date value; one read with
-    # -DateKind String holds the text that was written ('o', UTC).
-    $value = $Schedule.runAtUtc
-    $runAt = if ($value -is [datetime]) { $value.ToUniversalTime() }
-             else { [datetime]::Parse([string]$value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal) }
-    $runAt -le $AsOf.ToUniversalTime()
+    (ConvertFrom-VmfScheduleTime -Value $Schedule.runAtUtc) -le $AsOf.ToUniversalTime()
+}
+
+function ConvertFrom-VmfScheduleTime {
+    <#
+    .SYNOPSIS
+        A time of a schedule document (runAtUtc, startingUtc, startedUtc) as
+        a UTC date. A document read with ConvertFrom-Json holds a date value;
+        one read with -DateKind String holds the text that was written ('o',
+        UTC). Both are taken.
+    #>
+    [CmdletBinding()]
+    [OutputType([datetime])]
+    param([Parameter(Mandatory)]$Value)
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    [datetime]::Parse([string]$Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+}
+
+# SCHEDULE-WINDOW-LATE-START-1: how late a start can be and still be "at its
+# scheduled time". The pass runs every 5 minutes, and a start that Azure did
+# not make is made again after the 10 minute grace period below, so a start
+# up to 10 minutes after the time is a start at that time. A later start names
+# the time it started: the line "started at its scheduled time" was written
+# for a start hours late (CODE-AUDIT-1 wave 2, FACADE-1).
+$script:VmfScheduleOnTimeMinutes = 10
+
+function Test-VmfPlanStartsWaveUnscheduled {
+    <#
+    .SYNOPSIS
+        SCHEDULE-WINDOW-LATE-START-1 review: would a signed-off plan start
+        this wave by itself if it had no start time? The plan's own rules: a
+        consent (Test-VmfPlanRunConsent) and no refusal for a start nobody
+        presses (Get-VmfUnattendedStartRefusal). The wave card asks the same
+        question (planStartsWave).
+    .DESCRIPTION
+        When it would, Cancel the scheduled start is no way to start the wave
+        at a time a person picks: Get-VmfNextPlanWave holds back only a wave
+        with a start time, so the plan starts the wave in about 5 minutes,
+        with no window.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RunPath,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$PlanText,
+        [Parameter(Mandatory)][string]$Wave
+    )
+    if (-not $PlanText) { return $false }
+    $consent = Test-VmfPlanRunConsent -RunPath $RunPath -PlanText $PlanText
+    if (-not $consent.Pass) { return $false }
+    -not (Get-VmfUnattendedStartRefusal -RunPath $RunPath -PlanText $PlanText -Wave $Wave -Consent $consent)
+}
+
+function Get-VmfScheduleHeldWayOut {
+    <#
+    .SYNOPSIS
+        SCHEDULE-WINDOW-LATE-START-1 review: what an operator does with a
+        scheduled wave that its time window holds. Always a new start time.
+        Cancel then Start this wave only when no signed-off plan would start
+        the wave by itself (-Covered false): with such a plan, a cancel lets
+        the plan start the wave with no window.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][switch]$Covered)
+    $newTime = 'To start it, select Set a new start time on the wave.'
+    if ($Covered) { return $newTime }
+    "$newTime To start it now, select Cancel the scheduled start, then select Start this wave."
+}
+function Get-VmfScheduledStartWhen {
+    <#
+    .SYNOPSIS
+        SCHEDULE-WINDOW-LATE-START-1: the words for when a scheduled start
+        was made - "at its scheduled time", or the time and how many minutes
+        after the scheduled time - for every line that says a scheduled wave
+        started.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]$Schedule,
+        # A date, or the text a schedule document holds ('o', UTC).
+        [Parameter(Mandatory)]$StartedUtc
+    )
+    $runAt = ConvertFrom-VmfScheduleTime -Value $Schedule.runAtUtc
+    $at = ConvertFrom-VmfScheduleTime -Value $StartedUtc
+    $late = [int][math]::Floor(($at - $runAt).TotalMinutes)
+    if ($late -le $script:VmfScheduleOnTimeMinutes) { return 'at its scheduled time' }
+    "at $($at.ToString('yyyy-MM-dd HH:mm')) UTC, $late minutes after its scheduled time"
 }
 
 # SCHEDULE-START-ONCE-1 review: how long a start record with no execution in
@@ -306,5 +389,5 @@ function Get-VmfScheduleStartRefusal {
     [OutputType([string])]
     param([Parameter()][AllowNull()]$Schedule, [Parameter(Mandatory)][string]$Wave)
     if (-not $Schedule -or [string]$Schedule.state -notin @('starting', 'started')) { return $null }
-    "409: The service started wave $Wave at its scheduled time, or is starting it now, so you cannot change its scheduled start. The engine removes the start time when it starts the wave. If the wave changed, the wave stays scheduled."
+    "409: The service started wave $Wave at its scheduled time, or is starting it now, so you cannot change its scheduled start. The product removes the start time when it starts the wave. If the wave changed, the wave stays scheduled."
 }

@@ -185,7 +185,7 @@ Describe 'SAFETY-3: each copy is locked the moment it exists, and the record say
     It 'the lock is recorded in the state document contract (v8), not smuggled past it' {
         $schema = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
         # v8 added the locks; SAFETY-RETRY-1 moved the document to v9 (earlierCopies).
-        $schema.properties.schemaVersion.const | Should -BeGreaterOrEqual 8
+        @($schema.properties.schemaVersion.enum)[-1] | Should -BeGreaterOrEqual 8
         $schema.properties.safety.properties.PSObject.Properties.Name | Should -Contain 'pristineSnapshotLocked'
         $schema.properties.safety.properties.PSObject.Properties.Name | Should -Contain 'snapshotLocked'
         $schema.properties.safety.properties.PSObject.Properties.Name | Should -Contain 'locksAllowed'

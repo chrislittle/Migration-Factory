@@ -136,7 +136,9 @@ Describe 'RENAME-WAY-BACK-1: the check itself' {
         @($script:dataValues).Count | Should -BeGreaterThan 500
         @($script:schemaText).Count | Should -BeGreaterThan 100
         @($script:psStrings).Count | Should -BeGreaterThan 5000
-        $script:architecture.Text.Length | Should -BeGreaterThan 100000
+        # ARCH-REWRITE-1 (2026-11-26): the rewritten document is shorter by
+        # design; this only proves the file was read, not how long it is.
+        $script:architecture.Text.Length | Should -BeGreaterThan 20000
         $script:codeFileCount | Should -BeGreaterThan 300
         # The code-only reading keeps the strings a page shows.
         (@($script:dashboard | Where-Object Where -match 'migrations\.js$')[0].Text) | Should -Match 'A rollback or a restore of a machine uses these copies'

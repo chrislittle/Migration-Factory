@@ -26,7 +26,7 @@ const UX_ACT = liftConst('migrations.html', 'UX_ACT');
 const UX_MISC = liftConst('migrations.html', 'UX_MISC');
 const UX_COPIES = liftConst('migrations.html', 'UX_COPIES');
 Object.assign(globalThis, { UX_ACT, UX_COPIES, esc: (s) => String(s ?? ''), agoSpan: (s) => String(s) });
-const page = liftAll('migrations.html', ['recordedMachineDiskIds', 'madeDiskRows', 'powerOwed', 'retryHeld']);
+const page = liftAll('migrations.html', ['recordedMachineDiskIds', 'madeDiskRows', 'powerOwed', 'retryEntryState', 'retryHeld']);
 
 const MIG = pageSource(path.join(__dirname, '..', '..', 'src', 'dashboard', 'migrations.html'));
 

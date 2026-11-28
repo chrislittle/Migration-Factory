@@ -115,7 +115,7 @@ function Invoke-VmfDecisionCarryForward {
     $paRead = Read-VmfCarryRecord -RunPath $RunPath -RelPath 'plan-approval.json' -Depth 8
     $pa = $paRead.Document
     # WAVE-APPROVE-1 (second review, the rule of 2026-10-10): a sign-off
-    # of THIS plan passes every wave at the approval gate (Test-VmfWaveApproval).
+    # of THIS plan passes every wave it lists at the approval gate (Test-VmfWaveApproval).
     # Moved past an operator's decision, a v3 sign-off passed the decided wave
     # with its approval removed, and the timer started it with no approver
     # looking. So a v3 sign-off moves only together with the wave's approval -

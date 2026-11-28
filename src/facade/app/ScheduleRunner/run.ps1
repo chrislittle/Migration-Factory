@@ -211,7 +211,7 @@ try {
                 # is a warning in the service log, with its words, and the pass goes on.
                 & (Get-Module VmMigrationFactory) { param($sp, $why)
                     Write-VmfStepLine -RunPath $sp -Step 'resume' -Outcome fail `
-                        -Detail "The engine could not be checked for a wave that stopped mid-flight: $why. A stopped wave in this run will not be restarted until this is dealt with."
+                        -Detail "The service could not check the engine job of a wave that stopped before it finished: $why. The service does not start a stopped wave of this run again until this is fixed."
                 } $store $reason
             }
             # STALE-WAVE-HOLD-1: and remove the hold a stopped wave worker left on

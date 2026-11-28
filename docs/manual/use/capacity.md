@@ -228,13 +228,22 @@ To give an on-demand capacity reservation back, select **Release** beside it in 
 
 - The product refuses a release while machines of the wave are migrating, because they can use the on-demand capacity reservation. The editor does not show **Release** then.
 - Machines of the wave that wait for a decision or a retry lose the capacity the on-demand capacity reservation held for them.
+- The release sets the reserved quantity to 0. Then it removes the machines from the capacity reservation group, and the machines continue to run.
+- The release removes each machine that the quota record names. It also removes each machine of the same size that Azure shows in the capacity reservation group.
+- If Azure refuses to release one on-demand capacity reservation, the product releases the others. The activity log shows what Azure said. Select **Release** again.
 - To reserve again, select **Check the quota**, then **Reserve capacity** on the wave.
 
 A wave that holds an on-demand capacity reservation cannot change. The editor refuses to save a change to it, and so does **Change target** on its machines. The save would delete the only record of the on-demand capacity reservation. Release it first, then change the wave.
 
 ## If an on-demand capacity reservation shows Not confirmed
 
-**Not confirmed** means Azure did not say that it holds the capacity. Azure did not answer in time, or the product stopped before the answer came. Azure can still make the on-demand capacity reservation, and then it bills.
+**Not confirmed** means Azure did not say that it holds the capacity. Azure did not answer in time, the product stopped before the answer came, or the product could not read the answer from Azure. Azure can still make the on-demand capacity reservation, and then it bills.
+
+The card shows **On-demand capacity reservation failed** only in these cases. Then nothing is held.
+
+- Azure refuses the request, and then has no such on-demand capacity reservation.
+- Azure reports provisioningState **Failed** or **Canceled**.
+- The product stopped before it sent the request.
 
 A capacity reservation uses the vCPU quota of its size family and of its region, also when no machine uses it. Azure refuses to make a capacity reservation that is more than the vCPU quota.
 

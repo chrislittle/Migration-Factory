@@ -158,7 +158,7 @@ Describe 'STATE-3: the version the store reads' {
         # nothing, while a test failing because the WRITER and the CONTRACT
         # disagree is the bug that matters: documents written to a version the
         # schema does not describe.
-        $declared = (Get-Content $script:schemaFile -Raw | ConvertFrom-Json).properties.schemaVersion.const
+        $declared = @((Get-Content $script:schemaFile -Raw | ConvertFrom-Json).properties.schemaVersion.enum)[-1]
         $declared | Should -BeGreaterThan 1
 
         $rp = Script:NewDocRun
@@ -172,8 +172,10 @@ Describe 'STATE-3: the version the store reads' {
         finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
-    It 'OLD-STATE-READERS-FINISH-1: an earlier version is refused, never read - nothing of this version writes one' {
-        foreach ($oldVersion in 1, ((Get-Content $script:schemaFile -Raw | ConvertFrom-Json).properties.schemaVersion.const - 1)) {
+    It 'OLD-STATE-READERS-FINISH-1: a version from before 1.0 is refused, never read - nothing of this version writes one' {
+        # RESTORE-RESUME-SAME-COPY-1: v51 is read (the next test); 1.0.0 wrote
+        # v51, so v50 and below never reached an installation.
+        foreach ($oldVersion in 1, 50) {
         $rp = Script:NewDocRun
         try {
             {
@@ -188,6 +190,74 @@ Describe 'STATE-3: the version the store reads' {
         }
         finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
         }
+    }
+    # RESTORE-RESUME-SAME-COPY-1: 1.0.0 and 1.1.0 wrote v51 (git show
+    # v1.0.0:schemas/vm-state.schema.json), so every installation holds v51
+    # documents - machines mid-move and restores in flight among them. They
+    # are read as they are, and the next write makes them v52.
+    It 'a v51 document from 1.0.0 or 1.1.0 is read as it is, validates, and its next write is v52' {
+        $rp = Script:NewDocRun
+        try {
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $rp } {
+                param($rp)
+                $file = Get-ChildItem (Join-Path $rp 'state') -Filter '*.json' | Select-Object -First 1
+                $raw = Get-Content $file.FullName -Raw | ConvertFrom-Json
+                $raw.schemaVersion = 51
+                $raw | ConvertTo-Json -Depth 30 | Set-Content $file.FullName
+                $doc = Read-VmfStateDoc -RunPath $rp -VmId '/subscriptions/s/vm/a'
+                $doc.schemaVersion | Should -Be 51 -Because 'a read changes nothing'
+                (Get-Content $file.FullName -Raw | ConvertFrom-Json).schemaVersion | Should -Be 51
+                Test-VmfStateDocVersionRead -Version 51 | Should -BeTrue
+                Test-VmfStateDocVersionRead -Version 52 | Should -BeTrue
+                Test-VmfStateDocVersionRead -Version 50 | Should -BeFalse
+                Test-VmfStateDocVersionRead -Version 53 | Should -BeFalse
+                Test-VmfStateDocVersionRead -Version $null | Should -BeFalse
+                Write-VmfStateDoc -RunPath $rp -Document $doc
+                (Get-Content $file.FullName -Raw | ConvertFrom-Json).schemaVersion | Should -Be 52
+                # A map written at v51 too (the writer takes both shapes).
+                $map = [ordered]@{ schemaVersion = 51; runId = 'sc-test'; vmId = '/subscriptions/s/vm/b'; state = 'PLANNED'; history = @([ordered]@{ utc = '2026-11-20T00:00:00Z'; state = 'PLANNED' }) }
+                Write-VmfStateDoc -RunPath $rp -Document $map
+                (Read-VmfStateDoc -RunPath $rp -VmId '/subscriptions/s/vm/b').schemaVersion | Should -Be 52
+            }
+            $schema = Get-Content $script:schemaFile -Raw | ConvertFrom-Json
+            @($schema.properties.schemaVersion.enum) | Should -Be @(51, 52)
+            $v51 = '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"putBackJob":{"kind":"restore","operationId":"op-1","startedUtc":"2026-11-20T00:00:00Z","options":{"diskNaming":"preserve"},"stamp":"202611200000","phase":"tempRemoved","resumes":0}}'
+            Test-Json -Json $v51 -SchemaFile $script:schemaFile | Should -BeTrue -Because 'a v51 record of a restore in flight, with no dataOriginalsRemoved'
+            Test-Json -Json ($v51 -replace '"schemaVersion":51', '"schemaVersion":50') -SchemaFile $script:schemaFile -ErrorAction SilentlyContinue | Should -BeFalse
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    # RESTORE-RESUME-SAME-COPY-1: the store's reader is the only gate. Every
+    # other reader - the service (FacadeCore, which also reads state/*.json
+    # raw for the pages), retention, the report - takes what Read-VmfStateDoc
+    # returns, so a v51 record reaches them all. Before, the service's
+    # "try { Read-VmfStateDoc } catch { $null }" read a v51 record as none.
+    It 'a v51 record reaches the other readers: no other code checks the version, and the hold and refusal readers see a v51 restore in flight' {
+        . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+        $src = Join-Path $script:repoRoot 'src'
+        $hits = foreach ($file in Get-ChildItem $src -Recurse -Include '*.ps1', '*.psm1', '*.js') {
+            $lang = if ($file.Extension -eq '.js') { 'CStyle' } else { 'PowerShell' }
+            $code = Get-VmfCodeOnly -Language $lang -Text (Get-Content $file.FullName -Raw)
+            if ($code -match 'VmfStateDocSchemaVersion|VmfStateDocReadVersions|vm-state\.schema' -and $file.Name -ne 'StateStore.ps1') { $file.Name }
+        }
+        @($hits) | Should -BeNullOrEmpty
+        $rp = Script:NewDocRun
+        try {
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $rp } {
+                param($rp)
+                $file = Get-ChildItem (Join-Path $rp 'state') -Filter '*.json' | Select-Object -First 1
+                $raw = Get-Content $file.FullName -Raw | ConvertFrom-Json
+                $raw.schemaVersion = 51
+                $raw | Add-Member -NotePropertyName putBackJob -Force -NotePropertyValue ([pscustomobject]@{ kind = 'restore'; operationId = 'op-1'; startedUtc = '2026-11-20T00:00:00Z'
+                        options = [pscustomobject]@{ diskNaming = 'preserve' }; stamp = '202611200000'; phase = 'tempRemoved'; resumes = 0 })
+                $raw | ConvertTo-Json -Depth 30 | Set-Content $file.FullName
+                $doc = Read-VmfStateDoc -RunPath $rp -VmId '/subscriptions/s/vm/a'
+                Test-VmfPutBackJobHolds -Doc $doc | Should -BeTrue -Because 'retention keeps the copies of a v51 restore in flight'
+                Get-VmfPutBackJobRefusal -Doc $doc -VmName 'a' | Should -Match 'did not finish'
+                (Get-VmfPutBackJobOriginalsRemoved -Job $doc.putBackJob).Count | Should -Be 0 -Because 'a v51 checkpoint names no original data disk as deleted'
+            }
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'but an unknown version is still refused, never silently misread' {
         $rp = Script:NewDocRun
@@ -207,7 +277,10 @@ Describe 'STATE-3: the version the store reads' {
 
     It 'the rule is written down where the next person will look' {
         $store = Get-Content (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Private' 'state' 'StateStore.ps1') -Raw
-        $store | Should -Match 'OLD-STATE-READERS-FINISH-1: the current version only'
+        # RESTORE-RESUME-SAME-COPY-1: the rule changed - v51, which 1.0.0 and 1.1.0
+        # wrote, is read; a version from before 1.0 is not.
+        $store | Should -Match 'OLD-STATE-READERS-FINISH-1: no version from before 1.0 is read'
+        $store | Should -Match 'RESTORE-RESUME-SAME-COPY-1: 1.0.0 and 1.1.0 wrote v51'
     }
 }
 

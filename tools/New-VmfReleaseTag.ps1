@@ -34,9 +34,20 @@
          and that push started no CI.
       4. For C, tools/New-VmfRelease.ps1 commits the version on top of that
          head (its refusals: a dirty tree, not main, a version that does not
-         move forward), and the commit goes to main with NO force. When main
-         moved since step 1, git refuses, and nothing is tagged.
-      5. The annotated tag v<Version> on that commit, pushed with no force.
+         move forward). The commit stays in this checkout until step 5 passed.
+      5. RELEASE-EXPORT-FIRST-1: the public export of the commit to release
+         (-ExportScript, tools/Export-VmfPublicRelease.ps1), with the settings
+         of the public send (tools/Send-VmfPublicRelease.ps1): that exact
+         commit, -SkipSuite (CI result on it proved the suite,
+         RELEASE-NO-SECOND-SUITE-1), and the public-ready check, never
+         -AllowNoReadyGate. Its report must name that commit and <Version>,
+         say that the public-ready check passed and that the export passed. A
+         refusal stops here: nothing is pushed, tagged or released. On 1.0.0
+         and 1.1.0 the public send refused the export after the tag and the
+         private release were made.
+      6. For C, the commit goes to main with NO force. When main moved since
+         step 1, git refuses, and nothing is tagged.
+      7. The annotated tag v<Version> on that commit, pushed with no force.
 
     It gives { Version; Tag; Sha; CheckedSha; Made }.
 
@@ -61,11 +72,16 @@
 .PARAMETER WaitScript
     The tool that checks CI on a commit.
 
+.PARAMETER ExportScript
+    The public export tool. The Release workflow gives
+    ./tools/Export-VmfPublicRelease.ps1; tests give a stand-in. It has no
+    default, so no run of this tool can leave the export out.
+
 .PARAMETER Rest
     { param($Method, $Uri) }, handed to the CI check. Tests give a stand-in GitHub.
 
 .EXAMPLE
-    ./tools/New-VmfReleaseTag.ps1 -Version 1.1.0 -Repository $env:GITHUB_REPOSITORY
+    ./tools/New-VmfReleaseTag.ps1 -Version 1.1.0 -Repository $env:GITHUB_REPOSITORY -ExportScript ./tools/Export-VmfPublicRelease.ps1
 #>
 [CmdletBinding()]
 param(
@@ -76,6 +92,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Remote = 'origin',
     [string]$NewReleaseScript = (Join-Path $PSScriptRoot 'New-VmfRelease.ps1'),
     [string]$WaitScript = (Join-Path $PSScriptRoot 'Wait-VmfCiResult.ps1'),
+    [Parameter(Mandatory)][string]$ExportScript,
     [scriptblock]$Rest
 )
 
@@ -162,6 +179,49 @@ function Get-VmfCheckedCommit([string]$Sha) {
     throw "The last 50 commits under main change only the version, so no commit CI checked was found. Nothing was committed, tagged or released."
 }
 
+function Test-VmfReleaseExport([string]$Sha) {
+    # RELEASE-EXPORT-FIRST-1: the export the public send runs on the tag, run
+    # here on the commit the tag will go on, before anything leaves this
+    # checkout. The same tool, the same commit and the same settings
+    # (-SkipSuite, the public-ready check), and the same report checks, so it
+    # cannot pass where the public send would refuse.
+    $nothing = 'Nothing was pushed, tagged or released.'
+    $base = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+    $work = Join-Path $base ('vmf-release-export-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $tree = Join-Path $work 'tree'
+    $reportPath = Join-Path $work 'export-report.json'
+    $null = New-Item -ItemType Directory -Path $work
+    try {
+        Write-Host "Checking the public export of $Sha, as the public send will export it..."
+        $global:LASTEXITCODE = 0
+        try { & $ExportScript -Ref $Sha -OutDir $tree -SkipSuite -RepoRoot $RepoRoot | ForEach-Object { Write-Host $_ } }
+        catch { throw "The public export of $Sha stopped: $($_.Exception.Message) $nothing" }
+        $code = $LASTEXITCODE
+        $report = $null
+        if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+            try { $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json }
+            catch { throw "The public export of $Sha wrote an export-report.json that is not JSON: $($_.Exception.Message) $nothing" }
+        }
+        if ($code -ne 0) {
+            $found = if ($report -and $report.PSObject.Properties['findings']) { @($report.findings | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() }
+            $said = if ($found.Count) { ' It found: ' + ($found -join ' | ') } else { " Read the export's output above." }
+            throw "The public export of $Sha did not pass its checks (exit $code), so the public release would refuse this version.$said $nothing Fix the cause on main, then press Release again."
+        }
+        if (-not $report) { throw "The public export of $Sha wrote no export-report.json. $nothing" }
+        $reportSha = if ($report.PSObject.Properties['sha']) { [string]$report.sha } else { '' }
+        if ($reportSha -ne $Sha) { throw "The public export's report names the commit $reportSha, and this release tags $Sha. $nothing" }
+        $reportVersion = if ($report.PSObject.Properties['moduleVersion']) { [string]$report.moduleVersion } else { '' }
+        if ($reportVersion -ne $Version) { throw "The public export's report names the module version '$reportVersion', and this release is $Version. $nothing" }
+        $gate = if ($report.PSObject.Properties['readyGate']) { [string]$report.readyGate } else { '' }
+        if ($gate -ne 'passed') { throw "The public export's report says '$gate' about the public-ready check, and the public send needs 'passed'. $nothing" }
+        if (-not ($report.PSObject.Properties['passed'] -and $report.passed -eq $true)) { throw "The public export's report does not say that it passed. $nothing" }
+        Write-Host "The public export of $Sha passed its checks and the public-ready check."
+    }
+    finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # --- 1. the checkout is the head of main ------------------------------------------
 $mainSha = Get-VmfRemoteMain
 $head = @(Invoke-VmfReleaseGit 'read the checkout' rev-parse HEAD)[0]
@@ -202,13 +262,21 @@ $waitArgs = @{ Repository = $Repository; Sha = $checked; Event = @('push', 'work
 if ($Rest) { $waitArgs.Rest = $Rest }
 $null = & $WaitScript @waitArgs
 
-# --- 4. the version commit on top of that exact commit, to main with no force -------------
-if (-not $sha) {
+# --- 4. the version commit on top of that exact commit, in this checkout only -------------
+$newCommit = -not $sha
+if ($newCommit) {
     & $NewReleaseScript -Version $Version
     $sha = @(Invoke-VmfReleaseGit 'read the version commit' rev-parse HEAD)[0]
     if ((Get-VmfVersionCommitParent $sha) -ne $mainSha) {
         throw "The version commit ($sha) is not one commit of the version on top of main ($mainSha), so nothing was pushed, tagged or released."
     }
+}
+
+# --- 5. the public export of that commit, before anything leaves this checkout ------------
+Test-VmfReleaseExport $sha
+
+# --- 6. the version commit to main, with no force -----------------------------------------
+if ($newCommit) {
     try { $null = Invoke-VmfReleaseGit 'push the version commit to main' push $Remote "${sha}:refs/heads/main" }
     catch {
         throw "main moved after the run started, so git refused the version commit and nothing was tagged or released. Press Release again. ($($_.Exception.Message))"
@@ -217,7 +285,7 @@ if (-not $sha) {
     $made = 'the version commit'
 }
 
-# --- 5. the tag ----------------------------------------------------------------------------
+# --- 7. the tag ----------------------------------------------------------------------------
 if ($remoteTag.Count) {
     Write-Host "The tag $tag is already on $sha. Nothing is tagged again."
 }

@@ -22,7 +22,11 @@ function Open-VmfTestWaveGate {
         [Parameter()][string[]]$Wave
     )
     $plan = Get-Content $PlanPath -Raw | ConvertFrom-Json -Depth 24
-    $waves = if ($Wave) { $Wave } else { @($plan.entries | ForEach-Object { [string]$_.wave } | Where-Object { $_ } | Sort-Object -Unique) }
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave are not a
+    # wave: a person cannot accept settings for them, and the engine refuses
+    # it, so the gates are opened for the real waves only.
+    $reserved = { param($w) & (Get-Module VmMigrationFactory) { param($n) Test-VmfReservedWaveName -Wave $n } $w }
+    $waves = if ($Wave) { $Wave } else { @($plan.entries | ForEach-Object { [string]$_.wave } | Where-Object { $_ -and -not (& $reserved $_) } | Sort-Object -Unique) }
     Confirm-VmfRunAcknowledgement -RunPath $RunPath -AcknowledgedBy 'operator@example.com' | Out-Null
     # REBUILD-REMOVE-ACCEPT-1: no box for a rebuild or an identity loss any
     # more - a plan that rebuilds a machine is refused, so a test that opens

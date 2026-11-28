@@ -275,7 +275,10 @@ function Invoke-VmfOperatorDataRestore {
         # PRESERVE-USED-MARK-1: the mark on a rollback disk that a
         # swap puts on the machine (Set-VmfRollbackDisksBeforeMoveUsed), given when the
         # restore uses those disks. Empty: nothing is marked here.
-        [Parameter()][AllowEmptyString()][string]$UsedBy = ''
+        [Parameter()][AllowEmptyString()][string]$UsedBy = '',
+        # RESTORE-RESUME-SAME-COPY-1: the restore's checkpoint, where step 4
+        # saves each original data disk it deleted (Add-VmfPutBackJobOriginalRemoved).
+        [Parameter()][AllowNull()]$JobToken
     )
     $replaced = [System.Collections.Generic.List[object]]::new()
     $kept = [System.Collections.Generic.List[object]]::new()
@@ -601,6 +604,11 @@ function Invoke-VmfOperatorDataRestore {
         catch { return (& $stopHere "It runs on the temporary disk '$($row.tempName)', made from the copy. Azure did not delete the disk '$($row.currentName)', so its name is still in use: $($_.Exception.Message)") }
         & $say 'info' "Deleted the data disk '$($row.currentName)' on LUN $lun to reuse its name."
         }
+        # RESTORE-RESUME-SAME-COPY-1: on this job's checkpoint BEFORE the disk
+        # under the name is made - a disk at that id is this job's own only
+        # then. A resume that found it gone saves it too (it is gone because
+        # this job deleted it). Never throws.
+        if ([string]$row.currentId) { Add-VmfPutBackJobOriginalRemoved -Token $JobToken -Lun $lun -DiskId ([string]$row.currentId) }
         # 5. The new disk under the old name, where the old disk was.
         $final = New-VmfDataDiskFromCopy -Context $Context -Row $row -DiskName $row.currentName -ResourceGroupName $row.currentResourceGroup `
             -Location $Location -Zone $Zone -OpName 'restore:createDataDisk'
@@ -811,10 +819,19 @@ function Invoke-VmfResumableDataRestore {
           new names   on the disk made from its copy: done. On the disk it had:
                       swapped now.
           keeping the names
-                      on its temporary disk: goes on from step 4 (the disk it
-                      had is deleted, unless it is gone already). On a disk of its own name that was made from the
-                      copy: done, and its temporary disk is deleted. On the disk
-                      it had (not made from the copy): from step 3.
+                      on its temporary disk: goes on from step 4 (the disk
+                      under its name is deleted, unless it is gone already or
+                      this job's checkpoint says this job deleted the original
+                      and made it). On the disk under its own name: done when
+                      this job's checkpoint says this job deleted the original
+                      (dataOriginalsRemoved) and the disk was made from the
+                      copy - its temporary disk is deleted. Otherwise it is the
+                      disk it had: from step 3.
+        RESTORE-RESUME-SAME-COPY-1 (audit ROLLBACK-3): never "made from the
+        copy" alone. After a rollback, or an earlier restore from the same
+        copy, the disk the LUN had was made from that copy too: the old test
+        recorded the LUN as restored on a disk with every write since then,
+        and deleted its temporary disk.
         A LUN with no disk, or with any other disk, is never guessed: it is
         left on record (Left) with the disk that waits for it, so the machine
         is never started and Finish the restore or a person deals with it -
@@ -838,9 +855,12 @@ function Invoke-VmfResumableDataRestore {
         [Parameter()][AllowNull()][hashtable]$Progress,
         # PRESERVE-USED-MARK-1: passed on (Invoke-VmfOperatorDataRestore).
         [Parameter()][AllowEmptyString()][string]$UsedBy = '',
+        # RESTORE-RESUME-SAME-COPY-1: the restore's checkpoint - passed on, and
+        # read for the original data disks this job deleted.
+        [Parameter()][AllowNull()]$JobToken,
         [Parameter()][switch]$Resuming
     )
-    $pass = @{ Context = $Context; VmName = $VmName; Naming = $Naming; Location = $Location; Zone = $Zone; Progress = $Progress; UsedBy = $UsedBy }
+    $pass = @{ Context = $Context; VmName = $VmName; Naming = $Naming; Location = $Location; Zone = $Zone; Progress = $Progress; UsedBy = $UsedBy; JobToken = $JobToken }
     if (-not $Resuming) {
         return (Invoke-VmfOperatorDataRestore @pass -Plan $Plan -AlreadyOnTemp $AlreadyOnTemp -Made $Made -TempMade $TempMade)
     }
@@ -925,6 +945,11 @@ function Invoke-VmfResumableDataRestore {
         $keep = [System.Collections.Generic.List[object]]::new()
         $onTemp = @{}; foreach ($k in $AlreadyOnTemp.Keys) { $onTemp[[int]$k] = $AlreadyOnTemp[$k] }
         $gone = @{}
+        # RESTORE-RESUME-SAME-COPY-1: the disk under the name is this job's own
+        # only when this job's checkpoint says it deleted the original first.
+        $removedByJob = Get-VmfPutBackJobOriginalsRemoved -Job $(if ($JobToken) { $JobToken.Job } else { $null })
+        $madeByJob = { param($r, $disk) [string]$r.currentId -and [string]$removedByJob[[int]$r.lun] -ieq [string]$r.currentId -and
+            $disk.Exists -and [string]$disk.SourceResourceId -ieq [string]$r.snapshotId }
         # Its name is on the disk made from the copy: done. Only the temporary
         # disk is left to delete.
         $doneUnderName = { param($r, $tempId)
@@ -959,7 +984,7 @@ function Invoke-VmfResumableDataRestore {
                 if ($fill.Outcome -eq 'want') { & $filledWords $r $r.tempName; $now = $tempId }
                 elseif ($fill.Outcome -eq 'fallback') {
                     $had = & $readDisk ([string]$r.currentId)
-                    if ([string]$had.SourceResourceId -ieq [string]$r.snapshotId) {
+                    if (& $madeByJob $r $had) {
                         # The disk under its name, made from the copy: done.
                         & $say "LUN $($r.lun) had no disk: the job stopped between the two updates of its data disk swap. Azure did not attach the temporary disk '$($r.tempName)' ($(([string]$fill.Reason).TrimEnd('.'))), so the disk '$($r.currentName)' made from the copy is on it now."
                         & $doneUnderName $r $tempId; continue
@@ -971,15 +996,17 @@ function Invoke-VmfResumableDataRestore {
             }
             if ($tempId -and $now -and $now -ieq $tempId) {
                 # On its temporary disk: from step 4. The disk it had is gone
-                # already, or the disk under its name was made from the copy.
+                # already, or this job made the disk under its name. Any other
+                # disk there is not attached, and step 4 deletes it - the
+                # original, or a disk this job made and did not save.
                 $onTemp[$lun] = $tempId
                 $had = & $readDisk ([string]$r.currentId)
-                if (-not $had.Exists -or [string]$had.SourceResourceId -ieq [string]$r.snapshotId) { $gone[$lun] = $true }
+                if (-not $had.Exists -or (& $madeByJob $r $had)) { $gone[$lun] = $true }
                 $keep.Add($r); continue
             }
             if ($now -and $now -ieq [string]$r.currentId) {
                 $had = & $readDisk ([string]$r.currentId)
-                if ([string]$had.SourceResourceId -ieq [string]$r.snapshotId) { & $doneUnderName $r $tempId; continue }
+                if (& $madeByJob $r $had) { & $doneUnderName $r $tempId; continue }
                 # The disk it had: from step 3.
                 $keep.Add($r); continue
             }

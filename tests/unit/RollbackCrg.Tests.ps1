@@ -989,9 +989,9 @@ Describe 'ROLLBACK-CRG-1: the contract (vm-state v24)' {
     }
 
     It 'the schema, the store and the sample are v24' {
-        $script:schema.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
-        $script:sample.schemaVersion | Should -Be 51
+        $script:schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
+        $script:sample.schemaVersion | Should -Be 52
     }
 
     It 'the schema declares the captured group and what a rollback did not put back' {

@@ -1,5 +1,88 @@
 # Schema migration notes
 
+## wave-schedule v1, description only (2026-11-26, SCHEDULE-WINDOW-LATE-START-1)
+
+**Change.** The `runAtUtc` and `windowMinutes` descriptions now say that the
+window starts at `runAtUtc`, and that the service's pass and the engine run of
+the start compare the estimate with the time left in the window
+(`Test-VmfWaveWindow` takes the window start and the current time). A wave
+whose window ended stays `pending` and does not start by itself. No field,
+type or rule changed, so `schemaVersion` stays 1 and nothing is rewritten.
+
+**Why.** The window check compared the estimate with the window's length and
+read no clock, so a wave started hours after its window (CODE-AUDIT-1 wave 2,
+FACADE-1).
+
+**Migrating.** Nothing to migrate: a stored schedule keeps its shape. Tests:
+`WaveSchedule.Tests.ps1` (the clock cases of the check) and
+`ScheduleWaveVersion.Tests.ps1` (the pass and the engine, with the schedule
+read against the schema after each refusal).
+
+## vm-state v51 -> v52 (2026-11-25, RESTORE-RESUME-SAME-COPY-1)
+
+**Change.** The checkpoint of a restore (`putBackJob`) gains
+`dataOriginalsRemoved`: one row (`lun`, `diskId`) for each original data disk
+the job deleted to reuse its name. Restore this machine with the original disk
+names writes it (`Add-VmfPutBackJobOriginalRemoved`, from
+`Invoke-VmfOperatorDataRestore` step 4), after the delete and before the disk
+under the name is made. Only the engine reads it
+(`Invoke-VmfResumableDataRestore`, through `Get-VmfPutBackJobOriginalsRemoved`).
+
+**Why.** Keeping the names, the disk made under a name has the resource id of
+the disk it replaces. A resume told the two apart by the copy each disk was
+made from, but a rollback or an earlier restore from the same copy made the
+original from that copy too (audit ROLLBACK-3). The resume then recorded a LUN
+as restored on a disk that kept every write since the earlier put-back, and
+deleted its temporary disk. Now a disk at that id is the job's own only when
+its own checkpoint names the original it deleted.
+
+**Migrating.** A v51 record is READ, not refused. 1.0.0 and 1.1.0 both wrote
+vm-state v51, so every installation holds v51 records, among them machines in
+the middle of a move and restores in flight; refusing them after `azd up`
+would make every machine record unreadable. The schema reads both
+(`schemaVersion` is `51` or `52`; the product writes `52`), and
+`Read-VmfStateDoc` reads both (`$script:VmfStateDocReadVersions`,
+`Test-VmfStateDocVersionRead`); a version from before 1.0 is still refused.
+The reverse is not true: a 1.0 or 1.1 engine refuses a v52 record
+("unsupported schemaVersion"). So an installation that goes back to 1.1 after
+this version cannot read the records this version wrote, and an old engine
+execution still running during `azd up` that reads another machine's v52
+record in the same run is refused for that read.
+Nothing is converted on read. A v51 record has no `dataOriginalsRemoved`,
+which reads as "this job deleted no original data disk": a restore in flight
+then treats the disk under each name as the original - it deletes it while it
+is not attached and makes it again, or keeps the machine stopped with the LUN
+on record - and never starts the machine on a disk it did not make. The next
+`Write-VmfStateDoc` writes the record at v52; a raw write of the service
+(`Update-VmfPutBackJobRecord`) keeps the version it read. This is the first
+vm-state change since 1.0 shipped, and it follows the rule of the
+schemas-and-contracts skill: an older record is refused by name unless a 1.0
+install can hold one. The tests are in `tests/unit/RestoreEndJob.Tests.ps1`
+(a v51 record with a keep-names restore in flight, resumed at every kill
+point) and `tests/unit/StateContract.Tests.ps1` (a v51 record is read and
+validates, its next write is v52, v50 and v1 are refused), with the version
+pins of the other files now reading `51, 52`.
+
+## vm-state v51, description only (2026-11-25, RESTORE-KEEP-NAME-MIX-1)
+
+**Change.** The description of `putBackJob.held` now says that a restore
+that ends with the machine stopped on disks from two moments gets the mark
+itself, with its own operation id. Restore this machine with the original disk
+names writes it (`Close-VmfPutBackJob -Hold`) when it deleted the original OS
+disk and Azure then refused the OS disk under the old name or the swap onto
+it. The mark has the shape it had: `operationId`, `sinceUtc` and `why`. No
+field, type or rule changed, so `schemaVersion` stays 51 and nothing is
+rewritten.
+
+**Why.** Before, that restore started the machine on the temporary OS disk
+from the safety copy with every data disk of now, and its checkpoint ended as
+an ordinary failure, which the service removes - so retention no longer kept
+the safety copies that a restore of the machine needs.
+
+**Test.** `RestoreEndJob.Tests.ps1` (RESTORE-KEEP-NAME-MIX-1): the checkpoint
+with the mark validates against the schema, and `Test-VmfPutBackJobHolds`
+reads it as a hold.
+
 ## target-advice v33 -> v34 (2026-11-22, LINUX-VERSION-OVERFLOW-1)
 
 **Change.** The reason `machine-not-read`. `Get-VmfTargetAdvice` makes the

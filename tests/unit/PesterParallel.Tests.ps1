@@ -686,4 +686,28 @@ Describe 'CI-SPEED-3: CI and the local runner use it' {
         $runner = Get-Content (Join-Path $script:repoRoot 'tools' 'Invoke-VmfTests.ps1') -Raw
         $runner | Should -Match 'Invoke-VmfPesterParallel\.ps1'
     }
+
+    # CI-PUBLIC-COPY-SUITE-1: CI on main runs the suite of the public copy in
+    # shares, through tools/Export-VmfPublicRelease.ps1, which runs this
+    # runner. The share and the job output reach the tool unchanged, so the
+    # job "CI result" can compare the split ids of the shares.
+    It 'the local runner hands the share, the count and the job output name to the tool, and only those it was given' {
+        $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-runner-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        New-Item -ItemType Directory -Path (Join-Path $sandbox 'tools') -Force | Out-Null
+        try {
+            Copy-Item (Join-Path $script:repoRoot 'tools' 'Invoke-VmfTests.ps1') (Join-Path $sandbox 'tools')
+            Set-Content (Join-Path $sandbox 'tools' 'Invoke-VmfPesterParallel.ps1') @'
+param($TestPath, $PesterVersion, $Shard, $ShardCount, $GitHubOutputName)
+"CALLED bound=[$((@($PSBoundParameters.Keys) | Sort-Object) -join ',')] TestPath=$TestPath Shard=$Shard ShardCount=$ShardCount Output=$GitHubOutputName"
+'@
+            $runner = Join-Path $sandbox 'tools' 'Invoke-VmfTests.ps1'
+            $out = & (Get-Process -Id $PID).Path -NoProfile -File $runner -TestsOnly -Shard 2 -ShardCount 4 -GitHubOutputName split_2 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0 -Because $out
+            $out | Should -Match ([regex]::Escape('CALLED bound=[GitHubOutputName,PesterVersion,Shard,ShardCount,TestPath] TestPath=tests/unit Shard=2 ShardCount=4 Output=split_2'))
+            $out = & (Get-Process -Id $PID).Path -NoProfile -File $runner -TestsOnly 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0 -Because $out
+            $out | Should -Match ([regex]::Escape('CALLED bound=[PesterVersion,TestPath] TestPath=tests/unit Shard= ShardCount= Output='))
+        }
+        finally { Remove-Item $sandbox -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }

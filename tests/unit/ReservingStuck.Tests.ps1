@@ -526,3 +526,261 @@ Describe 'RESERVING-STUCK-1 review: what people and records are told' {
         $code | Should -Match '\.NotReleased'
     }
 }
+
+# RESERVATION-THROTTLED-READ-1 (CODE-AUDIT-1, AZURE-1): a create that may have
+# reached Azure is never written "nothing held". These drive the REAL
+# New-VmfCapacityReservation and Invoke-VmfAzOperation through
+# New-VmfWaveReservation, with stand-ins for the Az cmdlets only, because the
+# defect lived between them: the create was sent, every read after it failed,
+# and the last error looked like any refusal.
+Describe 'RESERVATION-THROTTLED-READ-1: a reservation whose create may have reached Azure is not recorded as failed' {
+    BeforeAll {
+        # CI has no Az modules: a stand-in only where none is there, and only
+        # those are removed after (the FacadeSigninCold pattern).
+        $script:rtrStubs = [System.Collections.Generic.List[string]]::new()
+        $stubs = [ordered]@{
+            'Get-AzCapacityReservationGroup' = { [CmdletBinding()] param($ResourceGroupName, $Name, $DefaultProfile) throw 'stub' }
+            'New-AzCapacityReservationGroup' = { [CmdletBinding()] param($ResourceGroupName, $Name, $Location, $Zone, $DefaultProfile, $Tag) throw 'stub' }
+            'Get-AzCapacityReservation'      = { [CmdletBinding()] param($ResourceGroupName, $ReservationGroupName, $Name, $DefaultProfile) throw 'stub' }
+            'New-AzCapacityReservation'      = { [CmdletBinding()] param($ResourceGroupName, $ReservationGroupName, $Name, $Location, $Sku, $CapacityToReserve, $Zone, $DefaultProfile, $Tag) throw 'stub' }
+        }
+        foreach ($n in $stubs.Keys) {
+            if (-not (Get-Command $n -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "function:\Global:$n" -Value $stubs[$n]
+                $script:rtrStubs.Add($n)
+            }
+        }
+        # Azure's words, redacted: names are placeholders.
+        $script:rtrThrottle = "Operation returned an invalid status code 'TooManyRequests'. StatusCode: 429"
+        $script:rtrUnavailable = "Operation returned an invalid status code 'ServiceUnavailable'. StatusCode: 503"
+        $script:rtrQuota = "ErrorCode: OperationNotAllowed ErrorMessage: Operation could not be completed as it results in exceeding approved Total Regional Cores quota. StatusCode: 409 ReasonPhrase: Conflict"
+        $script:rtrForbidden = "ErrorCode: AuthorizationFailed ErrorMessage: The client does not have authorization to perform action 'Microsoft.Compute/capacityReservationGroups/capacityReservations/read'. StatusCode: 403"
+        $script:rtrPolicy = "ErrorCode: RequestDisallowedByPolicy ErrorMessage: Resource 'd2s_v6' was disallowed by policy. StatusCode: 403"
+        $script:rtrNotFound = "The Resource 'Microsoft.Compute/capacityReservationGroups/vmf-crg' under resource group 'rg-app' was not found. ErrorCode: ResourceNotFound"
+    }
+    AfterAll {
+        foreach ($n in $script:rtrStubs) { Remove-Item -Path ('function:\' + $n) -ErrorAction SilentlyContinue }
+        Remove-Variable -Name RtrAz -Scope Global -ErrorAction SilentlyContinue
+    }
+    BeforeEach {
+        $script:runPath = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-rtr-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { Initialize-VmfRun -RunPath $rp -RunId 'rtr-test' | Out-Null }
+        # The stand-in Azure. Global: a mock body runs in the module's scope.
+        # Made  - the reservations Azure holds, by name.
+        # Reads - after a create, what each read of a made reservation does:
+        #         'ok' (Succeeded), or an error's words to fail with.
+        # ReadsOk - how many reads answer before Reads applies.
+        # FailAfterCreate - once any create was sent, every reservation read fails
+        #         with these words, found or not.
+        # Create - per call, in order: 'ok', or an error's words. The last
+        #          one repeats.
+        $Global:RtrAz = @{ Made = @{}; Groups = @{}; Reads = 'ok'; ReadsOk = 0; FailAfterCreate = $null; Create = @('ok'); Creates = 0; ReadState = 'Succeeded' }
+        # $null: on a PC with Az, a mock takes the real parameter types.
+        Mock -ModuleName VmMigrationFactory Get-VmfAzContextForSubscription { $null }
+        Mock -ModuleName VmMigrationFactory Get-AzCapacityReservationGroup {
+            if ($Global:RtrAz.Groups.ContainsKey($Name)) { return [pscustomobject]@{ Id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/capacityReservationGroups/$Name"; Tags = $null } }
+            Write-Error -Message "The Resource 'Microsoft.Compute/capacityReservationGroups/$Name' under resource group 'rg-app' was not found. ErrorCode: ResourceNotFound"
+        }
+        Mock -ModuleName VmMigrationFactory New-AzCapacityReservationGroup {
+            $Global:RtrAz.Groups[$Name] = $true
+            [pscustomobject]@{ Id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/capacityReservationGroups/$Name"; Tags = $Tag }
+        }
+        Mock -ModuleName VmMigrationFactory Get-AzCapacityReservation {
+            if ($Global:RtrAz.FailAfterCreate -and $Global:RtrAz.Creates -gt 0) { Write-Error -Message $Global:RtrAz.FailAfterCreate; return }
+            if (-not $Global:RtrAz.Made.ContainsKey($Name)) {
+                Write-Error -Message "The Resource 'Microsoft.Compute/capacityReservationGroups/$ReservationGroupName/capacityReservations/$Name' was not found. ErrorCode: ResourceNotFound"
+                return
+            }
+            if ($Global:RtrAz.ReadsOk -gt 0) { $Global:RtrAz.ReadsOk-- }
+            elseif ($Global:RtrAz.Reads -ne 'ok') { Write-Error -Message $Global:RtrAz.Reads; return }
+            [pscustomobject]@{ Id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/capacityReservationGroups/$ReservationGroupName/capacityReservations/$Name"; ProvisioningState = $Global:RtrAz.ReadState }
+        }
+        Mock -ModuleName VmMigrationFactory New-AzCapacityReservation {
+            $plan = @($Global:RtrAz.Create)
+            $answer = $plan[[math]::Min($Global:RtrAz.Creates, $plan.Count - 1)]
+            $Global:RtrAz.Creates++
+            # 'made-then:<words>' - Azure makes it, and the answer is lost.
+            if ($answer -like 'made-then:*') { $Global:RtrAz.Made[$Name] = $true; throw ($answer -replace '^made-then:', '') }
+            if ($answer -ne 'ok') { throw $answer }
+            $Global:RtrAz.Made[$Name] = $true
+            [pscustomobject]@{ Id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/capacityReservationGroups/$ReservationGroupName/capacityReservations/$Name"; ProvisioningState = 'Succeeded' }
+        }
+        # The all-or-nothing release: Azure does not answer it either, so the
+        # claim is left as the reserve wrote it.
+        Mock -ModuleName VmMigrationFactory Remove-VmfCapacityReservation { throw $Global:RtrAz.Reads }
+        Mock -ModuleName VmMigrationFactory Test-VmfCapacityReservationPresent { throw $Global:RtrAz.Reads }
+    }
+    AfterEach { if (Test-Path $script:runPath) { Remove-Item $script:runPath -Recurse -Force } }
+
+    It 'Azure makes it and every read after the create is throttled: the claim stays one that bills, not confirmed' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @('ok')
+        $Global:RtrAz.Reads = $script:rtrThrottle
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Made.ContainsKey('d2s_v6') | Should -BeTrue -Because 'the stand-in Azure holds the reservation'
+        $Global:RtrAz.Creates | Should -Be 1 -Because 'a retry finds the reservation and never sends a second create'
+        $c = ReadStuckClaim -RunPath $script:runPath -Name 'c1'
+        $c.state | Should -Be 'RESERVING'
+        $c.PSObject.Properties['blockReason'].Value | Should -BeNullOrEmpty
+        $c.reservationUnconfirmedUtc | Should -Not -BeNullOrEmpty
+        $c.reservationAsked.reservationId | Should -Match '/capacityReservations/d2s_v6$' -Because 'Release and the five-minute pass find it by this resource ID'
+        @($r.Unconfirmed).Count | Should -Be 1
+        @($r.Blocked).Count | Should -Be 0
+        $events = Get-Content (Join-Path $script:runPath 'logs' 'events.jsonl') -Raw
+        $events | Should -Match 'did not receive Azure''s answer'
+        $events | Should -Match 'it bills'
+        $events | Should -Not -Match 'Azure did not make the on-demand capacity reservation'
+    }
+
+    It 'the claim it leaves is found by the five-minute pass, refused for a wave change, and the start says it can bill' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Reads = $script:rtrThrottle
+        New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1' | Out-Null
+        $c = ReadStuckClaim -RunPath $script:runPath -Name 'c1'
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath; c = $c } {
+            @(Get-VmfReservingClaims -RunPath $rp).Count | Should -Be 1
+            Test-VmfClaimReservingStuck -Claim $c | Should -BeTrue -Because 'Release on the wave takes a claim nobody is making any more'
+            Get-VmfBillingClaimRefusal -Wave 'w1' -States @([string]$c.state) -Action 'save again' | Should -Not -BeNullOrEmpty
+            Get-VmfReservedCapacityRefusal -Wave 'w1' -Claims @($c) | Should -Match 'may be billing'
+        }
+    }
+
+    It 'a 5xx on the create, and throttled reads after it: not confirmed, because the create may have reached Azure' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @("made-then:$($script:rtrUnavailable)")
+        $Global:RtrAz.Reads = $script:rtrThrottle
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        (ReadStuckClaim -RunPath $script:runPath -Name 'c1').state | Should -Be 'RESERVING'
+        @($r.Unconfirmed).Count | Should -Be 1
+    }
+
+    It 'a 5xx on every create is not "nothing held" either: the answer never came' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @($script:rtrUnavailable)
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Creates | Should -Be 8 -Because 'a 503 is a passing fault: four tries, each a create with tags and one without'
+        (ReadStuckClaim -RunPath $script:runPath -Name 'c1').state | Should -Be 'RESERVING'
+        @($r.Unconfirmed).Count | Should -Be 1
+    }
+
+    It 'a 5xx on the first create and a refusal on the next is still not confirmed: the first may have landed' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @($script:rtrUnavailable, $script:rtrQuota)
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Creates | Should -Be 2
+        (ReadStuckClaim -RunPath $script:runPath -Name 'c1').state | Should -Be 'RESERVING'
+        @($r.Unconfirmed).Count | Should -Be 1
+    }
+
+    It 'a reservation Azure already holds, and a read after it that is refused: not confirmed' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Made['d2s_v6'] = $true
+        # The read that finds it answers; the read after it is refused.
+        $Global:RtrAz.ReadsOk = 1
+        $Global:RtrAz.Reads = $script:rtrForbidden
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Creates | Should -Be 0
+        (ReadStuckClaim -RunPath $script:runPath -Name 'c1').state | Should -Be 'RESERVING'
+        @($r.Unconfirmed).Count | Should -Be 1
+    }
+
+    It 'Azure refuses the create itself (quota): BLOCKED, because that answer means nothing is held' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @($script:rtrQuota)
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Creates | Should -Be 2 -Because 'the create with tags, then the create with none, both refused'
+        $c = ReadStuckClaim -RunPath $script:runPath -Name 'c1'
+        $c.state | Should -Be 'BLOCKED'
+        $c.blockReason | Should -Be 'reservation-failed'
+        $c.PSObject.Properties['reservationUnconfirmedUtc'] | Should -BeNullOrEmpty
+        @($r.Blocked).Count | Should -Be 1
+    }
+
+    It 'a policy refuses the create with tags, the create with none is made, and the reads are throttled: not confirmed' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @($script:rtrPolicy, 'ok')
+        $Global:RtrAz.Reads = $script:rtrThrottle
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Creates | Should -Be 2
+        (ReadStuckClaim -RunPath $script:runPath -Name 'c1').state | Should -Be 'RESERVING'
+        @($r.Unconfirmed).Count | Should -Be 1
+    }
+
+    It 'Azure refuses the create, and a read after the refusal finds the reservation: not confirmed' {
+        # An HTTP retry inside the Az cmdlet can be refused after its first
+        # request made the reservation: the refusal does not stand.
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @("made-then:$($script:rtrQuota)")
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Made.ContainsKey('d2s_v6') | Should -BeTrue
+        $c = ReadStuckClaim -RunPath $script:runPath -Name 'c1'
+        $c.state | Should -Be 'RESERVING'
+        $c.reservationUnconfirmedUtc | Should -Not -BeNullOrEmpty
+        @($r.Unconfirmed).Count | Should -Be 1
+    }
+
+    It 'Azure refuses the create, and the read after the refusal fails: not confirmed' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.Create = @($script:rtrQuota)
+        $Global:RtrAz.FailAfterCreate = $script:rtrThrottle
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Made.ContainsKey('d2s_v6') | Should -BeFalse -Because 'Azure made nothing, but the product could not read that'
+        (ReadStuckClaim -RunPath $script:runPath -Name 'c1').state | Should -Be 'RESERVING'
+        @($r.Unconfirmed).Count | Should -Be 1
+    }
+
+    It 'a throttled group read before any create: BLOCKED, because nothing was sent' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        Mock -ModuleName VmMigrationFactory Get-AzCapacityReservationGroup { Write-Error -Message "Operation returned an invalid status code 'TooManyRequests'. StatusCode: 429" }
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $Global:RtrAz.Creates | Should -Be 0
+        (ReadStuckClaim -RunPath $script:runPath -Name 'c1').state | Should -Be 'BLOCKED'
+        @($r.Blocked).Count | Should -Be 1
+    }
+
+    It 'a read that reports provisioningState Failed: BLOCKED, because Azure says nothing is held' {
+        NewStuckClaim -RunPath $script:runPath -Name 'c1'
+        $Global:RtrAz.ReadState = 'Failed'
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $c = ReadStuckClaim -RunPath $script:runPath -Name 'c1'
+        $c.state | Should -Be 'BLOCKED'
+        $c.blockReason | Should -Be 'reservation-failed'
+        @($r.Blocked).Count | Should -Be 1
+    }
+
+    It 'a wave with two sizes: the held size and the one not confirmed are both released by the all-or-nothing rule' {
+        NewStuckClaim -RunPath $script:runPath -Name 'a1'
+        NewStuckClaim -RunPath $script:runPath -Name 'b1' -Extra @{ size = 'Standard_D4s_v6' }
+        # d2s_v6 reads fine; d4s_v6 is made and every read of it is throttled.
+        Mock -ModuleName VmMigrationFactory Get-AzCapacityReservation {
+            if (-not $Global:RtrAz.Made.ContainsKey($Name)) { Write-Error -Message "Resource '$Name' was not found. ErrorCode: ResourceNotFound"; return }
+            if ($Name -eq 'd4s_v6') { Write-Error -Message "Operation returned an invalid status code 'TooManyRequests'. StatusCode: 429"; return }
+            [pscustomobject]@{ Id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/capacityReservationGroups/$ReservationGroupName/capacityReservations/$Name"; ProvisioningState = 'Succeeded' }
+        }
+        Mock -ModuleName VmMigrationFactory Remove-VmfCapacityReservation { }
+        Mock -ModuleName VmMigrationFactory Test-VmfCapacityReservationPresent { $false }
+        Mock -ModuleName VmMigrationFactory Set-VmfCapacityReservationQuantity { }
+        $r = New-VmfWaveReservation -OutPath $script:runPath -Wave 'w1'
+        $r.AllOrNothing | Should -BeTrue
+        Should -Invoke -ModuleName VmMigrationFactory Remove-VmfCapacityReservation -Times 1 -Exactly -ParameterFilter { $ReservationName -eq 'd4s_v6' } `
+            -Because 'the size Azure made but nobody could read is released too, by its recorded names'
+        (ReadStuckClaim -RunPath $script:runPath -Name 'a1').state | Should -Be 'RELEASED'
+        (ReadStuckClaim -RunPath $script:runPath -Name 'b1').state | Should -Be 'RELEASED'
+    }
+}
+
+Describe 'RESERVATION-THROTTLED-READ-1: which answers to a create are a refusal' {
+    It 'only a 4xx that is not a timeout or a throttle says Azure did not take the create' {
+        InModuleScope VmMigrationFactory {
+            $said = { param($m) Test-VmfReservationCreateRefused -ErrorRecord ([System.Management.Automation.ErrorRecord]::new([Exception]::new($m), 'x', 'NotSpecified', $null)) }
+            & $said 'ErrorCode: OperationNotAllowed ErrorMessage: exceeding approved Total Regional Cores quota. StatusCode: 409' | Should -BeTrue
+            & $said 'ErrorCode: InvalidParameter StatusCode: 400' | Should -BeTrue
+            & $said 'ErrorCode: AuthorizationFailed StatusCode: 403' | Should -BeTrue
+            & $said "Operation returned an invalid status code 'TooManyRequests'. StatusCode: 429" | Should -BeFalse
+            & $said 'StatusCode: 408' | Should -BeFalse
+            & $said "Operation returned an invalid status code 'ServiceUnavailable'. StatusCode: 503" | Should -BeFalse
+            & $said 'An error occurred while sending the request.' | Should -BeFalse -Because 'no status is no answer'
+            & $said 'The operation has timed out.' | Should -BeFalse
+        }
+    }
+}

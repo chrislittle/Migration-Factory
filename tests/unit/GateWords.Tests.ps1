@@ -71,8 +71,8 @@ BeforeAll {
         $plan | ConvertTo-Json -Depth 12 | Set-Content $fx.Plan -Encoding utf8NoBOM
     }
     function Script:Gate($fx) {
-        InModuleScope VmMigrationFactory -Parameters @{ rp = $fx.Run; pp = $fx.Plan } {
-            Get-VmfWaveStartGate -RunPath $rp -PlanPath $pp -Plan (Get-Content $pp -Raw | ConvertFrom-Json -Depth 24) -Wave 'w1'
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $fx.Run; pp = $fx.Plan; w = $(if ($fx.Wave) { $fx.Wave } else { 'w1' }) } {
+            Get-VmfWaveStartGate -RunPath $rp -PlanPath $pp -Plan (Get-Content $pp -Raw | ConvertFrom-Json -Depth 24) -Wave $w
         }
     }
 
@@ -90,6 +90,11 @@ BeforeAll {
                                  # wave - an approval signs its own wave, so a field added at
                                  # the top of the plan, which this was, no longer voids it.
                                  Script:EditPlan $fx { param($plan) @($plan.entries)[1] | Add-Member -NotePropertyName target -NotePropertyValue ([pscustomobject]@{ size = 'Standard_D4s_v6' }) -Force } }
+        # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave, on an
+        # acknowledged run; the reason comes before any acceptance.
+        reservedWave         = { param($fx) Script:Ack $fx
+                                 Script:EditPlan $fx { param($plan) foreach ($e in @($plan.entries)) { $e.wave = 'unscheduled' } }
+                                 $fx.Wave = 'unscheduled' }
     }
     $script:seen = @{}
     foreach ($code in $script:cases.Keys) {
@@ -103,7 +108,7 @@ AfterAll { Remove-VmfTestTemp }
 
 Describe 'GATE-WORDS-1: every reason the start gate can return' {
 
-    It '<_>: the gate gives this code, and the gate it belongs to' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate') {
+    It '<_>: the gate gives this code, and the gate it belongs to' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate', 'reservedWave') {
         $g = $script:seen[$_]
         $g | Should -Not -BeNullOrEmpty -Because "the fixture for $_ fails a gate"
         $g.Pass | Should -BeFalse
@@ -111,13 +116,13 @@ Describe 'GATE-WORDS-1: every reason the start gate can return' {
         $g.Gate | Should -Be ([string]$script:words.reasons.$_.gate)
     }
 
-    It '<_>: the sentence is the file''s two sentences, filled in' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate') {
+    It '<_>: the sentence is the file''s two sentences, filled in' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate', 'reservedWave') {
         $r = $script:words.reasons.$_
         $want = ("$($r.missing) $($r.toDo)" -replace '\{wave\}', 'w1') -replace '\{by\}', 'operator@example.com'
         $script:seen[$_].Detail | Should -BeExactly $want
     }
 
-    It '<_>: no command, no lever, no placeholder, a capital letter first and a full stop last' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate') {
+    It '<_>: no command, no lever, no placeholder, a capital letter first and a full stop last' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate', 'reservedWave') {
         $d = [string]$script:seen[$_].Detail
         $d | Should -Not -Match '\b[A-Z][a-z]+-Vmf[A-Za-z]+' -Because 'a person on the screen cannot run a command (hard rule 12)'
         $d | Should -Not -Match '(?i)\blevers?\b' -Because 'lever is the engine''s word; the screen says settings'
@@ -127,7 +132,7 @@ Describe 'GATE-WORDS-1: every reason the start gate can return' {
         $d | Should -Match '\.$'
     }
 
-    It '<_>: two sentences - what is missing, then what to do - each short' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate') {
+    It '<_>: two sentences - what is missing, then what to do - each short' -ForEach @('notAcknowledged', 'acknowledgedByNobody', 'notAccepted', 'changed', 'notApproved', 'approvalOutOfDate', 'reservedWave') {
         $sentences = @(([string]$script:seen[$_].Detail) -split '(?<=[.!?])\s+' | Where-Object { $_ })
         $sentences.Count | Should -Be 2
         @($sentences[0] -split '\s+').Count | Should -BeLessOrEqual 25 -Because 'ASD-STE100, descriptive'

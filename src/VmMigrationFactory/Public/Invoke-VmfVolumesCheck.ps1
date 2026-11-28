@@ -62,7 +62,7 @@ function Invoke-VmfVolumesCheck {
     $previousAzContext = Use-VmfSubscriptionContext -SubscriptionId $subscriptionId
     $lease = $null
     try {
-        $lease = Enter-VmfMachineLease -RunPath $RunPath -VmId $id -Holder (Get-VmfMachineLeaseHolder -Kind 'restore' -CorrelationId $CorrelationId)
+        $lease = Enter-VmfMachineLease -RunPath $RunPath -VmId $id -Holder (Get-VmfMachineLeaseHolder -Kind 'checkvolumes' -CorrelationId $CorrelationId)
         # Under the hold, the record again: a job that ended between the first
         # read and the hold can have changed it.
         $doc = Read-VmfStateDoc -RunPath $RunPath -VmId $id

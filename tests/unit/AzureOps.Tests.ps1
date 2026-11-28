@@ -187,6 +187,90 @@ Describe 'Remove-VmfCapacityReservation (REH-1: disassociation is eventually con
     }
 }
 
+Describe 'Get-VmfCapacityReservationGroupVmIds (RESERVATION-JOIN-RACE-1: Release reads the machines from Azure)' {
+    # SAFETY-2 (tests/lab/Invoke-SafetyDrill.ps1) measured that
+    # Get-AzCapacityReservation gives VirtualMachinesAssociated empty, so the
+    # read is the group's REST GET, in the shape ARM answers.
+    # RESERVATION-GROUP-READ-1: the GET has NO $expand. The read first sent
+    # $expand=virtualMachinesAssociated, and ARM refused it every time with
+    # HTTP 400 "The request URL is not valid" (lab, 2026-11-26): the Learn page
+    # of Capacity Reservation Groups - Get (api-version 2024-07-01) lists
+    # instanceView as the only $expand value. The plain GET (az capacity
+    # reservation group show) named the machines in the group on the same lab.
+    # This test pinned the refused address before, so it is rewritten to the
+    # address Azure answers.
+    BeforeAll {
+        $script:groupId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-app/providers/Microsoft.Compute/capacityReservationGroups/g1'
+        $script:vmA = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/RG-A/providers/Microsoft.Compute/virtualMachines/vm1'
+        $script:vmB = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm2'
+    }
+
+    It 'gives the id of each machine in the group, from the plain GET with no $expand' {
+        $body = @{ name = 'g1'; id = $script:groupId; location = 'centralus'
+            properties = @{ capacityReservations = @(@{ id = "$($script:groupId)/capacityReservations/d2s_v6" })
+                            virtualMachinesAssociated = @(@{ id = $script:vmA }, @{ id = $script:vmB }) } } | ConvertTo-Json -Depth 8
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest { [pscustomobject]@{ StatusCode = 200; Content = $body } }
+        $ids = InModuleScope VmMigrationFactory -Parameters @{ g = $script:groupId } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g }
+        @($ids) | Should -Be @($script:vmA, $script:vmB)
+        Should -Invoke -ModuleName VmMigrationFactory Invoke-VmfArmRequest -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $Path -eq ($script:groupId + '?api-version=2024-07-01')
+        }
+    }
+
+    It 'sends no $expand value that the Learn page does not list for this GET (instanceView is the only one)' {
+        $script:sentPath = $null
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest {
+            $script:sentPath = $Path
+            [pscustomobject]@{ StatusCode = 200; Content = '{"name":"g1","properties":{}}' }
+        }
+        $null = InModuleScope VmMigrationFactory -Parameters @{ g = $script:groupId } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g }
+        $query = ($script:sentPath -split '\?', 2)[1]
+        $expand = @($query -split '&' | Where-Object { $_ -like '$expand=*' } | ForEach-Object { $_.Substring(8) })
+        @($expand | Where-Object { $_ -ne 'instanceView' }) | Should -BeNullOrEmpty
+    }
+
+    It 'gives none when the group holds no machine and ARM leaves the property out - never 1' {
+        $body = @{ name = 'g1'; id = $script:groupId; properties = @{ capacityReservations = @() } } | ConvertTo-Json -Depth 8
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest { [pscustomobject]@{ StatusCode = 200; Content = $body } }
+        $ids = InModuleScope VmMigrationFactory -Parameters @{ g = $script:groupId } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g }
+        @($ids).Count | Should -Be 0
+    }
+
+    It 'counts only entries with an id' {
+        $body = '{"name":"g1","properties":{"virtualMachinesAssociated":[null,{},{"id":""},{"id":"' + $script:vmB + '"}]}}'
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest { [pscustomobject]@{ StatusCode = 200; Content = $body } }
+        $ids = InModuleScope VmMigrationFactory -Parameters @{ g = $script:groupId } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g }
+        @($ids) | Should -Be @($script:vmB)
+    }
+
+    It 'gives none only when Azure says the group is not there' {
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest {
+            [pscustomobject]@{ StatusCode = 404; Content = '{"error":{"code":"ResourceNotFound","message":"The Resource was not found."}}' }
+        }
+        $ids = InModuleScope VmMigrationFactory -Parameters @{ g = $script:groupId } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g }
+        @($ids).Count | Should -Be 0
+    }
+
+    It 'throws on any other answer: a failed read is never "no machines"' {
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest {
+            [pscustomobject]@{ StatusCode = 403; Content = '{"error":{"code":"AuthorizationFailed","message":"no"}}' }
+        }
+        { InModuleScope VmMigrationFactory -Parameters @{ g = $script:groupId } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g } } |
+            Should -Throw '*HTTP 403*'
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest {
+            [pscustomobject]@{ StatusCode = 404; Content = '{"error":{"code":"InvalidApiVersionParameter","message":"no"}}' }
+        }
+        { InModuleScope VmMigrationFactory -Parameters @{ g = $script:groupId } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g } } |
+            Should -Throw '*HTTP 404*'
+    }
+
+    It 'refuses an id that is not a whole capacity reservation group id, and asks Azure nothing' {
+        Mock -ModuleName VmMigrationFactory Invoke-VmfArmRequest { throw 'must not be called' }
+        { InModuleScope VmMigrationFactory -Parameters @{ g = "$($script:groupId)/capacityReservations/d2s_v6" } { param($g) Get-VmfCapacityReservationGroupVmIds -GroupId $g } } |
+            Should -Throw '*capacity reservation group*'
+        Should -Invoke -ModuleName VmMigrationFactory Invoke-VmfArmRequest -Times 0 -Exactly
+    }
+}
 Describe 'Invoke-VmfAzOperation' {
 
     It 'returns the operation result on first success' {

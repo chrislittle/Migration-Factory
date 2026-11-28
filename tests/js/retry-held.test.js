@@ -17,7 +17,7 @@ const { liftAll, liftConst, test, eq, ok, run } = require('./_harness');
 const PAGE = pageSource(path.join(__dirname, '..', '..', 'src', 'dashboard', 'migrations.html'));
 const UX_ACT = liftConst('migrations.html', 'UX_ACT');
 // POWER-ONLY-CHANGED-1: retryHeld asks powerOwed, so both are lifted together.
-const { retryHeld } = liftAll('migrations.html', ['powerOwed', 'retryHeld']);
+const { retryHeld } = liftAll('migrations.html', ['powerOwed', 'retryEntryState', 'retryHeld']);
 
 const CASES = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'retry-held.json'), 'utf8')).cases;
 

@@ -196,7 +196,7 @@ Describe 'QUOTA-FILED-WORDS-1: the engine says which quota increase requests Azu
         Request-VmfQuota -OutPath $script:runPath | Out-Null
 
         $line = (Get-TestResult -RunPath $script:runPath)[0]
-        $line.detail | Should -Be 'The engine filed 1 of 2 quota increase requests.'
+        $line.detail | Should -Be 'The product filed 1 of 2 quota increase requests.'
         $line.outcome | Should -Be 'warn'
     }
 
@@ -207,7 +207,7 @@ Describe 'QUOTA-FILED-WORDS-1: the engine says which quota increase requests Azu
         Request-VmfQuota -OutPath $script:runPath | Out-Null
 
         $line = (Get-TestResult -RunPath $script:runPath)[0]
-        $line.detail | Should -Be 'The engine filed 1 of 1 quota increase requests.'
+        $line.detail | Should -Be 'The product filed 1 of 1 quota increase requests.'
         $line.outcome | Should -Be 'ok'
         $raw = Get-Content (Join-Path $script:runPath 'logs' 'events.jsonl') | Where-Object { $_ -match '"quotaResult"' }
         $raw | Should -Match '"requests":\[\{' -Because 'one row stays a list'

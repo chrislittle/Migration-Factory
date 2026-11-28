@@ -1,4 +1,4 @@
-# Upgrade Gen1 VMs to Trusted launch - Azure Virtual Machines | Microsoft Learn
+# Upgrade existing Azure Gen1 VMs to Gen2 (Trusted launch) - Azure Virtual Machines | Microsoft Learn
 
 **Applies to:** ✔️ Linux VM ✔️ Windows VM ✔️ Generation 1 VM
 

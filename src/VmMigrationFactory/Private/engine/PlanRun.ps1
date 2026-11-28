@@ -60,6 +60,56 @@ function Get-VmfPlanWaveOrder {
     @($order)
 }
 
+# UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the wave names the product keeps for
+# the machines that are in no wave. 'unscheduled' is the planner's stored name
+# for them (New-VmfPlan, Set-VmfWavePlan), and the Migrations page uses
+# 'unplanned' for its own group. ONE list, for every boundary that acts on a
+# wave name: the start (Start-VmfWave and the service's engine start), the
+# acceptance of a wave's settings, a wave's approval, a schedule, a capacity
+# reservation (New-VmfWaveReservation and the service's reserve), and the
+# approval gate. Not the release of a reservation, which must free what a
+# claim of these machines holds. Only the pages refused these names, and a direct call by a
+# user with the Operator role got the machines in no wave moved, with the plan
+# sign-off counted as their approval. The wave editor holds the same names
+# (RESERVED_WAVE_NAMES in src/dashboard/waves.js).
+$script:VmfReservedWaveNames = @('unscheduled', 'unplanned')
+
+function Test-VmfReservedWaveName {
+    <#
+    .SYNOPSIS
+        Is this a wave name the product keeps for the machines in no wave?
+        Letter case is ignored, as the engine ignores it when it finds a
+        wave's machines (Get-VmfWaveOptionsEntries).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][AllowNull()][AllowEmptyString()][string]$Wave)
+    [bool]($script:VmfReservedWaveNames -contains $Wave)
+}
+
+function Get-VmfReservedWaveRefusal {
+    <#
+    .SYNOPSIS
+        The words of a refusal for a wave name the product keeps for the
+        machines in no wave: what the name is, what does not happen, and what
+        to do.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Wave,
+        [Parameter(Mandatory)][ValidateSet('start', 'accept', 'approve', 'schedule', 'reserve')][string]$Action
+    )
+    $what = switch ($Action) {
+        'start' { 'These machines do not start.' }
+        'accept' { 'Nobody can accept settings for these machines.' }
+        'approve' { 'Nobody can approve these machines.' }
+        'schedule' { 'Nobody can schedule a start for these machines.' }
+        'reserve' { 'Nobody can reserve capacity for these machines.' }
+    }
+    "The product uses the name '$Wave' for the machines that are not in a wave. $what To move these machines, add them to a wave in the wave editor."
+}
+
 function Test-VmfPlanSignedOff {
     <#
     .SYNOPSIS
@@ -204,7 +254,7 @@ function Get-VmfNextPlanWave {
     $stateOf = { param($id) if ($States.ContainsKey([string]$id)) { [string]$States[[string]$id] } else { 'PLANNED' } }
 
     $working = @($entries | Where-Object { (& $stateOf $_.vmId) -in $script:VmfPlanRunWorking })
-    if ($working.Count) { return & $none 'running' "A wave is running. The engine works on $($working.Count) $(if ($working.Count -eq 1) { 'machine' } else { 'machines' })." }
+    if ($working.Count) { return & $none 'running' "A wave is running. The product works on $($working.Count) $(if ($working.Count -eq 1) { 'machine' } else { 'machines' })." }
 
     $held = @($entries | Where-Object { (& $stateOf $_.vmId) -in $script:VmfPlanRunHolds -and -not $settledIds.Contains([string]$_.vmId) })
     if ($held.Count) {
@@ -323,6 +373,10 @@ function Get-VmfWaveStartGate {
         [Parameter(Mandatory)]$Plan,
         [Parameter(Mandatory)][string]$Wave
     )
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave fail first,
+    # with their own reason: no acceptance or approval can be made for them,
+    # so "accept the settings" would send a person to a button that refuses.
+    if (Test-VmfReservedWaveName -Wave $Wave) { return (New-VmfStartGateRefusal -Code 'reservedWave' -Wave $Wave) }
     # ACCEPT-SET-1: the same entries the acceptance and the wave start hash.
     $entries = @(Get-VmfWaveOptionsEntries -Plan $Plan -Wave $Wave)
     foreach ($gate in @(

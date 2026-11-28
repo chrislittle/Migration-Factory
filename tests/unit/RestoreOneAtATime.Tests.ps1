@@ -160,7 +160,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the machine lease a restore takes' {
     }
 
     It 'refuses a second holder while a <What> holds the machine, and names it' -ForEach @(
-        @{ What = 'restore'; Holder = 'restore:op-1'; Words = "A restore of 'app01' runs now*" }
+        @{ What = 'restore'; Holder = 'restore:op-1'; Words = "The product runs Restore this machine on 'app01'*" }
         @{ What = 'wave worker'; Holder = 'one-test-w2'; Words = "A wave migrates 'app01' now*" }) {
         OneSetLease $Holder
         { Script:Enter 'restore:op-2' } | Should -Throw $Words
@@ -175,7 +175,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the machine lease a restore takes' {
 
     It 'the same holder is matched exactly: another letter case is another job' {
         OneSetLease 'restore:OP-1'
-        { Script:Enter 'restore:op-1' } | Should -Throw '*runs now*'
+        { Script:Enter 'restore:op-1' } | Should -Throw '*The product runs Restore this machine on*'
     }
 
     It 'kill-resume: a hold whose job died ends by itself - another job takes it once the heartbeat is older than the limit' {
@@ -186,7 +186,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the machine lease a restore takes' {
 
     It 'and not before: a hold within the limit still refuses' {
         OneSetLease 'restore:alive' -AgeSeconds 880
-        { Script:Enter 'restore:op-2' } | Should -Throw '*runs now*'
+        { Script:Enter 'restore:op-2' } | Should -Throw '*The product runs Restore this machine on*'
     }
 
     It 'the limit is the one the wave watchdog uses, so the two never disagree about who is alive' {
@@ -208,7 +208,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the machine lease a restore takes' {
     It 'an expired hold is taken by ONE job only: the second sees the fresh hold of the first and refuses' {
         OneSetLease 'restore:dead' -AgeSeconds 2000
         Script:Enter 'restore:op-2' | Out-Null
-        { Script:Enter 'restore:op-3' } | Should -Throw "A restore of 'app01' runs now*"
+        { Script:Enter 'restore:op-3' } | Should -Throw "The product runs Restore this machine on 'app01'*"
         OneLeaseHolder | Should -Be 'restore:op-2'
     }
 
@@ -225,7 +225,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the machine lease a restore takes' {
                 & (Get-Command Remove-VmfStoreItemIfVersion -CommandType Function) -RunPath $a -RelPath $b -ExpectedVersion $c
             } $RunPath $RelPath $ExpectedVersion
         }
-        { Script:Enter 'restore:op-2' } | Should -Throw "A restore of 'app01' runs now*"
+        { Script:Enter 'restore:op-2' } | Should -Throw "The product runs Restore this machine on 'app01'*"
         $global:OneRenewed | Should -BeTrue -Because 'the test must reach the removal'
         OneLeaseHolder | Should -Be 'restore:slow'
         Remove-Variable OneRenewed -Scope Global -ErrorAction SilentlyContinue
@@ -301,7 +301,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the machine lease a restore takes' {
             $w | Should -Match ('the wave does not resume it')
             # RESTORE-END-JOB-1: the service's timer resumes it now, and the
             # words say who does - not "start it again" by hand.
-            $w | Should -Match 'The service starts the restore again by itself'
+            $w | Should -Match 'The service starts it again by itself'
         }
         InModuleScope VmMigrationFactory { Get-VmfReapedLeaseWords -Lease ([pscustomobject]@{ workerId = 'one-test-w1'; vmId = 'x' }) } | Should -Match 'will be resumed'
         $code = Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Public' 'Start-VmfWave.ps1')
@@ -369,7 +369,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: Restore-VmfVm holds the machine for the whole
     AfterEach { Script:CleanUp }
 
     It 'refuses before any Azure call and before its start line while a <What> holds the machine' -ForEach @(
-        @{ What = 'restore'; Holder = 'restore:op-1'; Words = "*A restore of 'app01' runs now*" }
+        @{ What = 'restore'; Holder = 'restore:op-1'; Words = "*The product runs Restore this machine on 'app01'*" }
         @{ What = 'wave worker'; Holder = 'one-test-w1'; Words = "*A wave migrates 'app01' now*" }) {
         OneSetLease $Holder
         { Restore-VmfVm -RunPath $global:OneRun -VmId $global:OneVm -CorrelationId 'op-2' -Confirm:$false } | Should -Throw $Words
@@ -424,7 +424,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: Restore-VmfVm holds the machine for the whole
             "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-lab/providers/Microsoft.Compute/disks/$DiskName"
         }
         { Restore-VmfVm -RunPath $global:OneRun -VmId $global:OneVm -CorrelationId 'op-1' -Confirm:$false 3>$null } |
-            Should -Throw "*before it changed the machine*A restore of 'app01' runs now*"
+            Should -Throw "*before it changed the machine*The product runs Restore this machine on 'app01'*"
         Should -Invoke -ModuleName VmMigrationFactory Stop-VmfVmDeallocated -Times 0 -Exactly
         OneLeaseHolder | Should -Be 'restore:other' -Because 'the release never removes the hold of another job'
     }
@@ -453,7 +453,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: Restore-VmfVm holds the machine for the whole
 
     It 'kill-resume: a restore whose job died blocks a new one for the limit, then frees the machine by itself' {
         OneSetLease 'restore:dead' -AgeSeconds 300
-        { Restore-VmfVm -RunPath $global:OneRun -VmId $global:OneVm -CorrelationId 'op-2' -Confirm:$false } | Should -Throw '*runs now*'
+        { Restore-VmfVm -RunPath $global:OneRun -VmId $global:OneVm -CorrelationId 'op-2' -Confirm:$false } | Should -Throw '*The product runs Restore this machine on*'
         OneSetLease 'restore:dead' -AgeSeconds 1000
         $r = Restore-VmfVm -RunPath $global:OneRun -VmId $global:OneVm -CorrelationId 'op-2' -Confirm:$false
         $r.RestoredFromSnapshotId | Should -Match 'app01-snap'
@@ -513,25 +513,31 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the service refuses before a job starts' {
         # $PesterBoundParameters: an unbound $VmId in a mock body reads the
         # caller's variable of that name, so only what was passed counts.
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning {
-            (@($Operation) -contains 'restore') -and (@($Operation) -contains 'finish') -and $RunId -eq 'run-x' -and
+            $hit = (@($Operation) -contains 'restore') -and (@($Operation) -contains 'finish') -and $RunId -eq 'run-x' -and
                 $PesterBoundParameters.ContainsKey('VmId') -and $PesterBoundParameters['VmId'] -eq $global:OneVm
+            # PUTBACK-BUSY-WORDS-1: the listing gives the operation it found.
+            if ($hit -and $Found) { $Found.Value = @('restore') }
+            $hit
         }
         { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation $Operation -RunId 'run-x' -Note 'n' -VmId $global:OneVm } |
-            Should -Throw '400: The engine works on this machine now*'
+            Should -Throw "400: The product runs Restore this machine on 'app01'. Wait until that job ends, then try again."
     }
 
     # MANUAL-REVIEW-1: the job Azure lists may be Delete these disks or Delete
     # these disks now, so the refusal names no restore - it said "A restore of
-    # this machine runs now" for each of the four jobs.
+    # this machine runs now" for each of the four jobs. PUTBACK-BUSY-WORDS-1:
+    # it names the job Azure lists.
     It 'refuses a <Operation> while Azure lists a job of the same machine, and calls no job a restore' -ForEach @(
         @{ Operation = 'deleteearlier' }, @{ Operation = 'deletemade' }) {
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning {
-            (@($Operation) -contains 'deleteearlier') -and (@($Operation) -contains 'deletemade') -and $RunId -eq 'run-x' -and
+            $hit = (@($Operation) -contains 'deleteearlier') -and (@($Operation) -contains 'deletemade') -and $RunId -eq 'run-x' -and
                 $PesterBoundParameters.ContainsKey('VmId') -and $PesterBoundParameters['VmId'] -eq $global:OneVm
+            if ($hit -and $Found) { $Found.Value = @('deletemade') }
+            $hit
         }
         $err = $null
         try { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation $Operation -RunId 'run-x' -Note 'n' -VmId $global:OneVm } catch { $err = $_.Exception.Message }
-        $err | Should -BeLike '400: The engine works on this machine now. Wait until that job ends, then try again.'
+        $err | Should -Be "400: The product runs Delete these disks now on 'app01'. Wait until that job ends, then try again."
         $err | Should -Not -Match '(?i)restore'
     }
 
@@ -563,7 +569,7 @@ Describe 'RESTORE-ONE-AT-A-TIME-1: the service refuses before a job starts' {
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { $false }
         OneSetLease 'restore:op-1'
         { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'restore' -RunId 'run-x' -Note 'n' -VmId $global:OneVm.ToUpperInvariant() } |
-            Should -Throw "400: A restore of 'app01' runs now*"
+            Should -Throw "400: The product runs Restore this machine on 'app01'*"
     }
 
     It 'a wave start does not ask about one machine (it is not one machine)' {

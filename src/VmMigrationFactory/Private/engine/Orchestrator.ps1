@@ -83,6 +83,11 @@ function Test-VmfWaveApproval {
         [Parameter()][AllowEmptyString()][string]$PlanText
     )
 
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave are not
+    # part of the migration, so no approval, no sign-off and no "set not to
+    # need approval" passes them. First, before anything is read.
+    # GATE-WORDS-1: the words are in data/start-gates.json, with the code.
+    if (Test-VmfReservedWaveName -Wave $Wave) { return (New-VmfStartGateRefusal -Code 'reservedWave' -Wave $Wave) }
     $planText = if ($PSBoundParameters.ContainsKey('PlanText')) { $PlanText } else { Read-VmfTextDocument -Path $PlanPath }
     $plan = $planText | ConvertFrom-Json -Depth 24
     $entries = @($plan.entries | Where-Object { $_.wave -eq $Wave })
@@ -99,21 +104,27 @@ function Test-VmfWaveApproval {
     }
 
     # PLANRUN-1: a plan sign-off whose plan version is the plan's version now
-    # passes every wave in it - fail-closed exactly like a wave approval. Since
+    # passes every wave it lists - fail-closed exactly like a wave approval. Since
     # WAVE-APPROVE-1 a sign-off writes one approval per wave as well, so this
     # carries only a sign-off for the exact plan (one written before, or one a
     # decision carried forward).
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: and only a wave the sign-off record
+    # lists (its waves, Get-VmfPlanWaveOrder at the sign-off). A current
+    # sign-off passed ANY wave name, so a name the approver was never shown
+    # passed on it. Ordinal, as the approval files are: fails closed.
     $planSigned = Test-VmfPlanSignedOff -RunPath $RunPath -PlanText $planText
+    $signedThisWave = [bool]($planSigned.Pass -and $planSigned.Approval -and
+        (@($planSigned.Approval.waves | ForEach-Object { [string]$_ }) -ccontains $Wave))
     $approval = Read-VmfStoreJson -RunPath $RunPath -RelPath "approvals/$Wave.json" -Depth 8
     if (-not $approval) {
-        if ($planSigned.Pass) { return @{ Pass = $true; Detail = $planSigned.Detail } }
+        if ($signedThisWave) { return @{ Pass = $true; Detail = $planSigned.Detail } }
         # GATE-WORDS-1: the words are in data/start-gates.json, with the code.
         return (New-VmfStartGateRefusal -Code 'notApproved' -Wave $Wave)
     }
     # WAVE-APPROVE-1: the one rule, the same one Approve-VmfWave signs with and
     # Remove-VmfStaleWaveApprovals judges by - this wave's version (PLANVER-2).
     if (-not (Test-VmfWaveApprovalCurrent -Approval $approval -Wave $Wave -PlanText $planText)) {
-        if ($planSigned.Pass) { return @{ Pass = $true; Detail = $planSigned.Detail } }
+        if ($signedThisWave) { return @{ Pass = $true; Detail = $planSigned.Detail } }
         return (New-VmfStartGateRefusal -Code 'approvalOutOfDate' -Wave $Wave)
     }
     @{ Pass = $true; Detail = "approved by $($approval.approvedBy.identity) at $($approval.approvedUtc)" }
@@ -191,7 +202,7 @@ function Remove-VmfStaleWaveApprovals {
                 # be written must not stop the removal of the others, nor
                 # report the caller's saved change as failed.
                 Write-VmfStepLine -RunPath $RunPath -Step 'approval' -Outcome warn `
-                    -Detail "The product could not read the approval of $(& $waveName $w), so it did not remove it. The engine checks the approval again before the wave starts."
+                    -Detail "The product could not read the approval of $(& $waveName $w), so it did not remove it. The product checks the approval again before the wave starts."
                 $settled = $true
                 break
             }
@@ -220,7 +231,7 @@ function Remove-VmfStaleWaveApprovals {
         }
         if (-not $settled) {
             Write-VmfStepLine -RunPath $RunPath -Step 'approval' -Outcome warn `
-                -Detail "The approval of $(& $waveName $w) changed while the product checked it, so the product kept it. The engine checks the approval again before the wave starts."
+                -Detail "The approval of $(& $waveName $w) changed while the product checked it, so the product kept it. The product checks the approval again before the wave starts."
         }
     }
     $unique = [string[]]@([System.Linq.Enumerable]::Distinct([string[]]@($gone | Where-Object { $_ }), [System.StringComparer]::Ordinal))
@@ -241,7 +252,7 @@ function Get-VmfStaleApprovalNote {
         (a decision that is refused says it in its refusal).
         -StillCovered names waves that can start without the removed approval:
         a decision carries the plan sign-off past its write, and a current
-        sign-off passes every wave. Telling a person to approve those again
+        sign-off passes every wave it lists. Telling a person to approve those again
         would send them to a button the page does not show.
     #>
     [CmdletBinding()]
@@ -758,11 +769,84 @@ function Get-VmfClaimForEntry {
     return $null
 }
 
+# RESERVATION-JOIN-RACE-1: how many times a change to a machine's place in a
+# quota record reads the record again after another writer changed it. Every
+# worker of a reserved wave writes the same record at CONVERTING (15 workers by
+# default), each in its own process.
+$script:VmfClaimWriteAttempts = 10
+
+function Update-VmfClaimAssociation {
+    <#
+    .SYNOPSIS
+        RESERVATION-JOIN-RACE-1: add a machine to, or remove it from, the
+        associatedVmIds of one quota record, with the PLANVER-2 version check.
+    .DESCRIPTION
+        The record was read, changed and written back with an ordinary write.
+        Two workers that did this at the same time each wrote their own copy,
+        so one machine was lost from the record: the In use count was too low,
+        and Release did not take that machine out of the capacity reservation
+        group, so Azure refused to delete the reservation.
+
+        Now the write is the one Reserve capacity and Release use for this
+        record (Write-VmfClaimIfVersion: If-Match on blob storage, the lock
+        file on the file backend). When another writer changed the record, its
+        409 makes this read the record again and make the change again.
+    .OUTPUTS
+        'written', 'unchanged' (the record already says it), 'gone' (no record),
+        or 'clash' (another writer changed it at every attempt).
+        Any error that is not a 409 throws.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RunPath,
+        [Parameter(Mandatory)][string]$ClaimName,
+        [Parameter(Mandatory)][string]$VmId,
+        [Parameter(Mandatory)][ValidateSet('Add', 'Remove')][string]$Change
+    )
+    for ($attempt = 1; $attempt -le $script:VmfClaimWriteAttempts; $attempt++) {
+        $read = Read-VmfClaimVersioned -RunPath $RunPath -Name $ClaimName
+        if (-not $read) { return 'gone' }
+        $claim = $read.Claim
+        $existing = @(if ($claim.PSObject.Properties['associatedVmIds']) { $claim.associatedVmIds })
+        if ($Change -eq 'Add') {
+            if ($VmId -in $existing) { return 'unchanged' }
+            $claim | Add-Member -NotePropertyName associatedVmIds -NotePropertyValue (@($existing) + @($VmId)) -Force
+            $claim.reservation.consumedInstances = @($existing).Count + 1
+        }
+        else {
+            if ($VmId -notin $existing) { return 'unchanged' }
+            $remaining = @($existing | Where-Object { $_ -ne $VmId })
+            $claim | Add-Member -NotePropertyName associatedVmIds -NotePropertyValue $remaining -Force
+            $claim.reservation.consumedInstances = @($remaining).Count
+        }
+        try {
+            Write-VmfClaimIfVersion -Handle $read.Handle -Claim $claim -ExpectedVersion $read.Version | Out-Null
+            return 'written'
+        }
+        catch {
+            # Every refusal of the version-checked write is a 409 (the record
+            # changed, or another writer holds the file lock). Anything else is
+            # a store that did not answer.
+            if (-not ([string]$_.Exception.Message).StartsWith('409', [System.StringComparison]::Ordinal)) { throw }
+        }
+        # A short, random wait, so the workers that clashed do not meet again.
+        Start-Sleep -Milliseconds (Get-Random -Minimum 20 -Maximum 250)
+    }
+    'clash'
+}
+
 function Add-VmfClaimAssociation {
     <#
     .SYNOPSIS
         Record that a VM consumed a slot of a reservation (for release-time
         disassociation and utilization reporting).
+    .DESCRIPTION
+        RESERVATION-JOIN-RACE-1: through Update-VmfClaimAssociation, so two
+        workers at the same time both stay in the record. The machine is in
+        the capacity reservation group already, so a record that another
+        writer changed at every attempt does not stop the move: the run
+        history says so, and Release reads the machines from Azure too.
     #>
     [CmdletBinding()]
     param(
@@ -770,12 +854,12 @@ function Add-VmfClaimAssociation {
         [Parameter(Mandatory)][string]$ClaimRelPath,
         [Parameter(Mandatory)][string]$VmId
     )
-    $claim = Read-VmfStoreJson -RunPath $RunPath -RelPath $ClaimRelPath -Depth 12
-    $existing = @(if ($claim.PSObject.Properties['associatedVmIds']) { $claim.associatedVmIds })
-    if ($VmId -notin $existing) {
-        $claim | Add-Member -NotePropertyName associatedVmIds -NotePropertyValue (@($existing) + @($VmId)) -Force
-        $claim.reservation.consumedInstances = @($existing).Count + 1
-        Write-VmfStoreJson -RunPath $RunPath -RelPath $ClaimRelPath -Document $claim -Depth 12
+    if ($ClaimRelPath -notmatch '^capacity/(?<name>[^/]+)$') { throw "Not a quota record path: '$ClaimRelPath'." }
+    $outcome = Update-VmfClaimAssociation -RunPath $RunPath -ClaimName $Matches['name'] -VmId $VmId -Change Add
+    if ($outcome -eq 'clash') {
+        Write-VmfStepLine -RunPath $RunPath -Step 'odcr' -Outcome warn -VmId $VmId `
+            -Detail ("The machine is in the capacity reservation group. The quota record $ClaimRelPath does not name it, because other machines changed the record at the same time. " +
+                     'The In use count of the on-demand capacity reservation is 1 too low. Release also reads the machines of the capacity reservation group from Azure.')
     }
 }
 
@@ -792,6 +876,9 @@ function Remove-VmfClaimAssociation {
 
         Searches every claim in the run rather than being told which one, because
         the caller putting a machine back knows the VM, not the claim.
+
+        RESERVATION-JOIN-RACE-1: through Update-VmfClaimAssociation, so a
+        machine that joins at the same time stays in the record.
     #>
     [CmdletBinding()]
     param(
@@ -799,14 +886,11 @@ function Remove-VmfClaimAssociation {
         [Parameter(Mandatory)][string]$VmId
     )
     foreach ($name in @(Get-VmfStoreNames -RunPath $RunPath -Folder 'capacity')) {
-        $rel = "capacity/$name"
-        $claim = Read-VmfStoreJson -RunPath $RunPath -RelPath $rel -Depth 12
-        $existing = @(if ($claim.PSObject.Properties['associatedVmIds']) { $claim.associatedVmIds })
-        if ($VmId -in $existing) {
-            $remaining = @($existing | Where-Object { $_ -ne $VmId })
-            $claim | Add-Member -NotePropertyName associatedVmIds -NotePropertyValue $remaining -Force
-            $claim.reservation.consumedInstances = @($remaining).Count
-            Write-VmfStoreJson -RunPath $RunPath -RelPath $rel -Document $claim -Depth 12
+        $outcome = Update-VmfClaimAssociation -RunPath $RunPath -ClaimName $name -VmId $VmId -Change Remove
+        if ($outcome -eq 'clash') {
+            Write-VmfStepLine -RunPath $RunPath -Step 'odcr' -Outcome warn -VmId $VmId `
+                -Detail ("The machine is out of the capacity reservation group. The quota record capacity/$name still names it, because other machines changed the record at the same time. " +
+                         'The In use count of the on-demand capacity reservation is 1 too high.')
         }
     }
 }

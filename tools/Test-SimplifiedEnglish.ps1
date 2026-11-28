@@ -688,6 +688,14 @@ function Get-VmfSources {
     if (Test-Path $securityPolicy) {
         [pscustomobject]@{ Name = 'security-policy'; Items = @(Get-VmfMarkdownStrings -File $securityPolicy) }
     }
+    # RELEASE-NOTES-AUTO-1: the release notes, which each release page shows.
+    # CHANGELOG.md is at the root of the public repository; the private one
+    # keeps it in the folder of files the export copies over their twins.
+    foreach ($changelog in (Join-Path $Root 'CHANGELOG.md'), (Join-Path $Root 'public' 'CHANGELOG.md')) {
+        if (Test-Path $changelog) {
+            [pscustomobject]@{ Name = 'CHANGELOG'; Items = @(Get-VmfMarkdownStrings -File $changelog) }
+        }
+    }
     # TERMS-AUDIT-1: the engine's own strings, for the term rules.
     [pscustomobject]@{ Name = 'engine-strings'; Items = @(Get-VmfEngineStrings -Root $Root) }
     # DOC-4: the manual, every page. One source per page, named by its path

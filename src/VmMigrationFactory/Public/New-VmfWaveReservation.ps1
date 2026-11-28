@@ -25,6 +25,11 @@ function New-VmfWaveReservation {
         [Parameter(Mandatory)][string]$Wave
     )
 
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave never run,
+    # so a reservation for them bills and no wave close-out releases it.
+    # Refused first, before any read and any Azure call.
+    if (Test-VmfReservedWaveName -Wave $Wave) { throw (Get-VmfReservedWaveRefusal -Wave $Wave -Action 'reserve') }
+
     # RESERVE-QUOTA-1, MEASURED 2026-09-21: this used to throw here, and that
     # made the Reserve capacity control IMPOSSIBLE TO USE.
     #
@@ -269,11 +274,15 @@ function New-VmfWaveReservation {
         Write-VmfStepLine -RunPath $OutPath -Step 'odcr' -Outcome start `
             -Detail "reserving ${quantity}x $($claim.size) in $($claim.region)$zonePart"
 
+        # RESERVATION-THROTTLED-READ-1: whether a create may have reached
+        # Azure, kept across every try below (New-VmfCapacityReservation -AskState).
+        $odcrAsk = @{ MayExist = $false }
         try {
             $ids = Invoke-VmfAzOperation -Name "odcr:$claimSub/$($claim.size)" -RunPath $OutPath -Operation {
                 New-VmfCapacityReservation -ResourceGroupName $names.ResourceGroup -GroupName $groupName `
                     -Location $claim.region -Size $claim.size -Quantity $quantity -Zone $claim.zone `
-                    -SubscriptionId $names.SubscriptionId -Tags (Get-VmfReservationTags -RunId $claim.runId -Wave $claim.wave -RunPath $OutPath)
+                    -SubscriptionId $names.SubscriptionId -Tags (Get-VmfReservationTags -RunId $claim.runId -Wave $claim.wave -RunPath $OutPath) `
+                    -AskState $odcrAsk
             }
             $claim.state = 'RESERVED'
             $claim | Add-Member -NotePropertyName reservation -NotePropertyValue ([ordered]@{
@@ -292,7 +301,18 @@ function New-VmfWaveReservation {
         }
         catch {
             $said = $_.Exception.Message
-            if ($said -match [regex]::Escape($script:VmfReservationUnconfirmedWords)) {
+            $timedOut = $said -match [regex]::Escape($script:VmfReservationUnconfirmedWords)
+            # RESERVATION-THROTTLED-READ-1 (CODE-AUDIT-1, AZURE-1): a create
+            # that may have reached Azure, then a failed read - a throttle or a
+            # 5xx past the four tries - was written BLOCKED, "nothing is held",
+            # while Azure held the reservation and billed for it, and Release
+            # and the five-minute pass skip a BLOCKED claim. Only two answers
+            # say nothing is held: Azure refused the create itself (the mark
+            # was put back), or Azure reported provisioningState Failed or
+            # Canceled. Anything else is unknown, the answer a timeout gets.
+            $notHeldSaid = $_.Exception.Data -and $_.Exception.Data['vmfReservationNotHeld']
+            $answerLost = (-not $timedOut) -and $odcrAsk['MayExist'] -and -not $notHeldSaid
+            if ($timedOut -or $answerLost) {
                 # RESERVING-STUCK-1: Azure did not answer in time. That is not
                 # a no - it can still make the reservation, and then it bills.
                 # So the claim stays one that bills, marked not confirmed, and
@@ -302,7 +322,9 @@ function New-VmfWaveReservation {
                 $claim | Add-Member -NotePropertyName notes -NotePropertyValue (
                     @($claim.notes) + @("Azure did not confirm the on-demand capacity reservation: $said")) -Force
                 Write-VmfStepLine -RunPath $OutPath -Step 'odcr' -Outcome warn `
-                    -Detail "Azure did not confirm the on-demand capacity reservation of $($claim.size) in $($claim.region): $said Select Release on the wave."
+                    -Detail $(if ($timedOut) { "Azure did not confirm the on-demand capacity reservation of $($claim.size) in $($claim.region): $said Select Release on the wave." }
+                              else { "The product asked Azure for the on-demand capacity reservation of $($claim.size) in $($claim.region), and did not receive Azure's answer: $said " +
+                                     'Azure can hold the on-demand capacity reservation, and then it bills. Select Release on the wave.' })
                 $status = 'UNCONFIRMED'
             }
             else {

@@ -131,7 +131,10 @@ Describe 'STEP-LOG-6: a line that cannot be written, after the service started t
         Mock -ModuleName VmMigrationFactory Get-VmfScheduleStep {
             foreach ($w in 'wWindow', 'wApproval', 'wChanged', 'wOk') {
                 [pscustomobject]@{ Wave = $w; Step = 'due'; Version = ('a' * 64)
-                    Schedule = [pscustomobject]@{ wave = $w; windowMinutes = $(if ($w -eq 'wWindow') { 60 } else { $null }); scheduledBy = 'operator@example.com'; note = 'tonight'; state = 'pending' } }
+                    # SCHEDULE-WINDOW-LATE-START-1: every field the schema requires; the
+                    # window check reads the start time.
+                    Schedule = [pscustomobject]@{ schemaVersion = 1; wave = $w; runAtUtc = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o'); scheduledUtc = (Get-Date).ToUniversalTime().AddHours(-1).ToString('o')
+                                                  windowMinutes = $(if ($w -eq 'wWindow') { 60 } else { $null }); scheduledBy = 'operator@example.com'; note = 'tonight'; state = 'pending' } }
             }
         }
         Mock -ModuleName VmMigrationFactory Set-VmfScheduleStartRecord { [pscustomobject]@{ StartId = ('c' * 32); Version = ('b' * 64) } }
@@ -155,7 +158,7 @@ Describe 'STEP-LOG-6: a line that cannot be written, after the service started t
         $said | Should -BeLike "*'schedule warn' could not be written*wave wApproval was due to start but has not been approved*"
         $said | Should -BeLike "*'schedule warn' could not be written*wave wChanged was due to start, but it changed after the plan was signed off*"
         # SCHEDULE-START-ONCE-1: and the line for the wave that started.
-        $said | Should -BeLike "*'schedule info' could not be written*The service started the engine for wave wOk at its scheduled time (execution exec-wOk). The engine checks the wave again, and then removes the start time.*"
+        $said | Should -BeLike "*'schedule info' could not be written*The service started wave wOk at its scheduled time (execution exec-wOk). The product checks the wave again, and then removes the start time.*"
         Should -Invoke -ModuleName VmMigrationFactory Write-VmfEvent -ParameterFilter { $Step -eq 'schedule' } -Times 4 -Exactly
     }
 

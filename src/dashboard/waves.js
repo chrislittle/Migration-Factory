@@ -200,9 +200,9 @@ const UX = {
   quotaNotFiled:    'The product did not file the quota increase request for {quota} in {region}. {reason}',
   // QUOTA-REQUEST-POLL-1: on the page while the product reads the answer of Azure.
   quotaReadingPage: 'The product reads the answer of Azure to each filed request. The answer shows here.',
-  quotaNoReason:    'The engine did not give a reason. The activity log shows what the engine did.',
-  quotaRequestStopped: 'The engine stopped before it said which quota increase requests are filed: {reason} The activity log shows each request.',
-  quotaRequestNoAnswer: 'The engine did not say in 10 minutes which quota increase requests are filed. The activity log shows each request.',
+  quotaNoReason:    'The product did not give a reason. The activity log shows what the product did.',
+  quotaRequestStopped: 'The job stopped before it said which quota increase requests are filed: {reason} The activity log shows each request.',
+  quotaRequestNoAnswer: 'The product did not say in 10 minutes which quota increase requests are filed. The activity log shows each request.',
   quotaClose:       'Close',
   // QUOTA-PREVIEW-1: the confirmation Request an increase opens. It lists what
   // the engine's preview says will be requested, with Azure's column names.
@@ -252,7 +252,7 @@ const UX = {
   quotaDoneNext:    'Azure accepts or refuses each filed request. The answer can come after some days. When Azure accepts a request, select Check the quota on the card Request a quota increase.',
   quotaPreviewNone: 'At the last quota check, each size family had enough quota. Nothing is requested.',
   quotaPreviewNoSub: 'Request an increase cannot ask for {families}, because the quota record does not name a subscription. Check the quota again.',
-  quotaPreviewNoAnswer: 'The engine did not send the quota limits to request in 5 minutes. The activity log shows what the engine did.',
+  quotaPreviewNoAnswer: 'The product did not send the quota limits to request in 5 minutes. The activity log shows what the product did.',
   quotaColQuota:    'Quota',
   quotaColRegion:   'Region',
   quotaColUsed:     'Usage',
@@ -328,7 +328,7 @@ const UX = {
   keepDays: 'days',
   // SCALE-UX-1: how many machines at once, as a lever of the wave.
   atOnceLabel: 'How many machines at once',
-  atOnceTip:   'The engine works on this many machines at the same time. Each engine container works on up to 15 machines.',
+  atOnceTip:   'The product works on this many machines at the same time. Each engine container works on up to 15 machines.',
   estAllAtOnce: 'This wave has only {machines} machines, so all of them run at once.',
   // LAB-UX-1: the same two sentences for a wave of one machine.
   estAllAtOnceOne: 'This wave has only 1 machine, so a larger number changes nothing.',
@@ -341,7 +341,7 @@ const UX = {
   // workers. Raise the quota is dropped as well: it meant the Container Apps
   // quota, not the virtual machine quota the rest of this page is about.
   capTooMany:  'This wave needs {cores} cores for its engine workers, and only {free} of {limit} are free. Start fewer machines at once.',
-  capUnknown:  'The engine workers could not be counted: {reason}',
+  capUnknown:  'The workers of the wave could not be counted: {reason}',
   // WAVE-KEEP-TIP-WORDS-1: a copy is locked only when the identity may place
   // locks (the safetyCopyMissing stop reason says it the same way), and the
   // setting covers both copies of a machine, not only the first.
@@ -379,7 +379,7 @@ const UX = {
   nameReserved: 'The product uses the name "{typed}" for the machines that are not in a wave. Use a different name.',
   // WAVE-CASE-1: the engine compares wave names without letter case.
   nameTaken: 'Another wave has the name "{typed}". Use a different name.',
-  nameCase: 'The names "{typed}" and "{other}" are different only in letter case. The engine reads them as one wave. Use a different name.',
+  nameCase: 'The names "{typed}" and "{other}" are different only in letter case. The product reads them as one wave. Use a different name.',
   nameCaseSaved: 'The name "{typed}" is different from the saved wave "{other}" only in letter case. The product cannot change only the letter case of a wave name. Use a different name.',
   saveNoPlan: 'This page could not read the plan again. Load the page again, then save the waves.',
   filterTitle: 'Find machines to add',
@@ -1237,9 +1237,11 @@ function sanitiseWaveName(raw) {
 }
 
 /* NOT-IN-WAVE-QUEUED-1: the names the product uses for no wave, in any case.
- * The engine skips a wave named unscheduled, and the Migrations page uses
+ * The engine refuses to start, accept, approve or schedule a wave with either
+ * name (UNSCHEDULED-WAVE-START-BY-SIGNOFF-1), and the Migrations page uses
  * unplanned for its own group, so a wave with either name would not run, or
- * would show no Start. Set-VmfWavePlan refuses the same names. */
+ * would show no Start. Set-VmfWavePlan refuses the same names, from the
+ * engine's list (Test-VmfReservedWaveName). */
 const RESERVED_WAVE_NAMES = ['unscheduled', 'unplanned'];
 function reservedWaveName(name) {
   return RESERVED_WAVE_NAMES.includes(String(name == null ? '' : name).toLowerCase());

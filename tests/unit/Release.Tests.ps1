@@ -61,7 +61,10 @@ Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Te
         @([regex]::Matches($jobs, '(?m)^  [A-Za-z0-9_-]+:\s*$')).Count | Should -Be 1 -Because 'one job'
         @($script:relSteps.Name) | Should -Be @(
             'Let git read a directory an earlier service account created',
-            'Check CI on main, commit the version and tag it',
+            # RELEASE-NOTES-AUTO-1: the notes of the version, read before the
+            # version commit and the tag (Sbom.Tests.ps1 tests the step).
+            'Check the release notes of the version',
+            'Check CI on main, commit the version, check the public export and tag it',
             'Read the version that was released',
             'Make the bill of materials',
             'Publish the release')
@@ -91,6 +94,53 @@ Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Te
         $step.Script | Should -Match 'throw '
     }
 
+    It 'checks the public export, as the public send does, before anything is pushed, tagged or released, and a refusal stops the job (RELEASE-EXPORT-FIRST-1)' {
+        # On 1.0.0 and on 1.1.0 the public send refused the export after the
+        # tag and the private release were made. The export runs in the step
+        # that makes the version commit, because that commit is the tree the
+        # public send exports; tools/New-VmfReleaseTag.ps1 runs it between the
+        # commit and the push (ReleaseTag.Tests.ps1 runs that order).
+        $names = @($script:relSteps.Name)
+        $notes = [array]::IndexOf($names, 'Check the release notes of the version')
+        $tag = [array]::IndexOf($names, 'Check CI on main, commit the version, check the public export and tag it')
+        $notes | Should -BeGreaterOrEqual 0
+        $tag | Should -Be ($notes + 1) -Because 'the export check sits next to the notes check'
+        foreach ($later in 'Read the version that was released', 'Make the bill of materials', 'Publish the release') {
+            [array]::IndexOf($names, $later) | Should -BeGreaterThan $tag -Because "'$later' runs only after the export passed"
+        }
+        foreach ($s in $script:relSteps[0..($tag - 1)]) {
+            Get-VmfCodeOnly -Language PowerShell -Text $s.Script | Should -Not -Match 'git (push|tag|commit)|Publish-VmfRelease|New-VmfRelease\.ps1' -Because "step '$($s.Name)' runs before the export check and must write nothing"
+        }
+        $tagCode = Get-VmfCodeOnly -Language PowerShell -Text $script:relSteps[$tag].Script
+        $tagCode | Should -Match ([regex]::Escape('./tools/New-VmfReleaseTag.ps1 -Version $env:VMF_VERSION -Repository $env:GITHUB_REPOSITORY -ExportScript ./tools/Export-VmfPublicRelease.ps1'))
+        $tagCode | Should -Match ([regex]::Escape("`$ErrorActionPreference = 'Stop'"))
+        # A failure stops the job: no step is skipped or kept going on purpose,
+        # and every step after it runs only when the steps before it passed.
+        $script:release | Should -Not -Match 'continue-on-error'
+        @($script:relSteps | Where-Object { $_.If }) | Should -BeNullOrEmpty
+        # The same tool, ref and settings as the public send: the commit the
+        # tag goes on, -SkipSuite, and never -AllowNoReadyGate.
+        $tool = Get-VmfCodeOnly -Language PowerShell -Text (Get-Content (Join-Path $script:repoRoot 'tools' 'New-VmfReleaseTag.ps1') -Raw)
+        $tool | Should -Match ([regex]::Escape('& $ExportScript -Ref $Sha -OutDir $tree -SkipSuite -RepoRoot $RepoRoot'))
+        $tool | Should -Match '\[Parameter\(Mandatory\)\]\[string\]\$ExportScript' -Because 'no run of the tool can leave the export out'
+        $tool | Should -Not -Match 'AllowNoReadyGate'
+        $send = Get-VmfCodeOnly -Language PowerShell -Text (Get-Content (Join-Path $script:repoRoot 'tools' 'Send-VmfPublicRelease.ps1') -Raw)
+        $send | Should -Match '& \$ExportScript -Ref \$tag -OutDir \$tree -PreviousExport \$previous -SkipSuite\b'
+        $send | Should -Not -Match 'AllowNoReadyGate'
+        # In the tool: the CI check, then the version commit, then the export,
+        # then the push and the tag.
+        $at = { param($text) $i = $tool.IndexOf($text); $i | Should -BeGreaterOrEqual 0 -Because "the tool holds $text"; $i }
+        $ci = & $at '$null = & $WaitScript @waitArgs'
+        $commit = & $at '& $NewReleaseScript -Version $Version'
+        $export = & $at 'Test-VmfReleaseExport $sha'
+        $push = & $at "'push the version commit to main'"
+        $tagged = & $at "'make the tag'"
+        $ci | Should -BeLessThan $commit
+        $commit | Should -BeLessThan $export
+        $export | Should -BeLessThan $push
+        $push | Should -BeLessThan $tagged
+    }
+
     It 'runs no suite of its own: CI on the head of main is the check (RELEASE-NO-SECOND-SUITE-1)' {
         # It took about an hour, on a tree from before the version change.
         $script:allCode | Should -Not -Match 'Invoke-VmfTests|Invoke-Pester|Invoke-VmfPesterParallel|Sync-VmfBicepVersion'
@@ -99,7 +149,10 @@ Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Te
     It 'uses the same runner as CI, so a release costs no billed minutes' {
         # CI-RUNNER-1. A Windows GitHub-hosted runner bills at 2x against an
         # allowance that ran out once already.
-        $script:release | Should -Match '(?m)^    runs-on: \[self-hosted, Windows, vmf-ci\]\s*$'
+        # CI-RUNNER-LABELS-VARIABLES-1: the same form as ci.yml, so the
+        # repository variable that moves CI moves the release too; the default
+        # is the runner it always used.
+        $script:release | Should -Match ('(?m)^    runs-on: ' + [regex]::Escape('${{ fromJSON(vars.VMF_CI_WINDOWS_RUNS_ON || ''["self-hosted", "Windows", "vmf-ci"]'') }}') + '\s*$')
         $script:release | Should -Not -Match 'runs-on: (ubuntu|windows|macos)-'
     }
 
@@ -141,7 +194,7 @@ Describe 'DIST-1a: the button releases without anybody running a script' -Skip:(
     BeforeAll {
         . (Join-Path $PSScriptRoot '_WorkflowCommands.ps1')
         $script:relSteps = @(Get-VmfWorkflowSteps -Path (Join-Path $script:repoRoot '.github' 'workflows' 'release.yml'))
-        $script:tagStep = @($script:relSteps | Where-Object Name -eq 'Check CI on main, commit the version and tag it')[0]
+        $script:tagStep = @($script:relSteps | Where-Object Name -eq 'Check CI on main, commit the version, check the public export and tag it')[0]
     }
 
     It 'takes the version as an input, so a person types a number and nothing else' {
@@ -160,7 +213,7 @@ Describe 'DIST-1a: the button releases without anybody running a script' -Skip:(
 
     It 'no run: script holds a value GitHub writes into it: the input and the token come through env (RELEASE-INPUT-ENV-1)' {
         foreach ($s in $script:relSteps) { $s.Script | Should -Not -Match '\$\{\{' -Because "step '$($s.Name)': a value GitHub writes into a script is part of the script" }
-        $block = [regex]::Match($script:release, '(?s)- name: Check CI on main, commit the version and tag it(.*?)(?=\n      - name: |\n      #)').Groups[1].Value
+        $block = [regex]::Match($script:release, '(?s)- name: Check CI on main, commit the version, check the public export and tag it(.*?)(?=\n      - name: |\n      #)').Groups[1].Value
         $block | Should -Match 'VMF_VERSION: \$\{\{ inputs\.version \}\}'
         $block | Should -Match 'GH_TOKEN: \$\{\{ github\.token \}\}'
     }

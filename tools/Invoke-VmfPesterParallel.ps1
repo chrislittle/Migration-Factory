@@ -23,7 +23,9 @@
     A folder of *.Tests.ps1 files, or one file. Default tests/unit.
 .PARAMETER Groups
     How many processes at once. Default: half the logical processors, at
-    least 1 and at most 6 - so the machine stays usable.
+    least 1. On a person's PC at most 6, so the machine stays usable; on CI
+    (GITHUB_ACTIONS set) at most 32, so a runner with more vCPUs runs more
+    files at once (CI-FASTER-RUNNERS-1).
 .PARAMETER Shard
     CI-SHARD-1: run only this share of the files, from 1 to ShardCount. CI
     runs each share as its own job, on its own runner. Give the same two
@@ -33,7 +35,17 @@
 .PARAMETER TimingsFile
     CI-SHARD-MEASURE-1: the measured seconds of each test file, which the
     shares are balanced on. Default tests/test-timings.json. Refresh it with
-    tools/Update-VmfTestTimings.ps1.
+    tools/Update-VmfTestTimings.ps1. CI-FASTER-RUNNERS-1: its firstShard
+    seconds are the time of the gates that share 1 runs before its tests, so
+    share 1 gets that much less of the tests.
+.PARAMETER ExcludeGateSteps
+    CI-JS-TESTS-LINUX-1: names of gate steps (as ci.yml names them) that run
+    in another job this run. Their seconds leave share 1's head start. Every
+    share of a run must get the same names.
+.PARAMETER GitHubOutputName
+    CI-FASTER-RUNNERS-1: with -Shard in a GitHub Actions job, the name of the
+    job output to write the split id to (in the file GITHUB_OUTPUT names), so
+    the job "CI result" can check that every share made the same split.
 .PARAMETER ShowTimings
     CI-SHARD-MEASURE-1: write the seconds of each test file to the output,
     one line each, for tools/Update-VmfTestTimings.ps1 to read. A share run
@@ -50,12 +62,20 @@
 [CmdletBinding()]
 param(
     [Parameter()][string]$TestPath = 'tests/unit',
-    [Parameter()][ValidateRange(1, 32)][int]$Groups = [Math]::Max(1, [Math]::Min(6, [Math]::Floor([Environment]::ProcessorCount / 2))),
+    # 0: the default, worked out below (Get-VmfDefaultGroups).
+    [Parameter()][ValidateRange(0, 32)][int]$Groups = 0,
     [Parameter()][string]$PesterVersion = '5.9.1',
     [Parameter()][ValidateRange(1, 32)][int]$Shard,
     [Parameter()][ValidateRange(1, 32)][int]$ShardCount,
     [Parameter()][string]$TimingsFile = (Join-Path $PSScriptRoot '..' 'tests' 'test-timings.json'),
     [Parameter()][switch]$ShowTimings,
+    # CI-JS-TESTS-LINUX-1: gates of share 1 (step names of ci.yml) that run in
+    # another job this run, so they leave share 1's head start. CI passes the
+    # same names to every share, from one repository variable.
+    [Parameter()][string[]]$ExcludeGateSteps = @(),
+    # CI-FASTER-RUNNERS-1 (review): the job output this share writes its split
+    # id to, in the file GITHUB_OUTPUT names; "CI result" compares them.
+    [Parameter()][ValidatePattern('^[A-Za-z0-9_]*$')][string]$GitHubOutputName = '',
     # Internal: the file of test paths ONE group runs, and where it writes its
     # result. The parent calls this same script with these.
     [Parameter()][string]$GroupFile,
@@ -63,6 +83,21 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Get-VmfDefaultGroups {
+    <#
+    .SYNOPSIS
+        CI-FASTER-RUNNERS-1: how many groups of files run at once when
+        -Groups is not given: half the logical processors (one Pester process
+        for every two vCPUs), at least 1. At most 6 on a person's PC, so the
+        machine stays usable; at most 32 on CI, so a runner of a larger size
+        runs more files at once. The runner of today (Standard_D2as_v6, 2
+        vCPUs) runs 1.
+    #>
+    param([Parameter(Mandatory)][int]$Processors, [Parameter(Mandatory)][bool]$OnCi)
+    $most = if ($OnCi) { 32 } else { 6 }
+    [int][Math]::Max(1, [Math]::Min($most, [Math]::Floor($Processors / 2)))
+}
 
 function Split-VmfTestGroups {
     <#
@@ -101,6 +136,10 @@ function Split-VmfTestGroups {
 # numbers. Size split the files unevenly: main run 39158910940 on the pool
 # runners gave the three shares 548, 417 and 332 seconds of Pester. Size
 # stays the weight only when the file names no test file of this run.
+#
+# CI-FASTER-RUNNERS-1: share 1 runs the gates before its tests, so it starts
+# the split behind by their measured seconds (firstShard in the same file),
+# and the split works for any number of shares CI's matrix gives.
 #
 # Everything here is exact and has one order: weights are whole numbers, ties
 # go to the name in ordinal order (never the machine's language settings), and
@@ -150,6 +189,63 @@ function Read-VmfTestTimings {
     $ms
 }
 
+function Read-VmfFirstShardAllowance {
+    <#
+    .SYNOPSIS
+        CI-FASTER-RUNNERS-1: how far share 1 starts behind the others, in
+        whole milliseconds - the measured seconds of the steps that ci.yml
+        runs in share 1 only (the gates), kept as firstShard in the timings
+        file, times the groups the measured run ran its tests in. 0 when there
+        is no file or no firstShard. A firstShard that cannot be read stops
+        the run, the same on every share.
+    .DESCRIPTION
+        Measured on main run 46004848735 (2026-11-27): share 1 ran its gates
+        for 383 s and then its tests, and took 27.5 minutes against 14.6 to
+        15.2 for the other three. The gates run one after another and the
+        tests in groups at once, so the gates take the time of that many
+        groups of test seconds.
+
+        The group count comes from the FILE (firstShard.groups, written by
+        tools/Update-VmfTestTimings.ps1 from the measured run), never from
+        the runner: every share must make the same split from the commit
+        alone, and runners of two sizes under one label run shares in
+        different group counts (review of CI-FASTER-RUNNERS-1).
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    (Read-VmfFirstShard -Path $Path).HeadStartMs
+}
+
+function Read-VmfFirstShard {
+    <#
+    .SYNOPSIS
+        CI-FASTER-RUNNERS-1: the firstShard of the timings file - the gates'
+        milliseconds, the groups of the measured run (1 when the file names
+        none), and the head start, their product. CI-JS-TESTS-LINUX-1: a gate
+        named in -ExcludeSteps runs in another job, so its seconds leave the
+        gates.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [string[]]$ExcludeSteps = @())
+    $none = [pscustomobject]@{ GatesMs = [long]0; Groups = 1; HeadStartMs = [long]0 }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $none }
+    $data = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json
+    if ($data.PSObject.Properties.Name -notcontains 'firstShard') { return $none }
+    $first = $data.firstShard
+    if (-not $first -or $first.PSObject.Properties.Name -notcontains 'seconds') { throw "The timings file '$Path' has a firstShard with no 'seconds'." }
+    $value = [double]$first.seconds
+    if ($value -lt 0) { throw "The timings file '$Path' gives firstShard a time below zero." }
+    $groups = 1
+    if ($first.PSObject.Properties.Name -contains 'groups') {
+        $groups = [int]$first.groups
+        if ($groups -lt 1) { throw "The timings file '$Path' gives firstShard $($first.groups) groups; give 1 or more." }
+    }
+    foreach ($name in @($ExcludeSteps | Where-Object { $_ })) {
+        if ($first.steps -and $first.steps.PSObject.Properties.Name -contains $name) { $value -= [double]$first.steps.$name }
+    }
+    $value = [Math]::Max(0.0, $value)
+    $gatesMs = [long][Math]::Round($value * 1000)
+    [pscustomobject]@{ GatesMs = $gatesMs; Groups = $groups; HeadStartMs = $gatesMs * $groups }
+}
+
 function Get-VmfShardWeights {
     <#
     .SYNOPSIS
@@ -174,12 +270,15 @@ function Split-VmfTestShards {
     <#
     .SYNOPSIS
         Share files between shards: the heaviest first, each to the lightest
-        shard so far, the lower-numbered shard on a tie.
+        shard so far, the lower-numbered shard on a tie. CI-FASTER-RUNNERS-1:
+        shard 1 starts at FirstShardMs, the time of its gates, so it gets that
+        much less of the tests.
     .OUTPUTS
         An array of exactly Count arrays of keys. A shard is empty only when
-        there are fewer files than shards.
+        there are fewer files than shards, or, for shard 1, when its gates
+        take longer than the share the files would give it.
     #>
-    param([Parameter(Mandatory)][hashtable]$Weights, [Parameter(Mandatory)][int]$Count)
+    param([Parameter(Mandatory)][hashtable]$Weights, [Parameter(Mandatory)][int]$Count, [long]$FirstShardMs = 0)
     $files = [System.Collections.Generic.List[object]]::new()
     foreach ($key in $Weights.Keys) { $files.Add([pscustomobject]@{ Name = [string]$key; Weight = [long]$Weights[$key] }) }
     # The names are unique, so this order is total: the result never depends
@@ -191,6 +290,7 @@ function Split-VmfTestShards {
             [string]::CompareOrdinal($a.Name, $b.Name)
         })
     $totals = [long[]]::new($Count)
+    $totals[0] = [Math]::Max([long]0, $FirstShardMs)
     $shards = @(for ($i = 0; $i -lt $Count; $i++) { , [System.Collections.Generic.List[string]]::new() })
     foreach ($file in $files) {
         $lightest = 0
@@ -331,6 +431,7 @@ if ($GroupFile) {
 }
 
 # ---------------------------------------------------------------- the parent
+if ($Groups -lt 1) { $Groups = Get-VmfDefaultGroups -Processors ([Environment]::ProcessorCount) -OnCi ([bool]$env:GITHUB_ACTIONS) }
 $allFiles = if (Test-Path $TestPath -PathType Leaf) { @((Resolve-Path $TestPath).Path) }
             else { @(Get-ChildItem $TestPath -Filter '*.Tests.ps1' -Recurse | ForEach-Object FullName) }
 if (-not $allFiles.Count) { throw "No test files under '$TestPath'." }
@@ -350,15 +451,43 @@ if ($PSBoundParameters.ContainsKey('Shard') -or $PSBoundParameters.ContainsKey('
     $measured = Read-VmfTestTimings -Path $TimingsFile
     $shardWeights = Get-VmfShardWeights -Sizes $sizes -Measured $measured
     $byTime = @($sizes.Keys | Where-Object { $measured.ContainsKey($_) }).Count
-    $shards = Split-VmfTestShards -Weights $shardWeights -Count $ShardCount
+    # CI-FASTER-RUNNERS-1: share 1 runs the gates first, so it starts behind
+    # by their measured time. Only a split by measured time uses it: a split
+    # by size has no seconds to add it to.
+    # The head start comes from the timings file alone - the gates' seconds
+    # times the groups the MEASURED run used - never from this runner's
+    # -Groups: the split must be the same on every share, and runners of two
+    # sizes under one label run shares in different group counts (review of
+    # CI-FASTER-RUNNERS-1: 154 of 635 files ran twice or never). -Groups
+    # changes only how fast this share runs its files.
+    $firstShard = if ($byTime) { Read-VmfFirstShard -Path $TimingsFile -ExcludeSteps $ExcludeGateSteps } else { [pscustomobject]@{ GatesMs = [long]0; Groups = 1; HeadStartMs = [long]0 } }
+    $gatesMs = $firstShard.GatesMs
+    $firstShardMs = $firstShard.HeadStartMs
+    $shards = Split-VmfTestShards -Weights $shardWeights -Count $ShardCount -FirstShardMs $firstShardMs
+    $splitId = Get-VmfSplitId -Shards $shards
+    # Written before any test runs, so a share whose tests fail still says
+    # which split it ran.
+    if ($GitHubOutputName -and $env:GITHUB_OUTPUT) { [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$GitHubOutputName=$splitId`n") }
     $allFiles = @($shards[$Shard - 1] | ForEach-Object { $byKey[$_] })
-    if (-not $allFiles.Count) { throw "Shard $Shard of $ShardCount has no test files: there are only $suiteCount." }
+    if (-not $allFiles.Count) {
+        # Its gates take longer than a share of the tests: every file runs in
+        # another share, so this share has nothing to run and nothing to fail.
+        # With no head start shard 1 is never empty (it takes the heaviest
+        # file first), so "$firstShardMs -gt 0" only says why it can be.
+        # The line names the split: "CI result" compares every share's.
+        if ($Shard -eq 1 -and $firstShardMs -gt 0) {
+            Write-Host ("Shard 1 of {0} runs no test files: its gates take about {1} s, and the other shares run all {2} files (split {3})." -f $ShardCount, [Math]::Round($gatesMs / 1000), $suiteCount, $splitId)
+            exit 0
+        }
+        throw "Shard $Shard of $ShardCount has no test files: there are only $suiteCount."
+    }
     $basis = if ($byTime) {
         $predicted = [long]0; foreach ($key in $shards[$Shard - 1]) { $predicted += $shardWeights[$key] }
-        "by measured time: $byTime of $suiteCount files measured, about $([Math]::Round($predicted / 1000)) s"
+        $gates = if ($Shard -eq 1 -and $gatesMs -gt 0) { ", after about $([Math]::Round($gatesMs / 1000)) s of gates" } else { '' }
+        "by measured time: $byTime of $suiteCount files measured, about $([Math]::Round($predicted / 1000)) s$gates"
     }
     else { 'by size: no file has a measured time' }
-    $shardNote = "shard $Shard of $ShardCount (split $(Get-VmfSplitId -Shards $shards), $basis), "
+    $shardNote = "shard $Shard of $ShardCount (split $splitId, $basis), "
 }
 
 $history = Join-Path ([System.IO.Path]::GetTempPath()) 'vmf-test-seconds.json'

@@ -81,6 +81,20 @@ function Invoke-VmfWaveCloseOut {
         # Close-out failing must not fail the wave: the machines migrated. But
         # this is the case that silently bills, so it is said as loudly as the
         # run store allows.
+        # RESERVATION-JOIN-RACE-1: a release that Azure refused for some
+        # reservations went on with the others, and its throw carries what it
+        # released. Say both counts, not "did not release" for all of them.
+        $partial = $_.Exception.Data['VmfReleaseOutcome']
+        if ($partial) {
+            $released = @($partial.Released)
+            $left = @($partial.NotReleased)
+            $releasedSaid = if ($released.Count -eq 1) { '1 on-demand capacity reservation' } else { "$($released.Count) on-demand capacity reservations" }
+            $leftSaid = if ($left.Count -eq 1) { '1 was' } else { "$($left.Count) were" }
+            Write-VmfStepLine -RunPath $RunPath -Step 'odcr' -Outcome fail `
+                -Detail ("Every machine of wave '$Wave' has ended. The product released $releasedSaid, and $leftSaid not released, so Azure can still bill them. " +
+                         "Select Release on the wave. $($_.Exception.Message)")
+            return @{ Action = 'held'; Released = $released.Count; Reason = "release failed: $($_.Exception.Message)" }
+        }
         Write-VmfStepLine -RunPath $RunPath -Step 'odcr' -Outcome fail `
             -Detail ("Every machine of wave '$Wave' has ended, but the product did not release its on-demand capacity reservations, and Azure bills them: $($_.Exception.Message). " +
                      'Select Release on the wave.')

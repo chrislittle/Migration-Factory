@@ -510,7 +510,10 @@ Describe 'BICEP-PIN-1: every workflow step that runs Bicep follows the pin' -Ski
         # export with -SkipSuite, and VERSION-BUMP-TESTED-TREE-1 took the
         # checks out of New-VmfRelease, so neither runs Bicep any more
         # (PublicPipeline.Tests.ps1 and Release.Tests.ps1 hold both).
-        $script:runsBicep = '(?i)az bicep|Invoke-VmfTests\.ps1|Invoke-VmfPesterParallel\.ps1|Invoke-Pester\b|Export-VmfPublicRelease\.ps1'
+        # RELEASE-EXPORT-FIRST-1: release.yml hands the export to
+        # New-VmfReleaseTag.ps1 as -ExportScript, and the tool runs it with
+        # -SkipSuite (Release.Tests.ps1 holds that), so that is no Bicep run.
+        $script:runsBicep = '(?i)az bicep|Invoke-VmfTests\.ps1|Invoke-VmfPesterParallel\.ps1|Invoke-Pester\b|(?<!-ExportScript \./tools/)Export-VmfPublicRelease\.ps1'
         $script:sync = 'Sync-VmfBicepVersion\.ps1'
     }
 
@@ -532,14 +535,18 @@ Describe 'BICEP-PIN-1: every workflow step that runs Bicep follows the pin' -Ski
         # CI-FOUR-SHARES-1: each share runs on its own runner, and share 1
         # also builds the templates, so the one job has one pin step, run by
         # every share.
+        # CI-PUBLIC-COPY-SUITE-1: the share jobs of the public copy run the
+        # suite of the exported tree, whose tests compile the templates too,
+        # so that job has its own pin step, before its suite step.
         $ci = @($script:steps | Where-Object { $_.File -eq 'ci.yml' })
         $pinSteps = @($ci | Where-Object { $_.Code -match $script:sync })
-        @($pinSteps.Job) | Should -Be @('checks')
+        @($pinSteps.Job) | Should -Be @('checks', 'public-copy')
         $pinSteps | ForEach-Object { $_.Shell | Should -Be 'pwsh' }
-        foreach ($name in 'Templates compile', 'Pester unit tests') {
-            $target = @($ci | Where-Object { $_.Job -eq 'checks' -and $_.Name -eq $name })
-            $target.Count | Should -Be 1 -Because "ci.yml has the step '$name'"
-            $pinSteps[0].Line | Should -BeLessThan $target[0].Line -Because "the pin step comes before '$name'"
+        foreach ($t in @(@('checks', 'Templates compile'), @('checks', 'Pester unit tests'), @('public-copy', 'Export the public copy and run this share of its suite'))) {
+            $target = @($ci | Where-Object { $_.Job -eq $t[0] -and $_.Name -eq $t[1] })
+            $target.Count | Should -Be 1 -Because "ci.yml job $($t[0]) has the step '$($t[1])'"
+            $pin = @($pinSteps | Where-Object { $_.Job -eq $t[0] })
+            $pin[0].Line | Should -BeLessThan $target[0].Line -Because "the pin step comes before '$($t[1])'"
         }
     }
 

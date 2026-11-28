@@ -57,7 +57,7 @@ function Get-VmfWaveNameClashRefusal {
     param([Parameter(Mandatory)]$Clash)
     switch ([string]$Clash.Kind) {
         'same' { "Two waves have the name '$($Clash.Name)'. Give each wave a different name." }
-        'case' { "Wave names '$($Clash.Other)' and '$($Clash.Name)' are different only in letter case. The engine reads them as one wave. Give each wave a different name." }
+        'case' { "Wave names '$($Clash.Other)' and '$($Clash.Name)' are different only in letter case. The product reads them as one wave. Give each wave a different name." }
         default { "Wave name '$($Clash.Name)' is different from the saved wave '$($Clash.Other)' only in letter case. The product cannot change only the letter case of a wave name. Use a different name." }
     }
 }

@@ -1,0 +1,75 @@
+# Changelog
+
+This file lists the changes of each release of the product. The newest release is first.
+
+## 1.1.1 - 2026-11-27
+
+### Security
+
+These items come from the regular security review of the product.
+
+- The product now refuses a direct call from a user with the Operator role that starts the machines in no wave after the plan sign-off.
+
+### Fixes
+
+- The pages, the refusals and the activity lines say "the product", "the service" or "the job" where they said "the engine", as the manual does.
+- If the service no longer starts a restore or rollback whose disk swap is not complete, the activity line names the action that finishes it.
+- A waiting wave and a refusal now name the job that holds the machine, for example Delete these disks, not always a restore.
+- In the migration report, each row of Capacity and cost names its wave, its subscription, its region and its zone.
+- If several machines join an on-demand capacity reservation at the same time, Release removes each of them from the capacity reservation group.
+- If Azure does not answer the reads after it creates an on-demand capacity reservation, the wave editor shows Not confirmed with Release, not Failed.
+- If Azure refuses the OS disk of a restore that keeps the original disk names, the machine stays stopped, with a record of each disk.
+- When a restore that keeps the disk names starts again, it no longer keeps a disk with writes made after the safety copy.
+- Try this machine again starts at Checking, unless Verifying failed in the current attempt and left the machine on its new size.
+- The install uses the template modules container registry 0.13.3, Container Apps environment 0.17.1 and web site 0.24.1.
+- While a restore, a finish, a return to the power state or a check of the volumes runs, another migration cannot take the machine.
+- If a restore stops part way, the migration of the machine keeps it until a restore finishes, and another migration cannot take it.
+- A scheduled wave starts only while its estimate fits the time left in its window, and never by itself after the window ends.
+
+### After you update
+
+- Run `azd up` on each installation, because an installation does not update without it.
+- After a wave or a restore runs on this version, do not return to 1.1.0 or 1.0.0, because they cannot read the new records.
+
+## 1.1.0 - 2026-11-23
+
+### Security
+
+We review the security of the product on a regular schedule. This release closes the items below. We have no report that anyone used them.
+
+- **Names of the store folders.** A user with the Operator role could give a project or a run the name of a folder that the product keeps. A delete of that project or run then removed the kept migration records, the machine claims or a whole project. The product now refuses these names, and a delete removes one assessment, one migration or one empty project only.
+- **The Windows boot task log.** On a Windows machine with an NVMe temporary disk, the boot task kept its log in `C:\Windows\Temp`. A local user of that machine could use this log to put their files into a protected folder. The boot task now keeps its log in the protected install folder of the product.
+- **The app registration at install.** A member of your directory could make an app registration with the name of the install before the first `azd up`. The install then used that app registration, and that member could get the Administrator role. A new install now gives its app registrations a random key, and stops on an app registration with the same name.
+- **The sign-off of a wave.** A user with the Operator role could remove the sign-off requirement of a wave with a save sent while the plan was first written. Only the Approver role can do this now, in all conditions.
+- **A long Linux version number.** A Linux machine that reported a version number with too many digits stopped the assessment for every machine in scope. The product now reads that number as not known, holds that machine, and assesses the other machines.
+- **The records for the Administrator.** A user with the Viewer role could read the kept migration records, the machine claims and the log of deleted migrations. Now only a user with the Administrator role can read them.
+- **The acceptance of an assessment.** A second scan of an assessment could replace the scan that an Approver accepted. A migration could then be planned from a scan that no Approver read. The plan sign-off was still necessary before a machine changed. Planning now refuses an acceptance of a different scan.
+- **The purge of deleted app registrations.** The install permanently deleted any deleted app registration with one of its names, also an app registration that it did not make. The install now purges only its own deleted app registration, and only when that app registration stops an update.
+
+### Fixes
+
+- A rollback or a restore of a retried machine now puts the machine back in the capacity reservation group of that attempt.
+- The product sends a data disk update again only when Azure says that it is busy. A number such as 429 in a disk name or a machine name no longer causes a second try.
+- **Delete this migration** now waits while the product reserves capacity or puts back a power state for that migration.
+- An interim Ubuntu release, for example 24.10, is now a release that Microsoft does not list for MANA. The product offers no size that can give MANA, and names the release to upgrade to.
+- When `azd down` stops with an error, type `azd down` again. If the resource group is gone, the product removes the two app registrations.
+- The dashboard signs in with MSAL 5.30.0. The engine and the web service run on Azure PowerShell 17.0.0. The install uses current template modules and extension bundle 4.41.2.
+- The wave editor and the web service refuse two wave names that are different only in letter case.
+- When the run store refuses to read a lease, the **Migrations** page and the wave editor now show an error. Before, they showed the machine as not held.
+- You can now delete a project that holds only its project document and its event log.
+- An assessment now runs one scan at a time. The product keeps the scan that completes first.
+- The product asks the Approver to accept the scan that the page shows. If the scan changed, the product records no acceptance.
+
+### After you update
+
+- Run `azd up` on each installation. An installation does not update without it.
+- Version 1.0.0 put the older boot task on each Windows machine that it moved to a size with an NVMe temporary disk. Those machines keep the older boot task after you update. A later version adds a dashboard action that updates the boot task.
+
+### Known limits
+
+- The product warns when it finds SQL Server, but it does not read where tempdb is. If tempdb is on the temporary disk, SQL Server can fail to start after a move to an NVMe temporary disk or to none.
+- On Linux, a volume that a person mounted with no fstab line is not mounted after the move.
+- On Windows, a data disk set offline can come online after a move to NVMe.
+- The product does not compare the disk IOPS and MBps limits of the old and new sizes.
+- If a startup task for the NVMe temporary disk is already on a Windows machine, the product adds a second task.
+- The product moves a machine that uses IP forwarding like any other machine, if it does not come from a Marketplace appliance image.

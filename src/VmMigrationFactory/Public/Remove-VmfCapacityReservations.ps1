@@ -26,6 +26,9 @@ function Remove-VmfCapacityReservations {
     # never stop the loop: the next reservations would go on billing.
     $released = [System.Collections.Generic.List[object]]::new()
     $notReleased = [System.Collections.Generic.List[object]]::new()
+    # RESERVATION-JOIN-RACE-1: what Azure said for each held reservation it
+    # refused to release, for the one throw after the loop.
+    $failedLive = [System.Collections.Generic.List[string]]::new()
     $notDone = {
         param($Claim, [string]$Why)
         Write-VmfStepLine -RunPath $OutPath -Step 'odcr' -Outcome fail -Detail $Why
@@ -133,36 +136,96 @@ function Remove-VmfCapacityReservations {
         $groupName = $held.GroupName
         $resName = $held.ReservationName
 
-        # Step 1 (safety-critical ORDER): quantity -> 0 BEFORE any disassociation,
-        # so running VMs can be disassociated without deallocation.
-        Invoke-VmfAzOperation -Name 'odcrQuantityZero' -RunPath $OutPath -Operation {
-            Set-VmfCapacityReservationQuantity -ResourceGroupName $claimRg `
-                -GroupName $groupName -ReservationName $resName -Quantity 0 -SubscriptionId $claimSub
-        } | Out-Null
+        # RESERVATION-JOIN-RACE-1: a reservation Azure refuses to release is
+        # said and left on the wave, and the release goes on to the next one.
+        # A throw here used to stop the loop, so the wave's later reservations
+        # went on billing for their unused places. The release still throws at
+        # the end (below), so every caller still hears that one was not released.
+        try {
+            # Step 1 (safety-critical ORDER): quantity -> 0 BEFORE any disassociation,
+            # so running VMs can be disassociated without deallocation.
+            Invoke-VmfAzOperation -Name 'odcrQuantityZero' -RunPath $OutPath -Operation {
+                Set-VmfCapacityReservationQuantity -ResourceGroupName $claimRg `
+                    -GroupName $groupName -ReservationName $resName -Quantity 0 -SubscriptionId $claimSub
+            } | Out-Null
 
-        # Step 2: disassociate the still-RUNNING VMs
-        foreach ($vmId in @($claim.PSObject.Properties['associatedVmIds'] ? $claim.associatedVmIds : @())) {
-            $vmName = ($vmId -split '/')[-1]
-            $vmRg = ($vmId -split '/')[4]
-            # SEC-1 / F10: the two calls either side of this one carry
-            # -SubscriptionId, and this one addresses the MACHINE by resource
-            # group and name - a pair that is unique only inside one
-            # subscription. A wave can hold machines from several, so the pin
-            # is per machine rather than once for the whole release, and it is
-            # put back before the next one.
-            $vmSubscriptionId = Assert-VmfResourceId -ResourceId $vmId -Kind 'virtual machine'
-            $previousAzContext = Use-VmfSubscriptionContext -SubscriptionId $vmSubscriptionId
-            try {
-                Invoke-VmfAzOperation -Name 'odcrDisassociate' -RunPath $OutPath -VmId $vmId -Operation {
-                    Set-VmfVmCapacityReservationGroup -ResourceGroupName $vmRg -Name $vmName -GroupId $null
-                } | Out-Null
+            # RESERVATION-JOIN-RACE-1: the machines to take out are the ones the
+            # record names AND the machines of this size that Azure shows in the
+            # capacity reservation group. A machine the record lost (two workers
+            # wrote it at the same time, or a write that clashed at every
+            # attempt) stayed in the group, and Azure then refused the delete.
+            # The group holds one on-demand capacity reservation for each size of
+            # its cell, so a machine of another size belongs to another
+            # reservation, whose quantity is not 0 yet: it is left for that one.
+            # A read Azure does not answer is not "no machines": the record's
+            # list is used, it is said, and the delete below can still refuse.
+            $vmIds = [System.Collections.Generic.List[string]]::new()
+            foreach ($id in @($claim.PSObject.Properties['associatedVmIds'] ? $claim.associatedVmIds : @())) {
+                if ($id -and [string]$id -notin $vmIds) { $vmIds.Add([string]$id) }
             }
-            finally { Restore-VmfSubscriptionContext -Context $previousAzContext }
+            $heldGroupId = [string]$held.GroupId
+            try {
+                $inAzure = @(Invoke-VmfAzOperation -Name 'odcrMachines' -RunPath $OutPath -Operation {
+                    Get-VmfCapacityReservationGroupVmIds -GroupId $heldGroupId
+                })
+                foreach ($id in $inAzure) {
+                    # -notin ignores letter case, as Azure does in a resource ID.
+                    if (-not $id -or [string]$id -in $vmIds) { continue }
+                    $machineId = [string]$id
+                    try {
+                        $machineSize = [string](Invoke-VmfAzOperation -Name 'odcrMachineSize' -RunPath $OutPath -VmId $machineId -Operation {
+                            Get-VmfVmSizeByArm -VmId $machineId
+                        })
+                    }
+                    catch {
+                        Write-VmfStepLine -RunPath $OutPath -Step 'odcr' -Outcome warn -VmId $machineId `
+                            -Detail ("Azure shows the machine $machineId in the capacity reservation group $heldGroupId, and the quota record does not name it. " +
+                                     "Azure did not give the size of the machine, so Release does not remove it. Azure said: $($_.Exception.Message)")
+                        continue
+                    }
+                    if ($machineSize -ne [string]$claim.size) { continue }
+                    $vmIds.Add($machineId)
+                    Write-VmfStepLine -RunPath $OutPath -Step 'odcr' -Outcome warn -VmId $machineId `
+                        -Detail ("Azure shows the machine $machineId of size $machineSize in the capacity reservation group $heldGroupId, and the quota record did not name it. " +
+                                 'Release removes it from the capacity reservation group too.')
+                }
+            }
+            catch {
+                Write-VmfStepLine -RunPath $OutPath -Step 'odcr' -Outcome warn `
+                    -Detail ("Azure did not show the machines in the capacity reservation group $heldGroupId, so Release removes only the machines that the quota record names. " +
+                             "Azure said: $($_.Exception.Message)")
+            }
+
+            # Step 2: disassociate the still-RUNNING VMs
+            foreach ($vmId in $vmIds) {
+                $vmName = ($vmId -split '/')[-1]
+                $vmRg = ($vmId -split '/')[4]
+                # SEC-1 / F10: the two calls either side of this one carry
+                # -SubscriptionId, and this one addresses the MACHINE by resource
+                # group and name - a pair that is unique only inside one
+                # subscription. A wave can hold machines from several, so the pin
+                # is per machine rather than once for the whole release, and it is
+                # put back before the next one.
+                $vmSubscriptionId = Assert-VmfResourceId -ResourceId $vmId -Kind 'virtual machine'
+                $previousAzContext = Use-VmfSubscriptionContext -SubscriptionId $vmSubscriptionId
+                try {
+                    Invoke-VmfAzOperation -Name 'odcrDisassociate' -RunPath $OutPath -VmId $vmId -Operation {
+                        Set-VmfVmCapacityReservationGroup -ResourceGroupName $vmRg -Name $vmName -GroupId $null
+                    } | Out-Null
+                }
+                finally { Restore-VmfSubscriptionContext -Context $previousAzContext }
+            }
+            Invoke-VmfAzOperation -Name 'odcrRelease' -RunPath $OutPath -Operation {
+                Remove-VmfCapacityReservation -ResourceGroupName $claimRg `
+                    -GroupName $groupName -ReservationName $resName -SubscriptionId $claimSub
+            } | Out-Null
         }
-        Invoke-VmfAzOperation -Name 'odcrRelease' -RunPath $OutPath -Operation {
-            Remove-VmfCapacityReservation -ResourceGroupName $claimRg `
-                -GroupName $groupName -ReservationName $resName -SubscriptionId $claimSub
-        } | Out-Null
+        catch {
+            & $notDone $claim ("The on-demand capacity reservation $($held.ReservationId) was not released, and it can still bill. " +
+                               "Select Release again. Azure said: $($_.Exception.Message)")
+            $failedLive.Add([string]$_.Exception.Message)
+            continue
+        }
 
         $claim.state = 'RELEASED'
         $claim.reservation.releasedUtc = (Get-Date).ToUniversalTime().ToString('o')
@@ -170,5 +233,18 @@ function Remove-VmfCapacityReservations {
         Write-VmfStepLine -RunPath $OutPath -Step 'odcr' -Outcome ok -Detail "RELEASED $($claim.size)@$($claim.region)"
         $released.Add([pscustomobject]@{ Size = $claim.size; Region = $claim.region })
     }
-    [pscustomobject]@{ Released = @($released); NotReleased = @($notReleased) }
+    # RESERVATION-JOIN-RACE-1: after every reservation was tried. The close-out
+    # and Reserve capacity read a throw as "not released, Azure bills". The
+    # throw carries the outcome (Data['VmfReleaseOutcome']), so the close-out
+    # can say how many were released and how many were not.
+    $outcome = [pscustomobject]@{ Released = @($released); NotReleased = @($notReleased) }
+    if ($failedLive.Count -gt 0) {
+        $leftSaid = if ($failedLive.Count -eq 1) { '1 on-demand capacity reservation was' } else { "$($failedLive.Count) on-demand capacity reservations were" }
+        $refused = [System.InvalidOperationException]::new(
+            "The product released $($released.Count) of the on-demand capacity reservations of wave '$Wave', and $leftSaid not released. " +
+            "Azure said: $($failedLive -join ' ')")
+        $refused.Data['VmfReleaseOutcome'] = $outcome
+        throw $refused
+    }
+    $outcome
 }

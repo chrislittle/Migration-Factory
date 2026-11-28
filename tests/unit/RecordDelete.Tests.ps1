@@ -329,7 +329,7 @@ Describe 'RECORD-DELETE-1 review 1: a delete that STOPPED after it kept its reco
     It 'a <Kind> after the record does not end it - it does not name the record' -ForEach @(
         @{ Kind = 'refusal before the keep (a reservation)'; Detail = 'The migration was not deleted, because an on-demand capacity reservation was made while its safety copies were deleted.'; Other = $false }
         @{ Kind = 'refusal before the keep (the migration changed)'; Detail = 'The migration was not deleted, because it changed while its safety copies were deleted.'; Other = $false }
-        @{ Kind = 'service line (the engine did not start)'; Detail = 'The engine did not start, so nothing was deleted. The service said: HTTP 500'; Other = $false }
+        @{ Kind = 'service line (the delete did not start)'; Detail = 'The product did not start the delete, so it deleted nothing. The service said: HTTP 500'; Other = $false }
         @{ Kind = 'stop line that names another record'; Detail = 'The migration was not deleted, because the delete stopped after it kept the record of the migration.'; Other = $true }) {
         RdKeepDeletedRecord $script:fx.Run
         Start-Sleep -Milliseconds 20

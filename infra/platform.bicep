@@ -570,7 +570,7 @@ module perimeter 'br/public:avm/res/network/network-security-perimeter:0.1.4' = 
   dependsOn: [ store ]
 }
 
-module acr 'br/public:avm/res/container-registry/registry:0.13.2' = {
+module acr 'br/public:avm/res/container-registry/registry:0.13.3' = {
   name: 'vmf-acr-deploy'
   params: {
     name: acrName
@@ -595,7 +595,7 @@ module acr 'br/public:avm/res/container-registry/registry:0.13.2' = {
   }
 }
 
-module acaEnv 'br/public:avm/res/app/managed-environment:0.17.0' = {
+module acaEnv 'br/public:avm/res/app/managed-environment:0.17.1' = {
   name: 'vmf-aca-env-deploy'
   params: {
     name: acaEnvName
@@ -686,7 +686,7 @@ module dashboardPlan 'br/public:avm/res/web/serverfarm:0.7.1' = {
   }
 }
 
-module dashboard 'br/public:avm/res/web/site:0.24.0' = {
+module dashboard 'br/public:avm/res/web/site:0.24.1' = {
   name: 'vmf-dash-deploy'
   params: {
     name: dashboardName
@@ -781,7 +781,7 @@ module facadeHostingPlan 'br/public:avm/res/web/serverfarm:0.7.1' = if (!warm) {
   }
 }
 
-module facade 'br/public:avm/res/web/site:0.24.0' = {
+module facade 'br/public:avm/res/web/site:0.24.1' = {
   name: 'vmf-facade-deploy'
   params: {
     name: facadeSiteName

@@ -52,7 +52,8 @@ globalThis.noteField = () => ({ id: 'note', type: 'textarea', required: true });
 globalThis.modalMachine = null;
 const modal = liftAll('migrations.html', ['closeModal', 'openModal', 'modalFieldHtml', 'modalHelpHtml', 'modalHelpText']);
 globalThis.openModal = modal.openModal;
-const askResolve = lift('migrations.html', 'askResolve');
+// RETRY-STALE-FAILURE-1: askResolve asks retryEntryState, so both are lifted together.
+const { askResolve } = liftAll('migrations.html', ['retryEntryState', 'askResolve']);
 
 test('help.js: an action the engine refused shows its sentence, without the code', () => {
   ok(rules, 'the rules were not found in help.js');

@@ -31,6 +31,9 @@ function Set-VmfWaveSchedule {
         [Parameter()][int]$WindowMinutes
     )
 
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave never start,
+    # so nobody schedules a start for them. Before anything is read or written.
+    if (Test-VmfReservedWaveName -Wave $Wave) { throw "400: $(Get-VmfReservedWaveRefusal -Wave $Wave -Action 'schedule')" }
     $runAt = $RunAtUtc.ToUniversalTime()
     if ($runAt -le (Get-Date).ToUniversalTime()) {
         throw "The time to start '$Wave' is already in the past - pick a time in the future, or start the wave now."
@@ -44,7 +47,16 @@ function Set-VmfWaveSchedule {
     if ([string]::IsNullOrWhiteSpace($ScheduledBy)) { $ScheduledBy = 'unknown' }
     # SCHEDULE-START-ONCE-1: a new time written over a start on record would
     # lose the record, and the wave would start again at the new time.
-    $refusal = Get-VmfScheduleStartRefusal -Schedule (Read-VmfStoreJson -RunPath $RunPath -RelPath "schedules/$Wave.json" -Depth 8) -Wave $Wave
+    # SCHEDULE-WINDOW-LATE-START-1 review: the schedule is read once, as text,
+    # and a schedule that is there is written over only at the version that
+    # was read (Write-VmfStoreTextIfVersion, PLANVER-2). Set a new start time
+    # writes over a pending schedule that the five-minute pass may claim at
+    # the same moment ('starting'); an ordinary write lost that start record,
+    # and the wave started now and again at the new time.
+    $rel = "schedules/$Wave.json"
+    $readText = Read-VmfStoreText -RunPath $RunPath -RelPath $rel
+    $readDoc = if ($null -ne $readText) { $readText | ConvertFrom-Json -Depth 8 -DateKind String } else { $null }
+    $refusal = Get-VmfScheduleStartRefusal -Schedule $readDoc -Wave $Wave
     if ($refusal) { throw $refusal }
     if (-not $PSCmdlet.ShouldProcess($Wave, "schedule to start at $($runAt.ToString('u'))")) { return }
 
@@ -58,7 +70,12 @@ function Set-VmfWaveSchedule {
         windowMinutes = $(if ($WindowMinutes) { $WindowMinutes } else { $null })
         state         = 'pending'
     }
-    Write-VmfStoreJson -RunPath $RunPath -RelPath "schedules/$Wave.json" -Document $doc
+    if ($null -eq $readText) {
+        Write-VmfStoreJson -RunPath $RunPath -RelPath $rel -Document $doc
+    }
+    elseif (-not (Write-VmfStoreTextIfVersion -RunPath $RunPath -RelPath $rel -Content ($doc | ConvertTo-Json -Depth 8) -ExpectedVersion (Get-VmfDocumentVersion -Text $readText))) {
+        throw "409: The schedule of wave $Wave changed at the same time, so the product did not save the new start time. Load the page again to see the schedule of the wave."
+    }
     # STEP-LOG-4: written after the schedule is saved, so a line that cannot be
     # written is a warning, never a failed command.
     Write-VmfStepLine -RunPath $RunPath -Step 'schedule' -Outcome ok `
