@@ -257,6 +257,13 @@ function Read-VmfStateDoc {
     .SYNOPSIS
         Read a VM's state document. Returns $null when none exists yet.
         Throws on unsupported schemaVersion - never silently misreads.
+    .DESCRIPTION
+        RESTORE-RESUME-SAME-COPY-1: it reads every version in
+        $script:VmfStateDocReadVersions - the current one, and v51, which
+        1.0.0 and 1.1.0 wrote. A v51 document is returned as it is: v52 only
+        added putBackJob.dataOriginalsRemoved, and a document with none is read
+        as a checkpoint that names no original data disk as deleted. The next
+        Write-VmfStateDoc writes it at the current version.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -267,12 +274,13 @@ function Read-VmfStateDoc {
 
     $doc = Read-VmfStoreJson -RunPath $RunPath -RelPath ('state/' + (Get-VmfVmKey -VmId $VmId) + '.json')
     if ($null -eq $doc) { return $null }
-    # OLD-STATE-READERS-FINISH-1: the current version only. New-VmfStateDoc
-    # writes the current version on every document, and nothing is public
-    # before 1.0 (2026-11-11), so no store holds a document an earlier
-    # version wrote, and no writer raises one field by field.
-    if ($doc.schemaVersion -ne $script:VmfStateDocSchemaVersion) {
-        throw "State doc for '$VmId' has unsupported schemaVersion '$($doc.schemaVersion)' (this version reads only $script:VmfStateDocSchemaVersion)."
+    # OLD-STATE-READERS-FINISH-1: no version from before 1.0 is read.
+    # RESTORE-RESUME-SAME-COPY-1: 1.0.0 and 1.1.0 wrote v51, so every
+    # installation holds v51 documents - machines mid-move and restores in
+    # flight among them. Those are read (Test-VmfStateDocVersionRead); any
+    # other version is refused, never silently misread.
+    if (-not (Test-VmfStateDocVersionRead -Version $doc.schemaVersion)) {
+        throw "State doc for '$VmId' has unsupported schemaVersion '$($doc.schemaVersion)' (this version reads only $($script:VmfStateDocReadVersions -join ' and '))."
     }
     return $doc
 }
@@ -378,7 +386,23 @@ function Read-VmfStateDoc {
 # v50: VOLUMES-RETRY-CHECK-1 - volumesCheckOwed, the check of the volumes that
 # the next retry owes after a put-back found a volume not mounted or could not
 # check; the retry runs it first, at Checking, before it takes new copies.
-$script:VmfStateDocSchemaVersion = 51
+# v52: RESTORE-RESUME-SAME-COPY-1 - putBackJob.dataOriginalsRemoved, each
+# original data disk a restore that keeps the names deleted, so a resume tells
+# the disk it made under that name from a disk an earlier put-back made from the
+# same copy.
+$script:VmfStateDocSchemaVersion = 52
+# RESTORE-RESUME-SAME-COPY-1: the versions Read-VmfStateDoc reads. v51 is the
+# version 1.0.0 and 1.1.0 wrote; v52 added only an optional field.
+$script:VmfStateDocReadVersions = @(51, 52)
+
+function Test-VmfStateDocVersionRead {
+    <# .SYNOPSIS RESTORE-RESUME-SAME-COPY-1: does this version read a state document of -Version? Pure. #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowNull()]$Version)
+    if ($null -eq $Version) { return $false }
+    [bool](@($script:VmfStateDocReadVersions | ForEach-Object { [string]$_ }) -contains [string]$Version)
+}
 
 function Write-VmfStateDoc {
     <#
@@ -396,6 +420,14 @@ function Write-VmfStateDoc {
         if ($null -eq $val) { throw "State document missing required field '$req'." }
     }
     $vmId = if ($Document -is [hashtable] -or $Document -is [System.Collections.Specialized.OrderedDictionary]) { $Document['vmId'] } else { $Document.vmId }
+    # RESTORE-RESUME-SAME-COPY-1: a document read at an earlier version this
+    # version reads (v51) is written at the current one. Every field of v51
+    # means the same in v52, so the version is the only change.
+    $isMap = $Document -is [hashtable] -or $Document -is [System.Collections.Specialized.OrderedDictionary]
+    $version = if ($isMap) { $Document['schemaVersion'] } else { $Document.schemaVersion }
+    if ([string]$version -ne [string]$script:VmfStateDocSchemaVersion -and (Test-VmfStateDocVersionRead -Version $version)) {
+        if ($isMap) { $Document['schemaVersion'] = $script:VmfStateDocSchemaVersion } else { $Document.schemaVersion = $script:VmfStateDocSchemaVersion }
+    }
     Write-VmfStoreJson -RunPath $RunPath -RelPath ('state/' + (Get-VmfVmKey -VmId $vmId) + '.json') -Document $Document
 }
 

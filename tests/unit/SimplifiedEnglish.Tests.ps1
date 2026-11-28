@@ -216,6 +216,17 @@ Describe 'STE-1: the rules themselves' {
         finally { if (Test-Path $fake) { Remove-Item $fake -Recurse -Force } }
     }
 
+    It 'RELEASE-NOTES-AUTO-1: the release notes are read, at the root of the public repository and in public/ here' {
+        foreach ($rel in @(@('CHANGELOG.md'), @('public', 'CHANGELOG.md'))) {
+            $fake = Join-Path $TestDrive ('ste-cl-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            $file = Join-Path $fake ($rel -join [IO.Path]::DirectorySeparatorChar)
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $file), (Join-Path $fake 'src' 'dashboard') -Force
+            [System.IO.File]::WriteAllText($file, "# Changelog`n`n## 1.2.0 - 2026-12-01`n`n### Fixes`n`n- The wave editor shows the size of each machine in the wave, and it shows the series of each machine in the wave too, with its zone.`n")
+            $r = & $script:tool -Path $fake -Source 'CHANGELOG' 6>$null
+            @($r.Findings | Where-Object { $_.Rule -eq 'long-sentence' }).Count | Should -Be 1 -Because "$($rel -join '/') is read, and its 29-word line is too long"
+        }
+    }
+
     It 'HELP-JS-RULE12-1: the real help.js is read, all of it' {
         $line = @(& $script:tool -ListSources 6>$null) -match '^help\s'
         $line | Should -Not -BeNullOrEmpty

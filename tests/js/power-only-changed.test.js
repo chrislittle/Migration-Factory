@@ -25,7 +25,7 @@ globalThis.esc = (s) => String(s ?? '');
 globalThis.canApprove = () => true;
 globalThis.stopReasons = new Map(table.reasons.map(r => [r.code, r]));
 globalThis.retryLines = table.retryLines;
-const page = liftAll('migrations.html', ['powerOwed', 'retryHeld', 'stopControls', 'attemptStop', 'currentStop', 'whyStoppedCard', 'skipMachineState', 'powerName', 'askPowerBack', 'askSkipVm']);
+const page = liftAll('migrations.html', ['powerOwed', 'retryEntryState', 'retryHeld', 'stopControls', 'attemptStop', 'currentStop', 'whyStoppedCard', 'skipMachineState', 'powerName', 'askPowerBack', 'askSkipVm']);
 
 const stop = (extra) => ({ tsUtc: '2026-11-06T10:00:00Z', state: 'FAILED_NEEDS_ATTENTION', outcome: 'ok',
   reasonCode: 'rollbackDisksBeforeMoveNotMade', machineState: 'changed', detail: 'd', ...extra });

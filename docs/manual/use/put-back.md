@@ -76,6 +76,7 @@ A resource lock stops this. Before it changes anything, the product reads the lo
 | Azure does not make a new disk, or makes a different disk | Stops before it changes the machine. The reason names each disk that the restore made, and the next restore names them again. | Delete those disks, or let the daily cleanup delete them. Each one costs money until then. |
 | Azure refuses to swap a data disk two times, or the product cannot read which disk is on a LUN after a failed swap | Keeps the machine stopped. The panel shows **Finish the restore**. | Select **Finish the restore**. See [When Azure does not swap a data disk back](../understand/safety-copies.md#when-azure-does-not-swap-a-data-disk-back). |
 | Azure refuses to delete the current operating system disk | Puts that disk back, starts the machine, and returns it to its power state. The restore does not happen. **Activity** gives the reason from Azure. | Correct the cause, then restore again. If **Activity** names a disk to attach, attach it before you start the machine. |
+| You chose to delete the current disks. The product deleted the current operating system disk, and then Azure refused to make the disk with its name, or to swap that disk onto the machine | Keeps the machine stopped. The machine has an operating system disk from the safety copy, and its data disks are as before the restore. The record says that the machine is changed. The product keeps the safety copies until a restore of the machine finishes. **Activity** names each disk. | Select **Restore this machine** again, and choose the same safety copy. Under **Keep its current managed disks?**, select **Yes**. That restore puts every disk back from the safety copy, starts the machine, and returns it to the power state that the first restore found. If that restore also fails while the machine is stopped, the product does not start the machine. |
 | Azure does not delete a disk with a temporary name | Continues. **Activity** names the disk. | Delete the disk. It costs money until then. |
 | The product cannot read whether a data disk is shared, or Azure cannot use the snapshot of a disk now | Stops before it changes the machine. The reason names the disk. | Correct the cause, then restore again. |
 | Azure does not set accelerated networking back | Continues. **Activity** says so. | Check accelerated networking on the primary network interface. |
@@ -138,7 +139,7 @@ The panel does not show **Delete these disks** while a job works on the machine,
 
 The product refuses a restore while it deletes the migration and its safety copies.
 
-One restore of a machine runs at a time. While one runs, the machine's panel does not show **Restore this machine**, and it says why. The product also refuses a restore while a wave migrates the machine, and while the move of the machine has not ended. A restore never takes the machine from a wave, also when the wave stopped. If the worker of the wave stopped after the move of the machine ended, the product removes its hold by itself. This occurs on the next check after 15 minutes, when no execution of the wave runs. Then you can restore the machine. If you start one from a page that you opened earlier, the product refuses it and the dialog gives the reason. Nothing on the machine changes. If a restore stopped before it ended, the button shows again 15 minutes after its last line in **Activity**.
+One restore of a machine runs at a time. While one runs, the machine's panel does not show **Restore this machine**, and it says why. The product also refuses a restore while a wave migrates the machine, and while the move of the machine has not ended. A restore never takes the machine from a wave, also when the wave stopped. If the worker of the wave stopped after the move of the machine ended, the product removes its hold by itself. This occurs on the next check after 15 minutes, when no execution of the wave runs. Then you can restore the machine. If you start one from a page that you opened earlier, the product refuses it and the dialog gives the reason. Nothing on the machine changes. When another job works on the machine, the reason names the action of that job. For example: **The product runs Delete these disks on 'app01'. Wait until that job ends, then try again.** If a restore stopped before it ended, the button shows again 15 minutes after its last line in **Activity**.
 
 ### Managed disks made from the safety copies
 
@@ -172,7 +173,7 @@ The panel does not show **Delete these disks now** while a job works on the mach
 
 Azure can stop the job of a restore before it ends. For example, the job can use all its memory or reach its time limit. Then the product starts the restore again by itself, in 15 to 20 minutes. The restore continues from the last step that it saved, with the disks that it made. It makes no second set of disks. The row keeps **Restoring**, and the migration's **Activity** says that the restore started again after its job stopped.
 
-The product starts a restore again three times at most. If the restore does not end after that, the row stops showing **Restoring**, and **Activity** gives the reason and the step that it reached. The machine can be stopped, or part way, and it needs a person. Look at the machine and its disks, then start **Restore this machine**.
+The product starts a restore again three times at most. If the restore does not end after that, the row stops showing **Restoring**, and **Activity** gives the reason and the step that it reached. The machine can be stopped, or part way, and it needs a person. Look at the machine and its disks, then start **Restore this machine**. If Azure did not swap a data disk back, the product refuses a restore, and **Activity** tells you to use **Finish the restore**. The finish swaps only the data disks that are left, then starts the machine.
 
 The daily cleanup then keeps the safety copies of the machine and the disks made for it, also after their retention ends. A restore needs them. The **Safety copies** card says that a restore stopped and that the machine needs a person. The cleanup goes on as usual after a restore of the machine finishes. A restore that fails again keeps the copies too. If the restore left the machine stopped because Azure did not swap a data disk back, the machine's panel shows **Finish the restore**. The finish writes the record of the restore, and then the cleanup goes on as usual.
 
@@ -187,6 +188,16 @@ If Azure refuses to attach that disk, the product attaches the disk that the LUN
 The same applies when Azure stops between the two changes during a restore, and when **Finish the restore** finds a LUN with no disk.
 
 A machine can be in one migration at a time. While a newer migration holds the machine, the older migration refuses three actions. They are **Restore this machine**, **Finish the rollback** and **Finish the restore**. The dialog names the newer migration, and nothing on the machine changes. Try again after the newer migration migrates it, or skips or stops it with no change on it, or after you delete that migration.
+
+These actions hold the machine for their migration while they run:
+
+- **Restore this machine**
+- **Finish the rollback**
+- **Finish the restore**
+- **Return to the power state**
+- **Check the volumes**
+
+Another migration cannot take the machine in that time. Its wave does not start a move of the machine, and its run history names the action that holds the machine. When the action ends, the migration holds the machine only if it held the machine before the action. If the job of a restore or a finish stops, the migration holds the machine until that action starts again and ends. If a restore leaves the machine part way, the migration holds the machine until a restore of it finishes.
 
 The machine stays in the migration as **Restored**. To try it again later, correct the cause and use **Try this machine again**.
 

@@ -183,7 +183,7 @@ Describe 'SCHEDULE-WAVE-VERSION-1: a scheduled start sends the wave version its 
         $doc = & $script:Schedule
         $doc.state | Should -BeExactly 'started' -Because 'the engine has not read the wave yet'
         @($doc.executions) | Should -Be @('exec-1')
-        (& $script:Said 'info') | Should -BeLike '*The service started the engine for wave w1 at its scheduled time (execution exec-1).*'
+        (& $script:Said 'info') | Should -BeLike '*The service started wave w1 at its scheduled time (execution exec-1).*'
         # Another pass while the engine run goes on: nothing is removed,
         # nothing is put back, and nothing starts.
         & $script:Pass | Should -BeNullOrEmpty
@@ -194,7 +194,7 @@ Describe 'SCHEDULE-WAVE-VERSION-1: a scheduled start sends the wave version its 
         $why = & $script:Engine $script:starts[0]
         $why | Should -Not -BeLike '*changed after the service checked it*'
         (& $script:Schedule) | Should -BeNullOrEmpty -Because 'the engine passed its check of the wave, so the start time goes'
-        (& $script:Said 'info') | Should -BeLike '*Wave w1 started at its scheduled time, and the engine removed its start time.*'
+        (& $script:Said 'info') | Should -BeLike '*Wave w1 started at its scheduled time, and the product removed its start time.*'
     }
 
     It 'a wave changed between the checks and the engine read does not start, stays scheduled, and starts on a later pass when approved' {
@@ -369,7 +369,7 @@ Describe 'SCHEDULE-WAVE-VERSION-1: a scheduled start sends the wave version its 
         & $script:MockArm
         & $script:Pass | Out-Null
         { Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' -Cancel -Note 'moved' } |
-            Should -Throw '409: The service started wave w1 at its scheduled time, or is starting it now, so you cannot change its scheduled start. The engine removes the start time when it starts the wave. If the wave changed, the wave stays scheduled.'
+            Should -Throw '409: The service started wave w1 at its scheduled time, or is starting it now, so you cannot change its scheduled start. The product removes the start time when it starts the wave. If the wave changed, the wave stays scheduled.'
     }
 
     It 'the engine entrypoint gives the wave operation the scheduled start id' {
@@ -397,5 +397,332 @@ Describe 'SCHEDULE-WAVE-VERSION-1: what the engine run of a start may remove or 
         # engine's to put back, never the service's.
         $code = Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Private' 'state' 'ScheduleStart.ps1') -Language PowerShell
         $code | Should -Match ([regex]::Escape("elseif ([string]`$doc['state'] -ne 'starting') { return `$false }"))
+    }
+}
+# SCHEDULE-WINDOW-LATE-START-1 (CODE-AUDIT-1 wave 2, FACADE-1): a scheduled
+# wave with a time window started hours after its window ended - approved
+# late, held and then fitted, or due when no pass ran - because the window
+# check read no clock. The service's scheduled start and the engine run of the
+# start now ask the window with the clock, and a wave whose window ended stays
+# scheduled and does not start by itself.
+Describe 'SCHEDULE-WINDOW-LATE-START-1: a scheduled start never begins after its window' {
+    BeforeEach {
+        $script:root = Join-Path $script:temp "swl-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        New-Item -ItemType Directory -Path $script:root -Force | Out-Null
+        $env:VMF_STORE_PATH = $script:root
+        $env:VMF_ENGINE_JOB_ID = '/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/jobs/vmf-engine'
+        $script:rp = Join-Path $script:root 'swv'
+        # Three machines, three at once: about 13 minutes (Test-VmfWaveWindow).
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } {
+            param($rp)
+            Initialize-VmfRun -RunPath $rp -RunId 'swv' | Out-Null
+            Write-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24 -Document ([ordered]@{
+                schemaVersion = 9; runId = 'swv'
+                entries = @(foreach ($n in 'a', 'b', 'c') {
+                    [ordered]@{ schemaVersion = (Get-VmfTestPlanEntryVersion); vmId = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/$n"
+                                wave = 'w1'; path = 'A'; policy = [ordered]@{ requireApproval = $false; throttle = 3 } } }) })
+        }
+        Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' -WindowMinutes 60 `
+            -RunAtUtc ((Get-Date).AddMinutes(30).ToString('o')) -Note 'tonight' | Out-Null
+        $script:Executions = @()
+        $script:Listings = 0
+        $script:ListFailsAfter = -1
+        & $script:MockExecutions
+        # The start time as a person set it some time ago (the service refuses
+        # a time in the past when it writes the schedule): 'o', UTC.
+        $script:SetRunAt = { param([datetime]$At)
+            $file = & $script:ScheduleFile
+            $doc = Get-Content $file -Raw | ConvertFrom-Json -DateKind String -AsHashtable
+            $doc['runAtUtc'] = $At.ToUniversalTime().ToString('o')
+            [System.IO.File]::WriteAllText($file, ($doc | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+        }
+        $script:SetThrottle = { param([int]$Throttle)
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp; t = $Throttle } {
+                param($rp, $t)
+                $plan = Read-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24
+                foreach ($e in $plan.entries) { $e.policy.throttle = $t }
+                Write-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24 -Document $plan
+            }
+        }
+        $script:PassAt = { param([datetime]$AsOf) @(Invoke-VmfFacadeReleaseDueSchedules -StorePath $script:rp -RunId 'swv' -AsOf $AsOf) }
+        $script:EndText = { param([datetime]$At) "$($At.ToUniversalTime().AddMinutes(60).ToString('yyyy-MM-dd HH:mm')) UTC" }
+        $script:Ended = { param([datetime]$RunAt)
+            "The time window of wave w1 ended at $(& $script:EndText $RunAt), so the service did not start the wave. The wave stays scheduled, but it does not start by itself. To start it, select Set a new start time on the wave. To start it now, select Cancel the scheduled start, then select Start this wave."
+        }
+        $script:Unchanged = { param([datetime]$RunAt)
+            $doc = & $script:Schedule
+            $doc.state | Should -BeExactly 'pending'
+            $doc.runAtUtc | Should -BeExactly $RunAt.ToUniversalTime().ToString('o') -Because 'the start time stays as the person set it'
+            $doc.windowMinutes | Should -Be 60
+            foreach ($name in 'startId', 'startingUtc', 'executions', 'startedUtc') { $doc.PSObject.Properties.Name | Should -Not -Contain $name }
+            [bool]([System.IO.File]::ReadAllText((& $script:ScheduleFile)) | Test-Json -SchemaFile $script:schema -ErrorAction SilentlyContinue) | Should -BeTrue
+        }
+    }
+    AfterEach { Remove-Item Env:\VMF_ENGINE_JOB_ID, Env:\VMF_STORE_PATH -ErrorAction SilentlyContinue }
+
+    It 'a wave that needs no sign-off, due 10 hours ago with a 60 minute window: no start, it stays scheduled, the line says why and what to do' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        $runAt = $now.AddHours(-10)
+        & $script:SetRunAt $runAt
+        & $script:PassAt $now | Should -BeNullOrEmpty
+        $script:starts.Count | Should -Be 0 -Because 'the window ended nine hours ago'
+        & $script:Unchanged $runAt
+        (& $script:Said 'warn') | Should -BeLike "*$(& $script:Ended $runAt)*"
+        # A later pass does not start it either.
+        & $script:PassAt $now.AddHours(1) | Should -BeNullOrEmpty
+        $script:starts.Count | Should -Be 0
+    }
+
+    It 'inside the window: it starts, and the line says it started at its scheduled time' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAt $now.AddMinutes(-5)
+        @((& $script:PassAt $now).Wave) | Should -Be @('w1')
+        $script:starts.Count | Should -Be 1
+        (& $script:Said 'info') | Should -BeLike '*The service started wave w1 at its scheduled time (execution exec-1).*'
+    }
+
+    It 'late but inside the window, with the estimate inside the time left: it starts, and the line says the real start time' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAt $now.AddMinutes(-30)
+        @((& $script:PassAt $now).Wave) | Should -Be @('w1')
+        $said = & $script:Said 'info'
+        $said | Should -BeLike '*The service started wave w1 at *, 30 minutes after its scheduled time (execution exec-1).*'
+        $said | Should -Not -BeLike '*wave w1 at its scheduled time*'
+        # The engine run of the start says the same.
+        (& $script:Engine $script:starts[0]) | Out-Null
+        (& $script:Said 'info') | Should -BeLike '*Wave w1 started at *, 30 minutes after its scheduled time, and the product removed its start time.*'
+    }
+
+    It 'approved late: held for its approval inside the window, approved after the window ended - no start' {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } {
+            param($rp)
+            $plan = Read-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24
+            foreach ($e in $plan.entries) { $e.policy.requireApproval = $true }
+            Write-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24 -Document $plan
+        }
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAt $now.AddMinutes(-10)
+        & $script:PassAt $now | Should -BeNullOrEmpty
+        (& $script:Said 'warn') | Should -BeLike '*wave w1 was due to start but has not been approved*'
+        & $script:Approve
+        # The approver signs it off; the next pass is after the window ended.
+        & $script:PassAt $now.AddMinutes(51) | Should -BeNullOrEmpty
+        $script:starts.Count | Should -Be 0 -Because 'the approval came after the window'
+        & $script:Unchanged $now.AddMinutes(-10)
+        (& $script:Said 'warn') | Should -BeLike "*$(& $script:Ended $now.AddMinutes(-10))*"
+        # Inside the window, the same approval starts it.
+        @((& $script:PassAt $now).Wave) | Should -Be @('w1')
+    }
+
+    It 'held because it did not fit, then fitted after part of the window passed: no start when the estimate is longer than the time left' {
+        & $script:MockArm
+        $runAt = [datetime]::UtcNow.AddMinutes(-1)
+        & $script:SetRunAt $runAt
+        # One at a time: about 38 minutes, more than a 30 minute window.
+        & $script:SetThrottle 1
+        $file = & $script:ScheduleFile
+        $doc = Get-Content $file -Raw | ConvertFrom-Json -DateKind String -AsHashtable
+        $doc['windowMinutes'] = 30
+        [System.IO.File]::WriteAllText($file, ($doc | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+        & $script:PassAt $runAt | Should -BeNullOrEmpty
+        (& $script:Said 'warn') | Should -BeLike '*wave w1 was due to start but will not fit its window: about 38 minutes for 3 machines, longer than the 30 minute window*'
+        # A person raises how many run at once: about 13 minutes. 20 minutes
+        # into the window, 10 are left.
+        & $script:SetThrottle 3
+        & $script:PassAt $runAt.AddMinutes(20) | Should -BeNullOrEmpty
+        $script:starts.Count | Should -Be 0 -Because 'the wave would end after the window'
+        (& $script:Said 'warn') | Should -BeLike "*wave w1 was due to start but will not fit its window: about 13 minutes for 3 machines, longer than the 10 minutes left in the 30 minute window, which ends at $($runAt.AddMinutes(30).ToString('yyyy-MM-dd HH:mm')) UTC. It stays scheduled. To start it, select Set a new start time on the wave. To start it now, select Cancel the scheduled start, then select Start this wave.*"
+        (& $script:Schedule).state | Should -BeExactly 'pending'
+        # 15 minutes in, 15 are left: it starts.
+        @((& $script:PassAt $runAt.AddMinutes(15)).Wave) | Should -Be @('w1')
+    }
+
+    It 'the engine run of a start whose window ended before the engine read it: no start, the schedule goes back to pending' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAt $now.AddMinutes(-5)
+        @((& $script:PassAt $now).Wave) | Should -Be @('w1')
+        (& $script:Schedule).state | Should -BeExactly 'started'
+        # The engine container starts late: its clock is 115 minutes after the
+        # pass's, so the window ended before it read the wave. Moving the start
+        # time back by the same amount gives the engine the same view.
+        $late = $now.AddMinutes(-120)
+        & $script:SetRunAt $late
+        $why = & $script:Engine $script:starts[0]
+        $why | Should -BeExactly "Wave w1 did not start, because it does not fit the time left in its time window: the 60 minute window ended at $(& $script:EndText $late). It stays scheduled. To start it, select Set a new start time on the wave. To start it now, select Cancel the scheduled start, then select Start this wave."
+        & $script:Unchanged $late
+        # A second container of the same start (above 15 at once) reads the
+        # schedule the first put back, and does not start either.
+        (& $script:Engine $script:starts[0]) | Should -BeLike 'Wave w1 did not start, because it does not fit the time left in its time window:*It stays scheduled.*'
+        & $script:Unchanged $late
+    }
+
+    It 'the engine run of a late start that it cannot put back says the wave is not scheduled' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAt $now.AddMinutes(-5)
+        & $script:PassAt $now | Out-Null
+        & $script:SetRunAt $now.AddMinutes(-120)
+        Mock -ModuleName VmMigrationFactory Reset-VmfScheduleStartRecord { $false }
+        $why = & $script:Engine $script:starts[0]
+        $why | Should -BeLike 'Wave w1 did not start, because it does not fit the time left in its time window:*'
+        $why | Should -BeLike '*The product could not keep its schedule, so the wave is not scheduled. To start it, select Start this wave.'
+    }
+
+    It 'a read of the schedule that fails is said, and the engine run goes on as the pass judged it' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAt $now.AddMinutes(-5)
+        @((& $script:PassAt $now).Wave) | Should -Be @('w1')
+        Mock -ModuleName VmMigrationFactory Read-VmfStoreText -ParameterFilter { $RelPath -eq 'schedules/w1.json' } { throw 'The store did not answer.' }
+        $why = & $script:Engine $script:starts[0]
+        $why | Should -Not -BeLike '*time window*' -Because 'the wave goes on to its next gate'
+        (& $script:Said 'warn') | Should -BeLike '*The product could not read the schedule of wave w1, so it did not check the time window again: The store did not answer. The service checked the window before it started the wave.*'
+    }
+    It 'a scheduled start with no window has no time limit, as the start dialog says' {
+        & $script:MockArm
+        $file = & $script:ScheduleFile
+        $doc = Get-Content $file -Raw | ConvertFrom-Json -DateKind String -AsHashtable
+        $doc['windowMinutes'] = $null
+        [System.IO.File]::WriteAllText($file, ($doc | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+        $now = [datetime]::UtcNow
+        & $script:SetRunAt $now.AddHours(-10)
+        @((& $script:PassAt $now).Wave) | Should -Be @('w1')
+    }
+}
+# SCHEDULE-WINDOW-LATE-START-1 review (FIX FIRST): on a later wave of a
+# signed-off plan, "Cancel the scheduled start, then Start this wave" was a
+# trap. The plan holds back only a wave with a start time (Get-VmfNextPlanWave),
+# so a cancel lets the plan start the wave in about 5 minutes with no window,
+# and the card never shows Start this wave. The words now offer a new start
+# time, and Cancel only when no signed-off plan starts the wave by itself.
+Describe 'SCHEDULE-WINDOW-LATE-START-1: a held scheduled wave of a signed-off plan is never sent to Cancel' {
+    BeforeEach {
+        $script:root = Join-Path $script:temp "swp-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        New-Item -ItemType Directory -Path $script:root -Force | Out-Null
+        $env:VMF_STORE_PATH = $script:root
+        $env:VMF_ENGINE_JOB_ID = '/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/jobs/vmf-engine'
+        $script:rp = Join-Path $script:root 'swv'
+        # Wave w0 ran (its machine migrated); wave w1 is next. Neither needs a
+        # sign-off by hand; the plan is signed off, so the plan starts w1.
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } {
+            param($rp)
+            Initialize-VmfRun -RunPath $rp -RunId 'swv' | Out-Null
+            $vm = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/'
+            Write-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24 -Document ([ordered]@{
+                schemaVersion = 9; runId = 'swv'
+                entries = @(
+                    [ordered]@{ schemaVersion = (Get-VmfTestPlanEntryVersion); vmId = "${vm}x"; wave = 'w0'; path = 'A'; policy = [ordered]@{ requireApproval = $false; throttle = 3 } }
+                    foreach ($n in 'a', 'b', 'c') {
+                        [ordered]@{ schemaVersion = (Get-VmfTestPlanEntryVersion); vmId = "$vm$n"; wave = 'w1'; path = 'A'; policy = [ordered]@{ requireApproval = $false; throttle = 3 } } }) })
+            $doc = New-VmfStateDoc -RunPath $rp -RunId 'swv' -VmId "${vm}x" -Wave 'w0'
+            $doc.state = 'MIGRATED'
+            Write-VmfStateDoc -RunPath $rp -Document $doc
+        }
+        Approve-VmfPlan -RunPath $script:rp -PlanPath (Join-Path $script:rp 'plan.json') -Note 'every wave read' -OnBehalfOf $script:who | Out-Null
+        Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' -WindowMinutes 60 `
+            -RunAtUtc ((Get-Date).AddMinutes(30).ToString('o')) -Note 'tonight' | Out-Null
+        $script:Executions = @()
+        $script:Listings = 0
+        $script:ListFailsAfter = -1
+        & $script:MockExecutions
+        $script:SetRunAtW1 = { param([datetime]$At)
+            $file = Join-Path $script:rp 'schedules' 'w1.json'
+            $doc = Get-Content $file -Raw | ConvertFrom-Json -DateKind String -AsHashtable
+            $doc['runAtUtc'] = $At.ToUniversalTime().ToString('o')
+            [System.IO.File]::WriteAllText($file, ($doc | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+        }
+        $script:W1 = { $f = Join-Path $script:rp 'schedules' 'w1.json'; if (Test-Path $f) { Get-Content $f -Raw | ConvertFrom-Json -DateKind String } else { $null } }
+        # The plan's decision, with the gates this test does not set up (the
+        # acknowledgement, the accepted settings) passed: what is left is the
+        # plan's own rule.
+        Mock -ModuleName VmMigrationFactory Get-VmfWaveStartGate { $null }
+        $script:Decide = { InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } { param($rp) Get-VmfPlanRunDecision -RunPath $rp -PlanPath (Join-Path $rp 'plan.json') } }
+    }
+    AfterEach { Remove-Item Env:\VMF_ENGINE_JOB_ID, Env:\VMF_STORE_PATH -ErrorAction SilentlyContinue }
+
+    It 'the window ended: the line offers a new start time and never Cancel; the plan does not start the wave meanwhile; a new time starts it' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAtW1 $now.AddHours(-10)
+        @(Invoke-VmfFacadeReleaseDueSchedules -StorePath $script:rp -RunId 'swv' -AsOf $now) | Should -BeNullOrEmpty
+        $script:starts.Count | Should -Be 0
+        $said = & $script:Said 'warn'
+        $said | Should -BeLike '*The time window of wave w1 ended at * UTC, so the service did not start the wave. The wave stays scheduled, but it does not start by itself. To start it, select Set a new start time on the wave.*'
+        $said | Should -Not -BeLike '*Cancel the scheduled start*' -Because 'a cancel lets the signed-off plan start the wave with no window'
+        # The plan waits for the start time, and does not start the wave.
+        $d = & $script:Decide
+        $d.Wave | Should -BeNullOrEmpty
+        $d.Reason | Should -BeExactly 'scheduled'
+        # Proof that a cancel is the trap: with no schedule, the plan starts it.
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp; w = 'w1' } { param($rp, $w)
+            Test-VmfPlanStartsWaveUnscheduled -RunPath $rp -PlanText (Read-VmfTextDocument -Path (Join-Path $rp 'plan.json')) -Wave $w } | Should -BeTrue
+        # A new start time and window, written over the held schedule.
+        $at = $now.AddMinutes(20)
+        Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' -WindowMinutes 60 `
+            -RunAtUtc ($at.ToString('o')) -Note 'next window' | Out-Null
+        $doc = & $script:W1
+        $doc.state | Should -BeExactly 'pending'
+        (Get-Date $doc.runAtUtc).ToUniversalTime().ToString('o') | Should -BeExactly $at.ToString('o')
+        (& $script:Decide).Reason | Should -BeExactly 'scheduled' -Because 'the plan still waits for the new time'
+        @((Invoke-VmfFacadeReleaseDueSchedules -StorePath $script:rp -RunId 'swv' -AsOf $at.AddMinutes(1)).Wave) | Should -Be @('w1')
+    }
+
+    It 'a new start time that meets the pass claiming the start is refused, and the start record stays' {
+        $now = [datetime]::UtcNow
+        & $script:SetRunAtW1 $now.AddHours(-10)
+        # The five-minute pass writes 'starting' between the read of the
+        # schedule and the write of the new time.
+        Mock -ModuleName VmMigrationFactory Get-VmfScheduleStartRefusal {
+            $script:claim = & (Get-Module VmMigrationFactory) { param($rp)
+                $text = Read-VmfStoreText -RunPath $rp -RelPath 'schedules/w1.json'
+                Set-VmfScheduleStartRecord -RunPath $rp -Wave 'w1' -Version (Get-VmfDocumentVersion -Text $text) -Starting } $script:rp
+            $null
+        }
+        { Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' -WindowMinutes 60 `
+            -RunAtUtc ($now.AddMinutes(20).ToString('o')) -Note 'next window' } |
+            Should -Throw '409: The schedule of wave w1 changed at the same time, so the product did not save the new start time. Load the page again to see the schedule of the wave.'
+        $script:claim | Should -Not -BeNullOrEmpty -Because 'the pass wrote its start record'
+        $doc = & $script:W1
+        $doc.state | Should -BeExactly 'starting' -Because 'the start record is not written over'
+        [string]$doc.startId | Should -BeExactly ([string]$script:claim.StartId)
+    }
+    It 'the engine words for a covered wave offer a new start time only' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAtW1 $now.AddMinutes(-5)
+        @((Invoke-VmfFacadeReleaseDueSchedules -StorePath $script:rp -RunId 'swv' -AsOf $now).Wave) | Should -Be @('w1')
+        & $script:SetRunAtW1 $now.AddMinutes(-120)
+        $params = @{ PlanPath = (Join-Path $script:rp 'plan.json'); Wave = 'w1'; RunPath = $script:rp
+                     WaveVersion = (& $script:Env $script:starts[0] 'VMF_WAVE_VERSION'); ScheduleStartId = (& $script:Env $script:starts[0] 'VMF_SCHEDULE_START') }
+        $why = try { Start-VmfWave @params | Out-Null; '' } catch { $_.Exception.Message }
+        $why | Should -BeLike 'Wave w1 did not start, because it does not fit the time left in its time window:*It stays scheduled. To start it, select Set a new start time on the wave.'
+        $why | Should -Not -BeLike '*Cancel*'
+    }
+
+    It 'the wave changed after the sign-off: Cancel then Start this wave is safe, because the plan does not start it either' {
+        & $script:MockArm
+        $now = [datetime]::UtcNow
+        & $script:SetRunAtW1 $now.AddMinutes(-5)
+        # The wave changes after the sign-off: its approval no longer signs it.
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } {
+            param($rp)
+            $plan = Read-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24
+            foreach ($e in @($plan.entries | Where-Object { $_.wave -eq 'w1' })) { $e.policy.throttle = 2 }
+            Write-VmfStoreJson -RunPath $rp -RelPath 'plan.json' -Depth 24 -Document $plan
+        }
+        @(Invoke-VmfFacadeReleaseDueSchedules -StorePath $script:rp -RunId 'swv' -AsOf $now) | Should -BeNullOrEmpty
+        (& $script:Said 'warn') | Should -BeLike '*wave w1 was due to start, but it changed after the plan was signed off.*select Cancel the scheduled start, then select Start this wave.*'
+        Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' -Cancel -Note 'start by hand' | Out-Null
+        $d = & $script:Decide
+        $d.Wave | Should -BeNullOrEmpty -Because 'the plan asks the same rule for a start nobody presses'
+        $d.Reason | Should -BeExactly 'gate'
+        $d.GateCode | Should -BeExactly 'signOffOutOfDate'
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } { param($rp)
+            Test-VmfPlanStartsWaveUnscheduled -RunPath $rp -PlanText (Read-VmfTextDocument -Path (Join-Path $rp 'plan.json')) -Wave 'w1' } | Should -BeFalse -Because 'the plan rule for a start nobody presses refuses it'
     }
 }

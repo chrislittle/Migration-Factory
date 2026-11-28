@@ -588,7 +588,8 @@ Describe 'CRG-MOVE-DEMAND-1: Reserve capacity, the gate''s detail and the report
         }
         $file = New-VmfReport -OutPath $script:rp
         $html = Get-Content ([string]$file) -Raw
-        $html | Should -Match '<td>Standard_D2ds_v6 @ centralus</td><td>1</td><td>1</td>' -Because '3 machines: 1 reserved, 1 in its own group, so 1 in an availability set'
+        # REPORT-CAPACITY-WAVE-1: Subscription and Zone now precede the same reserved and availability-set counts.
+        $html | Should -Match '<td>Standard_D2ds_v6 @ centralus</td><td>00000000-0000-0000-0000-000000000000</td><td>-</td><td>1</td><td>1</td>' -Because '3 machines: 1 reserved, 1 in its own group, so 1 in an availability set'
         $html | Should -Match 'stayed in their own capacity reservation group[^<]*vm-a'
     }
 }

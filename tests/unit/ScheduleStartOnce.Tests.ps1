@@ -138,7 +138,7 @@ Describe 'SCHEDULE-START-ONCE-1: a scheduled wave starts once' {
         $doc.state | Should -BeExactly 'started' -Because 'the start is on record until the engine run removes it'
         @($doc.executions) | Should -Be @('exec-1')
         $said = @(& $script:Events $script:rp | Where-Object { $_.step -eq 'schedule' } | ForEach-Object { [string]$_.detail })
-        ($said -join "`n") | Should -BeLike '*The service started the engine for wave w1 at its scheduled time (execution exec-1).*'
+        ($said -join "`n") | Should -BeLike '*The service started wave w1 at its scheduled time (execution exec-1).*'
     }
 
     It 'a removal that fails after the start is said as a started wave, and no later pass starts it again' {
@@ -216,7 +216,7 @@ Describe 'SCHEDULE-START-ONCE-1: a scheduled wave starts once' {
         $script:Executions = @(@{ name = 'exec-earlier'; properties = @{ status = 'Succeeded'; template = @{ containers = @(@{ env = @(
             @{ name = 'VMF_OPERATION'; value = 'wave' }, @{ name = 'VMF_RUN_ID'; value = 'sso' }, @{ name = 'VMF_WAVE'; value = 'w1' },
             @{ name = 'VMF_SCHEDULE_START'; value = ('e' * 32) }) }) } } })
-        { & $script:Pass $script:rp } | Should -Throw '*Engine start failed*'
+        { & $script:Pass $script:rp } | Should -Throw '*The product could not start the job*'
         $first = & $script:Schedule $script:rp
         $first.state | Should -BeExactly 'starting'
         # A fresh record may belong to a pass that still starts the engine: left alone.
@@ -267,7 +267,7 @@ Describe 'SCHEDULE-START-ONCE-1: a scheduled wave starts once' {
 
     It 'a start on record that cannot be checked in Azure starts nothing' {
         & $script:MockArm -Codes @('500', '202')
-        { & $script:Pass $script:rp } | Should -Throw '*Engine start failed*'
+        { & $script:Pass $script:rp } | Should -Throw '*The product could not start the job*'
         $script:ListCode = 503
         { & $script:Pass $script:rp } | Should -Throw '*Could not list engine executions: HTTP 503*'
         $script:starts.Count | Should -Be 1
@@ -286,7 +286,7 @@ Describe 'SCHEDULE-START-ONCE-1: a scheduled wave starts once' {
 
     It 'a scheduled start the service is starting, or started, cannot be cancelled or set again' {
         & $script:MockArm -Codes @('500')
-        { & $script:Pass $script:rp } | Should -Throw '*Engine start failed*'
+        { & $script:Pass $script:rp } | Should -Throw '*The product could not start the job*'
         { Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' -Cancel -Note 'moved' } |
             Should -Throw '409: The service started wave w1 at its scheduled time, or is starting it now*'
         { Invoke-VmfFacadeSchedule -Principal $script:operator -StorePath $script:rp -Wave 'w1' `
@@ -296,7 +296,7 @@ Describe 'SCHEDULE-START-ONCE-1: a scheduled wave starts once' {
 
     It 'a schedule with its start on record is not due' {
         & $script:MockArm -Codes @('500')
-        { & $script:Pass $script:rp } | Should -Throw '*Engine start failed*'
+        { & $script:Pass $script:rp } | Should -Throw '*The product could not start the job*'
         $steps = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } { param($rp) @(Get-VmfScheduleStep -RunPath $rp -AsOf (Get-Date).ToUniversalTime().AddHours(1)) }
         @($steps.Step) | Should -Be @('starting')
         InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } {
@@ -312,7 +312,7 @@ Describe 'SCHEDULE-START-ONCE-1: a scheduled wave starts once' {
             -RunAtUtc ((Get-Date).AddMinutes(30).ToString('o')) -Note '2026-12-01' | Out-Null
         $before = & $script:Schedule $script:rp
         & $script:MockArm -Codes @('500')
-        { & $script:Pass $script:rp } | Should -Throw '*Engine start failed*'
+        { & $script:Pass $script:rp } | Should -Throw '*The product could not start the job*'
         $after = & $script:Schedule $script:rp
         $after.state | Should -BeExactly 'starting'
         $after.note | Should -BeExactly '2026-12-01'
@@ -335,7 +335,7 @@ Describe 'SCHEDULE-START-ONCE-1: a scheduled wave starts once' {
         BeforeEach {
             # A start Azure refused, older than the grace period: not made.
             & $script:MockArm -Codes @('500', '202')
-            { & $script:Pass $script:rp } | Should -Throw '*Engine start failed*'
+            { & $script:Pass $script:rp } | Should -Throw '*The product could not start the job*'
             $script:firstRecord = & $script:Schedule $script:rp
             $script:firstRecord.state | Should -BeExactly 'starting'
             & $script:AgeRecord $script:rp 11

@@ -40,7 +40,7 @@ globalThis.retryLines = {};
 
 // The page's own small helpers.
 const page = liftAll('migrations.html', ['openDrill', 'capacityLine', 'agoSpan', 'drillKey', 'machineTimeline', 'attemptStop', 'currentStop',
-  'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'retryHeld', 'decisionWaiting', 'putBackControls', 'finishOffered', 'machinePill',
+  'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'retryEntryState', 'retryHeld', 'decisionWaiting', 'putBackControls', 'finishOffered', 'machinePill',
   'shownState', 'restoredPill', 'statePill', 'checkpointLine', 'restoredNoteHtml', 'restoreEarlierDisks', 'recordedMachineDiskIds', 'madeDiskRows', 'madeDisksHtml', 'recordDiskIdsInUse', 'rollbackOriginalDisks', 'rollbackOriginalsHtml', 'diskDeleteHtml', 'machineStatusOf', 'statusWord', 'statusPill', 'timelineDuration', 'activityLines', 'timelineLine', 'restoreEndAfter', 'restoreEndCard', 'guestRunPill', 'stepText',
   'renderEvents', 'feedFailNote', 'foldedCallLines', 'rollbackFollows', 'stepRetried', 'retriedText', 'retryFacts', 'askResolve', 'awaitsServiceCheck', 'awaitsSince', 'serviceHoldLine', 'retryHoldOf', 'waitingHold', 'holdWords']);
 for (const [k, v] of Object.entries(page)) { if (k !== 'openDrill' && k !== 'renderEvents') { globalThis[k] = v; } }

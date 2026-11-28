@@ -495,11 +495,23 @@ Describe 'STOP-MIDMOVE-FREED-1: Stop this migration records where it leaves a ma
     }
 }
 Describe 'SKIP-CHANGED-FREED-1: one rule in every release' {
-    It 'Skip-VmfVm, Stop-VmfRun and Remove-VmfSettledVmClaim ask Test-VmfMachineLeftChanged; Restore and Finish release through Remove-VmfSettledVmClaim' {
+    # RESTORE-CROSS-RUN-2: Stop-VmfRun asks Test-VmfMachineClaimKept now,
+    # which asks Test-VmfMachineLeftChanged and adds a restore that has not
+    # ended or left the machine part way (RestoreCrossRun.Tests.ps1 runs it).
+    # Restore and Finish hold the claim while they run, so their own call to
+    # Remove-VmfSettledVmClaim could never release it (their hold is live):
+    # they release through Exit-VmfMachineLease -> Remove-VmfPutBackVmClaim,
+    # which asks Test-VmfMachineClaimKept. The behaviour is driven in the
+    # Describes above (the claim goes after the restore and the finish).
+    It 'Skip-VmfVm, Stop-VmfRun and Remove-VmfSettledVmClaim ask Test-VmfMachineLeftChanged; Restore and Finish release as their hold ends, by the same rule' {
         $base = Join-Path $script:repoRoot 'src' 'VmMigrationFactory'
-        (Get-VmfCodeOnly -Path (Join-Path $base 'Public' 'Stop-VmfRun.ps1')) | Should -Match 'Test-VmfMachineLeftChanged'
-        (Get-VmfCodeOnly -Path (Join-Path $base 'Private' 'state' 'VmClaims.ps1')) | Should -Match 'Test-VmfMachineLeftChanged'
-        (Get-VmfCodeOnly -Path (Join-Path $base 'Public' 'Restore-VmfVm.ps1')) | Should -Match 'Remove-VmfSettledVmClaim'
-        (Get-VmfCodeOnly -Path (Join-Path $base 'Public' 'Complete-VmfDataDiskSwap.ps1')) | Should -Match 'Remove-VmfSettledVmClaim'
+        (Get-VmfCodeOnly -Path (Join-Path $base 'Public' 'Stop-VmfRun.ps1')) | Should -Match 'Test-VmfMachineClaimKept'
+        (Get-VmfCodeOnly -Path (Join-Path $base 'Private' 'state' 'VmClaims.ps1')) | Should -Match '(?s)function Test-VmfMachineClaimKept.*Test-VmfMachineLeftChanged -Doc \$Doc'
+        (Get-VmfCodeOnly -Path (Join-Path $base 'Private' 'state' 'VmClaims.ps1')) | Should -Match '(?s)function Remove-VmfPutBackVmClaim.*Test-VmfMachineClaimKept -Doc \$doc'
+        (Get-VmfCodeOnly -Path (Join-Path $base 'Private' 'state' 'MachineLease.ps1')) | Should -Match '(?s)function Exit-VmfMachineLease.*Remove-VmfPutBackVmClaim'
+        foreach ($job in 'Restore-VmfVm.ps1', 'Complete-VmfDataDiskSwap.ps1') {
+            (Get-VmfCodeOnly -Path (Join-Path $base 'Public' $job)) | Should -Match 'Exit-VmfMachineLease'
+            (Get-VmfCodeOnly -Path (Join-Path $base 'Public' $job)) | Should -Not -Match 'Remove-VmfSettledVmClaim'
+        }
     }
 }

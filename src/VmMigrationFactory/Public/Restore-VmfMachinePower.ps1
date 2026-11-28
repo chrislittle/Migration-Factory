@@ -23,7 +23,8 @@ function Restore-VmfMachinePower {
             power state is back, which ends what is owed; else changed, with
             the power state still owed and Azure's words;
           - with the power state back, a machine that is left out gives back
-            its claim (Remove-VmfSettledVmClaim).
+            its claim, as the job ends (Exit-VmfMachineLease,
+            RESTORE-CROSS-RUN-2).
         Safe to run again (rule 4): a machine with nothing owed is only asked
         for its claim, and a job stopped after the return and before its line
         returns the machine again - a return to a power state the machine has
@@ -80,7 +81,7 @@ function Restore-VmfMachinePower {
         $previousAzContext = Use-VmfSubscriptionContext -SubscriptionId $subscriptionId
         $lease = $null
         try {
-            try { $lease = Enter-VmfMachineLease -RunPath $RunPath -VmId $id -Holder (Get-VmfMachineLeaseHolder -Kind 'restore' -CorrelationId $CorrelationId) }
+            try { $lease = Enter-VmfMachineLease -RunPath $RunPath -VmId $id -Holder (Get-VmfMachineLeaseHolder -Kind 'powerback' -CorrelationId $CorrelationId) }
             catch {
                 [pscustomobject]@{ VmId = $id; Power = $owed; Returned = $false; Detail = "The product did not return $vmName to its power state now: $($_.Exception.Message)" }
                 continue
@@ -102,10 +103,9 @@ function Restore-VmfMachinePower {
                 # rollback, a restore, untouched before any change.
                 Add-VmfStateTransition -RunPath $RunPath -VmId $id -NewState $state -Outcome ok -MachineState (Get-VmfPowerBackMachineState -Doc $docNow) -PowerPutBack `
                     -Detail "$($back.Words) $By asked for it$noteSaid." | Out-Null
-                if ($state -eq 'SKIPPED') {
-                    try { Remove-VmfSettledVmClaim -RunPath $RunPath -VmId $id | Out-Null }
-                    catch { Write-Warning "The claim of '$vmName' was not released: $($_.Exception.Message)" }
-                }
+                # RESTORE-CROSS-RUN-2: the claim of a machine left out is
+                # given back as this job ends (Exit-VmfMachineLease), from this
+                # record.
             }
             else {
                 Add-VmfStateTransition -RunPath $RunPath -VmId $id -NewState $state -Outcome fail -MachineState 'changed' -PowerNotPutBack $owed `

@@ -28,8 +28,8 @@
     upstream fetch would ever show.
 
 .PARAMETER ListingProvider
-    Overrides the directory fetch, for tests. Returns objects with .name,
-    .sha and .type - the shape of the GitHub contents API.
+    Overrides the directory fetch, for tests. Returns objects with the
+    properties .name, .sha and .type - the shape of the GitHub contents API.
 
 .PARAMETER ContentProvider
     Overrides the raw-file fetch used to name a drifted file's new version.

@@ -16,8 +16,8 @@
         its own fixes. Without this, the daily watch covers only the parts that
         existed on the day it was written. PINS-COVER-2 added a Functions
         extension bundle in a host.json, a container image in a template, a
-        template parameters file or a workflow job, and every .js, .mjs and
-        .css file in src/dashboard and docs/manual that ownFiles does not list
+        template parameters file or a workflow job, and every .js, .mjs
+        and .css file in src/dashboard and docs/manual that ownFiles does not list
         as a file the repository wrote;
       - every file on ownFiles is there, and none is also a pinned part's file;
       - every pinned part is still used, so the file holds no dead entry;

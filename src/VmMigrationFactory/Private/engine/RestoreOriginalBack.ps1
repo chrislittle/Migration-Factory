@@ -129,3 +129,104 @@ function Invoke-VmfRestoreOriginalBack {
     Write-VmfStepLine -RunPath $RunPath -Step 'restore' -Outcome fail -VmId $VmId -Detail $words
     @{ Words = $words; Stopped = [bool]$startWords }
 }
+
+# RESTORE-KEEP-NAME-MIX-1 (2026-11-25, CODE-AUDIT-1 finding ROLLBACK-2): the
+# same restore, one step later. Once the original OS disk is deleted
+# (originalRemoved), the restore makes the OS disk under the old name from the
+# copy and swaps it on. If Azure refused either, the catch of the stopped
+# window started the machine on the temporary OS disk - the moment of the copy
+# - with every data disk of now: disks from two moments. The original OS disk
+# is gone, so nothing can go back as above. Now the machine stays STOPPED, the
+# words say which disk is on which copy and what to do in the app, the record
+# says the machine is changed (a retry waits until a restore mends it), and the
+# checkpoint keeps the safety copies (the caller closes it with -Hold, the mark
+# of RESUME-GIVEUP-KEEP-1) until a restore of the machine finishes. A new
+# Restore this machine with new names, from the same copy, puts every disk on
+# that one moment.
+
+function Invoke-VmfRestoreKeepNameStop {
+    <#
+    .SYNOPSIS
+        Keep a machine stopped whose restore deleted its original OS disk and
+        then could not put the OS disk under the old name on it. Say which
+        disk is on which copy, record the machine as changed, and return the
+        words. Never starts the machine.
+    .DESCRIPTION
+        Reads the OS disk the machine has from Azure; a read that fails is said
+        as not read, with the disk the machine had before the failed step.
+        The OS disk the machine runs on is marked used (MADE-DISK-RECORD-1), so
+        no cleanup lists it as a disk to delete. A record or a line that cannot
+        be written is said in the words; it never starts the machine.
+    .OUTPUTS
+        [string] the words that end the restore (also written as its fail line
+        and on the record). The caller throws them; nothing after it may start
+        the machine.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RunPath,
+        [Parameter(Mandatory)][string]$VmId,
+        [Parameter(Mandatory)][string]$ResourceGroupName,
+        [Parameter(Mandatory)][string]$VmName,
+        # The name of the original OS disk, which the restore deleted.
+        [Parameter(Mandatory)][string]$OriginalName,
+        # Which step failed: make (Azure refused the disk under the old name),
+        # readBack (Azure made it, and its read-back refused it), controller
+        # (Azure refused the NVMe disk controller on it) or swap (onto it).
+        [Parameter(Mandatory)][ValidateSet('make', 'readBack', 'controller', 'swap')][string]$Step,
+        # Azure's words.
+        [Parameter(Mandatory)][string]$Why,
+        [Parameter(Mandatory)][string]$TempName,
+        [Parameter(Mandatory)][string]$TempId,
+        # The id of the disk under the old name, when Azure made it.
+        [Parameter()][AllowEmptyString()][AllowNull()][string]$FinalId = '',
+        # The temporary data disks made for this restore: none is on the machine.
+        [Parameter()][AllowEmptyCollection()][string[]]$TempDataNames = @()
+    )
+    $azureWords = { param($text) ([string]$text).TrimEnd('.') + '.' }
+    $what = switch ($Step) {
+        'make' { "Azure refused to make the OS disk '$OriginalName' from the safety copy: $(& $azureWords $Why)" }
+        # The read-back's words say what Azure made and why it is not used.
+        'readBack' { "The product did not use the OS disk '$OriginalName' that it made from the safety copy: $(& $azureWords $Why)" }
+        'controller' { "Azure refused to allow the NVMe disk controller on the OS disk '$OriginalName' that the restore made from the safety copy: $(& $azureWords $Why)" }
+        default { "Azure refused to swap on the OS disk '$OriginalName' that the restore made from the safety copy: $(& $azureWords $Why)" }
+    }
+    $landed = $null
+    $readWords = ''
+    try {
+        $landed = Invoke-VmfAzOperation -Name 'osDiskInfo' -RunPath $RunPath -VmId $VmId -Operation {
+            Get-VmfOsDiskInfo -ResourceGroupName $ResourceGroupName -Name $VmName
+        }
+    }
+    catch {
+        if ([string]$_.Exception.Message -match 'abandon this VM') { throw }
+        $readWords = $(& $azureWords $_.Exception.Message)
+    }
+    $onName = if ($landed) { [string]$landed.name } else { '' }
+    $osWords = if ($onName) { "The machine has the OS disk '$onName', which the restore made from the safety copy." }
+               else { "The product could not read which OS disk the machine has: $readWords Before the failed step, the machine had the OS disk '$TempName', which the restore made from the safety copy." }
+    # The OS disk the machine runs on is its own now; the other OS disk made
+    # from the copy is kept, not attached.
+    $onFinal = $FinalId -and $landed -and [string]$landed.id -eq $FinalId
+    Set-VmfMadeDiskMark -RunPath $RunPath -VmId $VmId -DiskIds @($(if ($onFinal) { $FinalId } elseif ($onName -eq $TempName) { $TempId })) -Field 'usedUtc'
+    $left = @(@($(if ($onFinal) { $TempName } elseif ($FinalId) { $OriginalName })) + @($TempDataNames) | Where-Object { $_ } | ForEach-Object { "'$_'" })
+    $keptWords = if ($left.Count) { " The disks made from the safety copy that are not on the machine are kept: $($left -join ', ')." } else { '' }
+    $words = "The restore did not finish, and the machine is left stopped. The restore deleted the OS disk '$OriginalName' to free its name. Then $what $osWords " +
+        'The data disks are not restored: they are the disks the machine had before the restore. ' +
+        'The product does not start the machine, because its OS disk and its data disks are from two different moments. ' +
+        "Select Restore this machine again, choose the same safety copy, and select Yes for Keep its current managed disks.$keptWords"
+    # The record: changed, so a retry waits until a restore mends it
+    # (Get-VmfSkipMachineState). No power state is named as owed - a return to
+    # the power state found would start the machine on these disks.
+    try {
+        $doc = Read-VmfStateDoc -RunPath $RunPath -VmId $VmId
+        Add-VmfStateTransition -RunPath $RunPath -VmId $VmId -NewState ([string]$doc.state) -Outcome fail -MachineState 'changed' -Detail $words | Out-Null
+    }
+    catch {
+        if ([string]$_.Exception.Message -match 'abandon this VM') { throw }
+        $words += " The machine's record could not be written: $(& $azureWords $_.Exception.Message)"
+    }
+    Write-VmfStepLine -RunPath $RunPath -Step 'restore' -Outcome fail -VmId $VmId -Detail $words
+    $words
+}

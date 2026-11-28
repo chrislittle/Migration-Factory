@@ -112,7 +112,7 @@ function Complete-VmfDataDiskSwap {
     try {
         # RESTORE-ONE-AT-A-TIME-1: one job changes a machine at a time - this
         # one holds it the way a restore does.
-        $machineLease = Enter-VmfMachineLease -RunPath $RunPath -VmId $VmId -Holder (Get-VmfMachineLeaseHolder -Kind 'restore' -CorrelationId $CorrelationId)
+        $machineLease = Enter-VmfMachineLease -RunPath $RunPath -VmId $VmId -Holder (Get-VmfMachineLeaseHolder -Kind "finish$kind" -CorrelationId $CorrelationId)
         $rg = ($VmId -split '/')[4]
         $context = [pscustomobject]@{ RunPath = $RunPath; VmId = $VmId; Rg = $rg }
         if ($Resume) {
@@ -196,6 +196,15 @@ function Complete-VmfDataDiskSwap {
                     foreach ($s in $already) { $finished.Add($s) }
                 }
                 if ($todo.Count -or $empties.Count) {
+                    # RESTORE-CROSS-RUN-2: the last point where nothing has
+                    # changed - this job still holds the machine and its claim
+                    # (Assert-VmfMachineLeaseHeld), or it stops here.
+                    try { Assert-VmfMachineLeaseHeld -Token $machineLease }
+                    catch {
+                        $fence = [System.InvalidOperationException]::new("$(([string]$_.Exception.Message).TrimEnd('.')). Nothing is changed: the machine is as it was before $action.")
+                        $fence.Data['vmfFinishSaid'] = $true
+                        throw $fence
+                    }
                     Invoke-VmfAzOperation -Name "${kind}:stop" -RunPath $RunPath -VmId $VmId -Operation {
                         Stop-VmfVmDeallocated -ResourceGroupName $rg -Name $vmName
                     } | Out-Null
@@ -425,12 +434,11 @@ function Complete-VmfDataDiskSwap {
             }
         }
         if ($volumes -and [string]$volumes.words) { $doneWords += " $([string]$volumes.words)" }
-        # SKIP-CHANGED-FREED-1: a machine left out while a swap was left kept
-        # its claim in this run. With no swap left, the settled-claim rule
-        # decides from the record: a restore that ends here releases it, and a
-        # rollback that ends here is back at its stop, which keeps it.
-        try { Remove-VmfSettledVmClaim -RunPath $RunPath -VmId $VmId | Out-Null }
-        catch { Write-Warning "The claim of '$vmName' was not released: $($_.Exception.Message)" }
+        # SKIP-CHANGED-FREED-1 with RESTORE-CROSS-RUN-2: the claim is decided
+        # when this finish ends, in its finally (Exit-VmfMachineLease ->
+        # Remove-VmfPutBackVmClaim), from the record: a restore that ends here
+        # releases it, and a rollback that ends here is back at its stop,
+        # which keeps it.
         # VOLUMES-ONLINE-FINISH-1: a restore that did not bring every volume
         # back ends as Restore this machine does - a warn line, then the error.
         if ($kind -eq 'restore' -and $lostWords) {

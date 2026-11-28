@@ -783,8 +783,8 @@ Describe 'POWER-AFTER-MOVE-1: the contract' {
     }
 
     It 'vm-state is v39, and the store writes v39' {
-        $script:schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $script:schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
     }
 
     It 'the checkpoint of the return after a move is in the schema: the power state and the state it ends in' {
@@ -805,7 +805,7 @@ Describe 'POWER-AFTER-MOVE-1: the contract' {
 
     It 'the sample is v39, and the migration note says it' {
         $sample = Get-Content (Join-Path $script:repo 'schemas' 'samples' 'vm-state.sample.json') -Raw | ConvertFrom-Json
-        $sample.schemaVersion | Should -Be 51
+        $sample.schemaVersion | Should -Be 52
         Get-Content (Join-Path $script:repo 'docs' 'schema-migrations.md') -Raw | Should -Match 'vm-state v38 -> v39 \(2026-11-06, POWER-AFTER-MOVE-1\)'
     }
 }

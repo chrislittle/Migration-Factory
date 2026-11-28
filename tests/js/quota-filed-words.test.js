@@ -304,7 +304,7 @@ test('RUN: the activity log shows the result line as what it says', () => {
   globalThis.SAYS_ITSELF = liftConst('migrations.html', 'SAYS_ITSELF');
   globalThis.STEP_MAP = liftConst('migrations.html', 'STEP_MAP');
   globalThis.UX_STEP = liftConst('migrations.html', 'UX_STEP');
-  const said = 'The engine filed 1 of 2 quota increase requests.';
+  const said = 'The product filed 1 of 2 quota increase requests.';
   eq(stepText({ step: 'quotaResult', outcome: 'warn', detail: said, requests: [] }), said);
   eq(stepText({ step: 'quotaResult', outcome: 'ok' }), globalThis.UX_STEP.quotaResultStep, 'with no detail, its own label');
   ok(globalThis.UX_STEP.quotaResultStep !== globalThis.UX_STEP.quotaStep);

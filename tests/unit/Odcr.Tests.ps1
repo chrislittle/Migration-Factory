@@ -318,3 +318,260 @@ Describe 'ODCR lifecycle' {
         $claim.reservation.consumedInstances | Should -Be 0
     }
 }
+
+Describe 'RESERVATION-JOIN-RACE-1: the quota record keeps every machine that joins the reservation' {
+    # CODE-AUDIT-1 AZURE-4 / MOVE-3: each worker read the quota record, added
+    # its machine and wrote the whole record back with no version check. Two
+    # workers at the same time kept one machine, and Release then failed on the
+    # machine the record did not name.
+    BeforeEach {
+        $script:runPath = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-race-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
+            Initialize-VmfRun -RunPath $rp -RunId 'race-test' | Out-Null
+        }
+        NewOdcrClaim -RunPath $script:runPath -Name 'w1' -State 'RESERVED' -Extra @{
+            reservation = @{ groupId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-app/providers/Microsoft.Compute/capacityReservationGroups/g1'
+                             reservationId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-app/providers/Microsoft.Compute/capacityReservationGroups/g1/capacityReservations/r1'
+                             createdUtc = 'x'; releasedUtc = $null; consumedInstances = 0 }
+        } | Out-Null
+        $script:claimFile = Join-Path $script:runPath 'capacity' 'w1.json'
+    }
+    AfterEach { if (Test-Path $script:runPath) { Remove-Item $script:runPath -Recurse -Force } }
+
+    It 'two workers that join at the same time are both in the record' {
+        # The second worker writes between the first worker's read and its
+        # write - the interleaving that lost a machine. Driven through the one
+        # store read both the old and the new code use.
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath; file = $script:claimFile } {
+            $script:raceFired = $false
+            Mock Read-VmfStoreText -ParameterFilter { $RelPath -eq 'capacity/w1.json' } {
+                $text = [System.IO.File]::ReadAllText($file)
+                if (-not $script:raceFired) {
+                    $script:raceFired = $true
+                    Add-VmfClaimAssociation -RunPath $rp -ClaimRelPath 'capacity/w1.json' -VmId '/vm/b'
+                }
+                $text
+            }
+            Add-VmfClaimAssociation -RunPath $rp -ClaimRelPath 'capacity/w1.json' -VmId '/vm/a'
+            $script:raceFired | Should -BeTrue -Because 'the second writer must really run inside the first'
+        }
+        $claim = Get-Content $script:claimFile -Raw | ConvertFrom-Json
+        @($claim.associatedVmIds | Sort-Object) | Should -Be @('/vm/a', '/vm/b')
+        $claim.reservation.consumedInstances | Should -Be 2
+    }
+
+    It 'a put-back that leaves at the same time as another machine joins keeps the join' {
+        Set-Content -Path $script:claimFile -Value ((Get-Content $script:claimFile -Raw | ConvertFrom-Json |
+            Add-Member -NotePropertyName associatedVmIds -NotePropertyValue @('/vm/a') -PassThru) | ConvertTo-Json -Depth 12)
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath; file = $script:claimFile } {
+            $script:raceFired = $false
+            Mock Read-VmfStoreText -ParameterFilter { $RelPath -eq 'capacity/w1.json' } {
+                $text = [System.IO.File]::ReadAllText($file)
+                if (-not $script:raceFired) {
+                    $script:raceFired = $true
+                    Add-VmfClaimAssociation -RunPath $rp -ClaimRelPath 'capacity/w1.json' -VmId '/vm/b'
+                }
+                $text
+            }
+            Remove-VmfClaimAssociation -RunPath $rp -VmId '/vm/a'
+            $script:raceFired | Should -BeTrue
+        }
+        $claim = Get-Content $script:claimFile -Raw | ConvertFrom-Json
+        @($claim.associatedVmIds) | Should -Be @('/vm/b')
+        $claim.reservation.consumedInstances | Should -Be 1
+    }
+
+    It 'six worker processes that join together are all in the record' {
+        # The audit's own shape: separate module copies, one store, one start
+        # signal. The old write kept 1 or 2 of 6.
+        # ODCR-RACE-TEST-FLAKE-1: this test timed out once on a CI runner. A
+        # thread job runs only 5 at a time unless told otherwise, so the sixth
+        # writer had not started at the start signal: it loaded the module
+        # after the others wrote, alone and late. Now every writer runs, loads
+        # the module and says it is ready BEFORE the start signal, and the
+        # signal releases all six at one moment. The two limits are from
+        # measurements on this repository's computers (the item's Done
+        # section), with a wide margin.
+        $workers = 6
+        $readyLimitSeconds = 300
+        $doneLimitSeconds = 120
+        $module = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..' 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1'))
+        $ready = [System.Threading.CountdownEvent]::new($workers)
+        $go = [System.Threading.ManualResetEventSlim]::new($false)
+        $jobs = foreach ($n in 1..$workers) {
+            Start-ThreadJob -Name "join-m$n" -ThrottleLimit $workers -ArgumentList $module, $script:runPath, $ready, $go, "/vm/m$n" -ScriptBlock {
+                param($module, $rp, $ready, $go, $vm)
+                # Signalled even when the import fails, so the test does not
+                # wait for a writer that cannot write; that job then fails
+                # and the test names it.
+                try { Import-Module $module -Force -ErrorAction Stop } finally { $null = $ready.Signal() }
+                if (-not $go.Wait([TimeSpan]::FromMinutes(10))) { throw "The writer for $vm got no start signal." }
+                $begin = [datetime]::UtcNow.Ticks
+                & (Get-Module VmMigrationFactory) { param($r, $v) Add-VmfClaimAssociation -RunPath $r -ClaimRelPath 'capacity/w1.json' -VmId $v } $rp $vm
+                [pscustomobject]@{ Vm = $vm; Begin = $begin; End = [datetime]::UtcNow.Ticks }
+            }
+        }
+        # Each job that did not complete, said in the failure message itself:
+        # its name, its state, why it stopped and what it wrote.
+        $describe = {
+            param($list)
+            @(foreach ($job in $list) {
+                $out = @($job | Receive-Job -Keep -ErrorAction SilentlyContinue 2>&1 | ForEach-Object { "$_" }) -join ' | '
+                $reason = if ($job.JobStateInfo.Reason) { $job.JobStateInfo.Reason.Message } else { 'none' }
+                "$($job.Name): state $($job.State); reason: $reason; output: $(if ($out) { $out } else { 'none' })"
+            }) -join '; '
+        }
+        try {
+            $allReady = $ready.Wait([TimeSpan]::FromSeconds($readyLimitSeconds))
+            $go.Set()
+            $notReady = if ($allReady) { '' } else { & $describe @($jobs | Where-Object State -ne 'Completed') }
+            $notReady | Should -BeNullOrEmpty -Because "every writer must load the module within $readyLimitSeconds seconds, before the start signal"
+            $null = $jobs | Wait-Job -Timeout $doneLimitSeconds
+            & $describe @($jobs | Where-Object State -ne 'Completed') | Should -BeNullOrEmpty -Because "every writer must finish within $doneLimitSeconds seconds of the start signal"
+            $times = @($jobs | Receive-Job -Keep | Where-Object { $_.PSObject.Properties['Begin'] })
+        }
+        finally {
+            $go.Set()
+            # The two signals are not disposed: a job that a forced removal
+            # did not stop at once may still touch them.
+            $jobs | Remove-Job -Force -ErrorAction SilentlyContinue
+        }
+        # The writers really overlapped: more than one write began before the
+        # first write ended. A run that wrote one after the other would pass
+        # the record check with the old write too.
+        $times.Count | Should -Be $workers
+        $firstEnd = ($times.End | Measure-Object -Minimum).Minimum
+        @($times | Where-Object { $_.Begin -lt $firstEnd }).Count | Should -BeGreaterOrEqual 2
+        $claim = Get-Content $script:claimFile -Raw | ConvertFrom-Json
+        @($claim.associatedVmIds | Sort-Object) | Should -Be @(1..$workers | ForEach-Object { "/vm/m$_" } | Sort-Object)
+        $claim.reservation.consumedInstances | Should -Be $workers
+    }
+    It 'a clash that does not clear leaves the record, says so, and does not stop the move' {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
+            Mock Write-VmfClaimIfVersion { throw '409: Somebody changed the plan at the same time, so the product did not save this change.' }
+            { Add-VmfClaimAssociation -RunPath $rp -ClaimRelPath 'capacity/w1.json' -VmId '/vm/a' } | Should -Not -Throw
+            Should -Invoke Write-VmfClaimIfVersion -Times $script:VmfClaimWriteAttempts -Exactly
+            $warn = @(Read-VmfEvents -RunPath $rp -Step 'odcr' | Where-Object { $_.outcome -eq 'warn' -and $_.vmId -eq '/vm/a' })
+            $warn.Count | Should -Be 1
+            $warn[0].detail | Should -Match 'quota record'
+        }
+        $claim = Get-Content $script:claimFile -Raw | ConvertFrom-Json
+        @($claim.PSObject.Properties['associatedVmIds'] ? $claim.associatedVmIds : @()).Count | Should -Be 0
+    }
+
+    It 'a put-back whose record clashes at every attempt says so, and does not stop' {
+        Set-Content -Path $script:claimFile -Value ((Get-Content $script:claimFile -Raw | ConvertFrom-Json |
+            Add-Member -NotePropertyName associatedVmIds -NotePropertyValue @('/vm/a') -PassThru) | ConvertTo-Json -Depth 12)
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
+            Mock Write-VmfClaimIfVersion { throw '409: The product is saving another change to the plan. Try again in a moment.' }
+            { Remove-VmfClaimAssociation -RunPath $rp -VmId '/vm/a' } | Should -Not -Throw
+            Should -Invoke Write-VmfClaimIfVersion -Times $script:VmfClaimWriteAttempts -Exactly
+            $warn = @(Read-VmfEvents -RunPath $rp -Step 'odcr' | Where-Object { $_.outcome -eq 'warn' -and $_.vmId -eq '/vm/a' })
+            $warn.Count | Should -Be 1
+            $warn[0].detail | Should -Match 'still names it'
+            $warn[0].detail | Should -Match '1 too high'
+        }
+        @((Get-Content $script:claimFile -Raw | ConvertFrom-Json).associatedVmIds) | Should -Be @('/vm/a')
+    }
+    It 'a store error that is not a clash still throws' {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
+            Mock Write-VmfClaimIfVersion { throw "Store write 'capacity/w1.json' failed: HTTP 500" }
+            { Add-VmfClaimAssociation -RunPath $rp -ClaimRelPath 'capacity/w1.json' -VmId '/vm/a' } | Should -Throw '*HTTP 500*'
+            Should -Invoke Write-VmfClaimIfVersion -Times 1 -Exactly
+        }
+    }
+}
+
+Describe 'RESERVATION-JOIN-RACE-1: Release reads the machines from Azure, and one refusal does not stop the others' {
+    BeforeEach {
+        $script:runPath = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-rel-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
+            Initialize-VmfRun -RunPath $rp -RunId 'rel-test' | Out-Null
+        }
+        $script:sub = '00000000-0000-0000-0000-000000000000'
+        $script:vm1 = '/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm1'
+        $script:vm2 = '/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm2'
+        $script:newReserved = {
+            param($Name, $Group, $Size, $Vms)
+            NewOdcrClaim -RunPath $script:runPath -Name $Name -State 'RESERVED' -Extra @{
+                size = $Size
+                reservation = @{ groupId = "/subscriptions/$($script:sub)/resourceGroups/rg-app/providers/Microsoft.Compute/capacityReservationGroups/$Group"
+                                 reservationId = "/subscriptions/$($script:sub)/resourceGroups/rg-app/providers/Microsoft.Compute/capacityReservationGroups/$Group/capacityReservations/r1"
+                                 createdUtc = 'x'; releasedUtc = $null; consumedInstances = @($Vms).Count }
+                associatedVmIds = @($Vms)
+            } | Out-Null
+        }
+        $script:calls = [System.Collections.Generic.List[string]]::new()
+        Mock -ModuleName VmMigrationFactory Use-VmfSubscriptionContext { 'previous-context' }
+        Mock -ModuleName VmMigrationFactory Restore-VmfSubscriptionContext { }
+        Mock -ModuleName VmMigrationFactory Set-VmfCapacityReservationQuantity { $script:calls.Add("quantity:$GroupName") }
+        Mock -ModuleName VmMigrationFactory Set-VmfVmCapacityReservationGroup { $script:calls.Add("disassociate:$Name") }
+        Mock -ModuleName VmMigrationFactory Remove-VmfCapacityReservation { $script:calls.Add("delete:$GroupName") }
+    }
+    AfterEach { if (Test-Path $script:runPath) { Remove-Item $script:runPath -Recurse -Force } }
+
+    It 'takes out of the group a machine Azure shows on the reservation that the record does not name' {
+        & $script:newReserved 'c1' 'g1' 'Standard_D2s_v6' @($script:vm1)
+        # Azure gives the ids in its own letter case. vm3 is in the same group,
+        # on the reservation of another size: it is left for that one.
+        $script:vm3 = '/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm3'
+        Mock -ModuleName VmMigrationFactory Get-VmfCapacityReservationGroupVmIds {
+            $script:calls.Add("list:$(($GroupId -split '/')[-1])")
+            @($script:vm1.ToUpperInvariant(), $script:vm2, $script:vm3)
+        }
+        Mock -ModuleName VmMigrationFactory Get-VmfVmSizeByArm {
+            if ($VmId -like '*/vm3') { 'Standard_E4s_v6' } else { 'standard_d2s_v6' }
+        }
+        $r = Remove-VmfCapacityReservations -OutPath $script:runPath -Wave 'prod-1'
+        @($r.Released).Count | Should -Be 1
+        @($script:calls) | Should -Be @('quantity:g1', 'list:g1', 'disassociate:vm1', 'disassociate:vm2', 'delete:g1')
+        (Get-Content (Join-Path $script:runPath 'capacity' 'c1.json') -Raw | ConvertFrom-Json).state | Should -Be 'RELEASED'
+        $lines = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { @(Read-VmfEvents -RunPath $rp -Step 'odcr' | Where-Object { $_.outcome -eq 'warn' }) }
+        (@($lines).detail -join ' ') | Should -Match 'vm2'
+    }
+
+    It 'does not take out a machine whose size Azure does not give, and says so' {
+        & $script:newReserved 'c1' 'g1' 'Standard_D2s_v6' @($script:vm1)
+        Mock -ModuleName VmMigrationFactory Get-VmfCapacityReservationGroupVmIds { @($script:vm1, $script:vm2) }
+        Mock -ModuleName VmMigrationFactory Get-VmfVmSizeByArm { throw 'Response status code 403 (Forbidden)' }
+        $r = Remove-VmfCapacityReservations -OutPath $script:runPath -Wave 'prod-1'
+        @($r.Released).Count | Should -Be 1
+        @($script:calls) | Should -Be @('quantity:g1', 'disassociate:vm1', 'delete:g1')
+        $lines = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { @(Read-VmfEvents -RunPath $rp -Step 'odcr' | Where-Object { $_.outcome -eq 'warn' }) }
+        (@($lines).detail -join ' ') | Should -Match 'did not give the size'
+    }
+    It 'uses the record when Azure does not give the machines, and goes on' {
+        & $script:newReserved 'c1' 'g1' 'Standard_D2s_v6' @($script:vm1)
+        Mock -ModuleName VmMigrationFactory Get-VmfCapacityReservationGroupVmIds { throw 'Response status code 403 (Forbidden)' }
+        $r = Remove-VmfCapacityReservations -OutPath $script:runPath -Wave 'prod-1'
+        @($r.Released).Count | Should -Be 1
+        @($script:calls) | Should -Be @('quantity:g1', 'disassociate:vm1', 'delete:g1')
+        $lines = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { @(Read-VmfEvents -RunPath $rp -Step 'odcr' | Where-Object { $_.outcome -eq 'warn' }) }
+        (@($lines).detail -join ' ') | Should -Match '403'
+    }
+
+    It 'a reservation Azure refuses to delete does not stop the release of the next one' {
+        & $script:newReserved 'a-stuck' 'g1' 'Standard_D2s_v6' @($script:vm1)
+        & $script:newReserved 'b-next' 'g2' 'Standard_E4s_v6' @($script:vm2)
+        Mock -ModuleName VmMigrationFactory Get-VmfCapacityReservationGroupVmIds { @() }
+        Mock -ModuleName VmMigrationFactory Remove-VmfCapacityReservation {
+            $script:calls.Add("delete:$GroupName")
+            if ($GroupName -eq 'g1') { throw "Capacity reservation 'r1' still referenced by 1 VM(s) after 120s - disassociate before deleting." }
+        }
+        $thrown = $null
+        try { Remove-VmfCapacityReservations -OutPath $script:runPath -Wave 'prod-1' | Out-Null } catch { $thrown = $_.Exception }
+        $thrown | Should -Not -BeNullOrEmpty
+        $thrown.Message | Should -BeLike '*released 1 of the on-demand capacity reservations*1 on-demand capacity reservation was not released*'
+        # The close-out reads the counts from the throw. (@($null).Count is 1,
+        # so the key and the rows are asserted, not only a count.)
+        $thrown.Data.Contains('VmfReleaseOutcome') | Should -BeTrue
+        @($thrown.Data['VmfReleaseOutcome'].Released | ForEach-Object { $_.Size }) | Should -Be @('Standard_E4s_v6')
+        @($thrown.Data['VmfReleaseOutcome'].NotReleased | ForEach-Object { $_.Size }) | Should -Be @('Standard_D2s_v6')
+        # The stuck one came first, so the next one ran only because the loop went on.
+        $script:calls.IndexOf('delete:g1') | Should -BeLessThan $script:calls.IndexOf('delete:g2')
+        (Get-Content (Join-Path $script:runPath 'capacity' 'a-stuck.json') -Raw | ConvertFrom-Json).state | Should -Be 'RESERVED'
+        (Get-Content (Join-Path $script:runPath 'capacity' 'b-next.json') -Raw | ConvertFrom-Json).state | Should -Be 'RELEASED'
+        $fail = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { @(Read-VmfEvents -RunPath $rp -Step 'odcr' | Where-Object { $_.outcome -eq 'fail' }) }
+        (@($fail).detail -join ' ') | Should -Match 'still referenced'
+    }
+}

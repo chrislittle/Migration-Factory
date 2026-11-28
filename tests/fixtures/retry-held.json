@@ -44,6 +44,13 @@
       "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
         { "tsUtc": "2026-10-01T10:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" } ] },
       "held": false },
+    { "why": "RETRY-STALE-FAILURE-1: the final checks failed in an EARLIER attempt; this attempt's stop left the machine changed, so the retry goes to Checking and is held",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" },
+        { "tsUtc": "2026-11-21T09:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-21T09:20:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "ok", "reasonCode": "rollbackDisksBeforeMoveNotMade", "machineState": "changed", "powerNotPutBack": "PowerState/starting" } ] },
+      "held": true },
     { "why": "no history at all",
       "doc": { "state": "NEEDS_DECISION", "history": [] },
       "held": false },

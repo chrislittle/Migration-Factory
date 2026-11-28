@@ -93,7 +93,7 @@ Describe 'Set-VmfWavePlan refuses wave names that differ only in letter case' {
             @{ name = 'prod'; vmIds = @("$($script:sub)c") }
         )
         { Set-VmfWavePlan -RunPath $script:rp -PlanPath $script:planPath -Layout @{ waves = $waves } -Confirm:$false } |
-            Should -Throw "Wave names 'Prod' and 'prod' are different only in letter case. The engine reads them as one wave. Give each wave a different name."
+            Should -Throw "Wave names 'Prod' and 'prod' are different only in letter case. The product reads them as one wave. Give each wave a different name."
         Get-Content $script:planPath -Raw | Should -Be $script:before
     }
 

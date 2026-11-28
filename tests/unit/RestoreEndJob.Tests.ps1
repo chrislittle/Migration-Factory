@@ -107,9 +107,17 @@ BeforeAll {
     # The fake Azure: one machine and the disks of one resource group, kept as
     # state, so a resume meets what the killed job left.
     function Global:RjAzure {
-        param([switch]$NoMachine, [switch]$PutBack, [switch]$OneDisk)
+        param([switch]$NoMachine, [switch]$PutBack, [switch]$OneDisk, [switch]$SameCopy)
         $disks = @{}
         foreach ($n in 'vm1-os', 'vm1-d0', 'vm1-d1', 'added-later') { $disks[(RjDiskId $n)] = @{ name = $n; source = ''; sku = 'Premium_LRS' } }
+        # RESTORE-RESUME-SAME-COPY-1: the machine runs on disks an earlier
+        # restore made from the first copies, under the same names - so each
+        # has the resource id AND the source of the disk this restore makes.
+        if ($SameCopy) {
+            $disks[(RjDiskId 'vm1-os')].source = "$($script:sub)/Microsoft.Compute/snapshots/vm1-pristine"
+            $disks[(RjDiskId 'vm1-d0')].source = "$($script:sub)/Microsoft.Compute/snapshots/pristine-d0"
+            $disks[(RjDiskId 'vm1-d1')].source = "$($script:sub)/Microsoft.Compute/snapshots/pristine-d1"
+        }
         if ($PutBack) {
             $disks[(RjDiskId 'vm1-os-asitwas-202610010000')] = @{ name = 'vm1-os-asitwas-202610010000'; source = "$($script:sub)/Microsoft.Compute/snapshots/vm1-pristine"; sku = 'Premium_LRS' }
             $disks[(RjDiskId 'vm1-d0-d0-asitwas-202610010000')] = @{ name = 'vm1-d0-d0-asitwas-202610010000'; source = "$($script:sub)/Microsoft.Compute/snapshots/pristine-d0"; sku = 'Premium_LRS' }
@@ -131,6 +139,11 @@ BeforeAll {
             # whose delete Azure refuses, and whether it refuses to put the
             # machine's own OS disk back on it.
             refuseDelete = @(); refuseOsBack = $false
+            # RESTORE-KEEP-NAME-MIX-1: the disk names (wildcards) Azure refuses
+            # to make, and the OS disks Azure refuses to swap on.
+            refuseMake = @(); refuseSwapOnto = @()
+            # RESTORE-RESUME-SAME-COPY-1: the name of each disk Azure deleted.
+            deleted = [System.Collections.Generic.List[string]]::new()
         }
         if ($OneDisk) { $global:fa.vm.data.Remove('1'); $global:fa.vm.caching.Remove('1') }
     }
@@ -161,10 +174,11 @@ BeforeAll {
         Mock -ModuleName VmMigrationFactory Restore-VmfSubscriptionContext { }
         Mock -ModuleName VmMigrationFactory New-VmfDiskFromSnapshot {
             Global:RjKill 'make:before'
+            if (@($global:fa.refuseMake | Where-Object { $DiskName -like $_ }).Count) { throw "RequestDisallowedByPolicy: a policy refuses the disk '$DiskName'." }
             $id = Global:RjDiskId $DiskName
             $have = $global:fa.disks[$id]
             if ($have) { if ($have.source -and $have.source -ne $SnapshotId) { throw "Disk '$DiskName' exists and was made from '$($have.source)', not from '$SnapshotId'." } }
-            else { $global:fa.disks[$id] = @{ name = $DiskName; source = $SnapshotId; sku = $SkuName }; $global:fa.creates++ }
+            else { $global:fa.disks[$id] = @{ name = $DiskName; source = $SnapshotId; sku = $SkuName; made = $true }; $global:fa.creates++ }
             Global:RjKill 'make:after'
             $id
         }
@@ -186,6 +200,7 @@ BeforeAll {
             if (-not $global:fa.vm.exists -or $global:fa.vm.power -ne 'deallocated') { throw 'Azure swaps an OS disk only on a stopped machine' }
             if (-not $global:fa.disks[$DiskId]) { throw "NotFound: disk '$DiskName'" }
             if ($global:fa.refuseOsBack -and $DiskId -eq (Global:RjDiskId 'vm1-os')) { throw 'OperationNotAllowed: Azure refused the OS disk swap.' }
+            if (@($global:fa.refuseSwapOnto | Where-Object { $DiskName -like $_ }).Count) { throw "Conflict: Azure refused to swap on the disk '$DiskName'." }
             $global:fa.vm.os = $DiskId
             Global:RjKill 'swapOs:after'
         }
@@ -232,6 +247,7 @@ BeforeAll {
             if (Global:RjAttachedTo $id) { throw "Azure refuses to delete the attached disk '$DiskName'" }
             if (@($global:fa.refuseDelete | Where-Object { $DiskName -like $_ }).Count) { throw "ScopeLocked: the disk '$DiskName' is locked." }
             $global:fa.disks.Remove($id)
+            $global:fa.deleted.Add([string]$DiskName)
             Global:RjKill 'delete:after'
         }
         Mock -ModuleName VmMigrationFactory Set-VmfVmSizeAndController {
@@ -307,6 +323,10 @@ BeforeAll {
             data = @(foreach ($k in @($vm.data.Keys | Sort-Object { [int]$_ })) { $id = [string]$vm.data[$k]; "$k=$(if ($id) { & $norm $global:fa.disks[$id].name } else { 'NO DISK' })/$($vm.caching[$k])" }) -join ','
             disks = @($global:fa.disks.Values | ForEach-Object { & $norm $_.name } | Sort-Object) -join ','
             nic = [bool]$global:fa.nic
+            # RESTORE-RESUME-SAME-COPY-1: the slots (os, LUN) on a disk this
+            # test run made. A disk the machine had and a disk made again under
+            # its name have one name and one source; only this tells them apart.
+            fresh = @(@($(if ($vm.exists -and $global:fa.disks[$vm.os].made) { 'os' })) + @(foreach ($k in @($vm.data.Keys | Sort-Object { [int]$_ })) { $id = [string]$vm.data[$k]; if ($id -and $global:fa.disks[$id].made) { $k } }) | Where-Object { $_ }) -join ','
         } | ConvertTo-Json -Compress
     }
     # What the record says the restore or the rebuild did - every disk name read
@@ -356,7 +376,7 @@ BeforeAll {
     # kill point it passes.
     function Global:RjReference {
         param([hashtable]$Opt)
-        RjAzure -NoMachine:([bool]$Opt.noMachine) -PutBack:([bool]$Opt.putBack) -OneDisk:([bool]$Opt.oneDisk)
+        RjAzure -NoMachine:([bool]$Opt.noMachine) -PutBack:([bool]$Opt.putBack) -OneDisk:([bool]$Opt.oneDisk) -SameCopy:([bool]$Opt.sameCopy)
         if ($null -ne $Opt.refuseLun) { $global:fa.refuseLun = [int]$Opt.refuseLun }
         $rp = RjRun -Doc (RjDoc -Path $Opt.path -State $(if ($Opt.state) { $Opt.state } else { 'MIGRATED' }) -PutBack:([bool]$Opt.putBack) -OneDisk:([bool]$Opt.oneDisk))
         $global:fa.rp = $rp
@@ -366,7 +386,7 @@ BeforeAll {
             $points = [System.Collections.Generic.List[object]]::new()
             $count = @{}
             foreach ($s in $global:fa.sites) { $count[$s] = 1 + [int]$count[$s]; $points.Add([pscustomobject]@{ site = $s; n = $count[$s] }) }
-            [pscustomobject]@{ State = (RjState); Initial = $initial; Creates = $global:fa.creates; Points = @($points); Record = (RjRecord $rp) }
+            [pscustomobject]@{ State = (RjState); Initial = $initial; Creates = $global:fa.creates; Points = @($points); Record = (RjRecord $rp); Deleted = @($global:fa.deleted) }
         }
         finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -380,14 +400,14 @@ BeforeAll {
         $global:fa.vm = $global:fa.snap.vm; $global:fa.disks = $global:fa.snap.disks
         $global:fa.creates = $global:fa.snap.creates; $global:fa.nic = $global:fa.snap.nic
         $global:fa.dead = $false; $global:fa.killAt = $null; $global:fa.snap = $null
-        $global:fa.sites.Clear(); $global:fa.reads.Clear(); $global:fa.attaches.Clear()
+        $global:fa.sites.Clear(); $global:fa.reads.Clear(); $global:fa.attaches.Clear(); $global:fa.deleted.Clear()
     }
     # RESTORE-EMPTY-LUN-1: -AfterResume runs with the run's path once the
     # resume ended (a second kill, or Finish the restore); what it returns is
     # on After.
     function Global:RjKillAndResume {
         param([hashtable]$Opt, [string]$Site, [int]$N, [scriptblock]$BeforeResume, [scriptblock]$AfterResume)
-        RjAzure -NoMachine:([bool]$Opt.noMachine) -PutBack:([bool]$Opt.putBack) -OneDisk:([bool]$Opt.oneDisk)
+        RjAzure -NoMachine:([bool]$Opt.noMachine) -PutBack:([bool]$Opt.putBack) -OneDisk:([bool]$Opt.oneDisk) -SameCopy:([bool]$Opt.sameCopy)
         if ($null -ne $Opt.refuseLun) { $global:fa.refuseLun = [int]$Opt.refuseLun }
         $rp = RjRun -Doc (RjDoc -Path $Opt.path -State $(if ($Opt.state) { $Opt.state } else { 'MIGRATED' }) -PutBack:([bool]$Opt.putBack) -OneDisk:([bool]$Opt.oneDisk))
         $global:fa.rp = $rp
@@ -403,7 +423,7 @@ BeforeAll {
             try { $null = RjAct -Rp $rp -Opt $Opt -Resume } catch { $err = $_.Exception.Message }
             $out = [pscustomobject]@{ Killed = $true; HadJob = $hadJob; State = (RjState); Creates = $global:fa.creates; Error = $err; Record = (RjRecord $rp); Events = @(RjEvents $rp)
                 StartedAfter = @($global:fa.sites | Where-Object { $_ -eq 'start:before' }).Count
-                SitesAfter = @($global:fa.sites); ReadsAfter = @($global:fa.reads); Attaches = @($global:fa.attaches); After = $null }
+                SitesAfter = @($global:fa.sites); ReadsAfter = @($global:fa.reads); Attaches = @($global:fa.attaches); Deleted = @($global:fa.deleted); After = $null }
             if ($AfterResume) { $out.After = & $AfterResume $rp }
             $out
         }
@@ -610,7 +630,12 @@ Describe 'RESTORE-END-JOB-1: the checkpoint (pure rules)' {
 }
 
 Describe 'RESTORE-END-JOB-1: a delete a stopped job may have done is asked of Azure first' {
-    It 'gone is done; the disk made under the name from the copy is never deleted; an attached disk is refused; the disk the machine had is deleted' {
+    # RESTORE-RESUME-SAME-COPY-1: the copy a disk was made from is no answer -
+    # the disk the machine had can come from the same copy (a rollback, an
+    # earlier restore). A disk not attached is deleted whatever its source; a
+    # disk attached to THIS machine (-OnMachine) is the disk the job swapped on
+    # after its own osOnTemp, and is kept.
+    It 'gone is done; a disk not attached is deleted whatever copy it came from; a disk on this machine is kept; a disk on another machine is refused' {
         $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-rjd-$([guid]::NewGuid().ToString('N').Substring(0,8))"
         try {
         InModuleScope VmMigrationFactory -Parameters @{ t = $tmp } {
@@ -619,14 +644,19 @@ Describe 'RESTORE-END-JOB-1: a delete a stopped job may have done is asked of Az
             $script:rjDel = [System.Collections.Generic.List[string]]::new()
             Mock Remove-VmfManagedDisk { $script:rjDel.Add($DiskName) }
             Mock Get-VmfManagedDiskAttachment { $script:rjDiskState }
+            $vm = '/subscriptions/0/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm1'
             $ask = { param($state) $script:rjDiskState = $state
-                Remove-VmfDiskForResume -RunPath $script:rjTmp -VmId '/subscriptions/0/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm1' -DiskId '/d/os' -ResourceGroupName 'rg' -DiskName 'os' -NotFrom '/snap/copy' }
+                Remove-VmfDiskForResume -RunPath $script:rjTmp -VmId $vm -DiskId '/d/os' -ResourceGroupName 'rg' -DiskName 'os' -OnMachine $vm }
             & $ask ([pscustomobject]@{ Exists = $false; ManagedBy = ''; SourceResourceId = '' }) | Should -BeFalse
-            & $ask ([pscustomobject]@{ Exists = $true; ManagedBy = ''; SourceResourceId = '/SNAP/COPY' }) | Should -BeFalse
+            & $ask ([pscustomobject]@{ Exists = $true; ManagedBy = $vm.ToUpper(); SourceResourceId = '/snap/copy' }) | Should -BeFalse
             { & $ask ([pscustomobject]@{ Exists = $true; ManagedBy = '/vm/other'; SourceResourceId = '' }) } | Should -Throw '*attached*'
             @($script:rjDel).Count | Should -Be 0
+            & $ask ([pscustomobject]@{ Exists = $true; ManagedBy = ''; SourceResourceId = '/SNAP/COPY' }) | Should -BeTrue -Because 'a disk made from the copy can be the disk the machine had'
             & $ask ([pscustomobject]@{ Exists = $true; ManagedBy = ''; SourceResourceId = '' }) | Should -BeTrue
-            @($script:rjDel) | Should -Be @('os')
+            @($script:rjDel) | Should -Be @('os', 'os')
+            # With no -OnMachine (the temporary disk), an attached disk is refused.
+            $script:rjDiskState = [pscustomobject]@{ Exists = $true; ManagedBy = $vm; SourceResourceId = '' }
+            { Remove-VmfDiskForResume -RunPath $script:rjTmp -VmId $vm -DiskId '/d/t' -ResourceGroupName 'rg' -DiskName 't' } | Should -Throw '*attached*'
         }
         }
         finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
@@ -652,6 +682,117 @@ Describe 'RESTORE-END-JOB-1: kill-resume at every step of Restore this machine (
         $r.Reference.State | Should -Match '"os":"vm1-os"'
         $r.Checked | Should -BeGreaterThan 20
         $r.Bad | Should -BeNullOrEmpty
+    }
+    # RESTORE-RESUME-SAME-COPY-1 (audit ROLLBACK-3): the machine runs on disks
+    # an earlier restore made from the same first copies, under the same names.
+    # Each disk it has shares the resource id AND the source of the disk this
+    # restore makes, so a resume that asks "made from the copy?" took the old
+    # disk for the restored one: it recorded a LUN as restored and deleted its
+    # temporary disk, or swapped the old OS disk back on. "fresh" names each
+    # slot on a disk this run made.
+    It 'keeping the names, on disks an earlier restore made from the same copy: every kill point ends with every disk made again from the copy, as the uninterrupted run' {
+        $r = RjEveryKill -Opt @{ kind = 'restore'; path = 'A'; from = 'pristine'; naming = 'preserve'; sameCopy = $true }
+        $r.Reference.State | Should -Match '"power":"running"'
+        $r.Reference.State | Should -Match '"fresh":"os,0,1"' -Because 'the uninterrupted run makes the OS disk and both data disks again from the copy'
+        $r.Checked | Should -BeGreaterThan 20
+        $r.Bad | Should -BeNullOrEmpty
+    }
+    It 'keeping the names, on disks from the same copy: the checkpoint names each original data disk the job deleted, before the disk under its name is made' {
+        $opt = @{ kind = 'restore'; path = 'A'; from = 'pristine'; naming = 'preserve'; sameCopy = $true }
+        RjMocks
+        $ref = RjReference -Opt $opt
+        # The deletes, in order: the original OS disk, the temporary OS disk,
+        # then each LUN's original (step 4) and its temporary disk (step 7).
+        # Killed at the first make after LUN 0's original is deleted: the disk
+        # under its name is not made yet.
+        $pts = @($ref.Points)
+        $delAt = @(for ($i = 0; $i -lt $pts.Count; $i++) { if ($pts[$i].site -eq 'delete:after') { $i } })
+        $delAt.Count | Should -Be 6 -Because 'two OS deletes, then the original and the temporary disk of each LUN'
+        $makeAt = @(for ($i = $delAt[2] + 1; $i -lt $pts.Count; $i++) { if ($pts[$i].site -eq 'make:before') { $i } })[0]
+        $r = RjKillAndResume -Opt $opt -Site 'make:before' -N $pts[$makeAt].n -BeforeResume {
+            $script:rrsJob = (RjRecord $global:fa.rp).putBackJob
+        }
+        $r.Killed | Should -BeTrue
+        @(@($script:rrsJob.dataOriginalsRemoved) | ForEach-Object { "$($_.lun)=$($_.diskId)" }) | Should -Be @("0=$(RjDiskId 'vm1-d0')")
+        $r.State | Should -Be $ref.State
+        # vm-state v52 declares it, and refuses a row with no disk id.
+        $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
+        $doc = '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"putBackJob":{"kind":"restore","operationId":"op-1","startedUtc":"2026-11-25T00:00:00Z","options":{},"stamp":"202611250000","phase":"tempRemoved","resumes":0,"dataOriginalsRemoved":ROWS}}'
+        Test-Json -Json ($doc -replace 'ROWS', ('[{"lun":0,"diskId":"' + (RjDiskId 'vm1-d0') + '"}]')) -SchemaFile $schemaFile | Should -BeTrue
+        Test-Json -Json ($doc -replace 'ROWS', '[{"lun":0}]') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse
+    }
+    It 'keeping the names, on disks from the same copy: if the checkpoint of a deleted original is lost, no kill point starts the machine on a disk from before' {
+        # Save-VmfPutBackJobStep never throws inside the stopped window: a
+        # write that fails leaves the checkpoint without the fact. The resume
+        # then treats the disk under the name as the original - it may do a
+        # step again, or keep the machine stopped, but it never starts it on
+        # a disk this run did not make.
+        $opt = @{ kind = 'restore'; path = 'A'; from = 'pristine'; naming = 'preserve'; sameCopy = $true }
+        RjMocks
+        $ref = RjReference -Opt $opt
+        $bad = [System.Collections.Generic.List[string]]::new()
+        $checked = 0
+        foreach ($p in $ref.Points) {
+            $r = RjKillAndResume -Opt $opt -Site $p.site -N $p.n -BeforeResume {
+                InModuleScope VmMigrationFactory -Parameters @{ rp = $global:fa.rp; id = $script:vmId } {
+                    param($rp, $id)
+                    $doc = Read-VmfStateDoc -RunPath $rp -VmId $id
+                    if ($doc -and $doc.PSObject.Properties['putBackJob'] -and $doc.putBackJob.PSObject.Properties['dataOriginalsRemoved']) {
+                        $doc.putBackJob.PSObject.Properties.Remove('dataOriginalsRemoved')
+                        Write-VmfStateDoc -RunPath $rp -Document $doc
+                    }
+                }
+            }
+            if (-not $r.Killed -or -not $r.HadJob) { continue }
+            $checked++
+            if ($r.State -match '"power":"running"' -and $r.State -ne $ref.State) { $bad.Add("killed at $($p.site) #$($p.n): started on $($r.State)") }
+        }
+        $checked | Should -BeGreaterThan 20
+        $bad | Should -BeNullOrEmpty
+    }
+    # RESTORE-RESUME-SAME-COPY-1 (fix round): 1.0.0 and 1.1.0 wrote vm-state
+    # v51, so an installation updated with azd up can hold a restore that keeps
+    # the names, in flight, on a v51 record with no dataOriginalsRemoved. The
+    # new code reads it, and the checkpoint names no original: at each kill
+    # point the resume ends where the uninterrupted run ends (it treats the disk
+    # under the name as the original, deletes it while it is not attached, and
+    # makes it again); measured: every kill point, none stopped. It never starts the machine on a disk this run did not make,
+    # and never deletes a disk the uninterrupted run does not delete.
+    It 'a v51 record from 1.0.0 or 1.1.0 with a keep-names restore in flight: every kill point ends as the uninterrupted run, never on a disk from before, and deletes only what the uninterrupted run deletes' {
+        $opt = @{ kind = 'restore'; path = 'A'; from = 'pristine'; naming = 'preserve'; sameCopy = $true }
+        RjMocks
+        $ref = RjReference -Opt $opt
+        $norm = { param($s) ([string]$s) -replace '\d{12}', 'STAMP' }
+        $refDeleted = @($ref.Deleted | ForEach-Object { & $norm $_ })
+        $bad = [System.Collections.Generic.List[string]]::new()
+        $asRef = 0; $stopped = 0; $checked = 0
+        foreach ($p in $ref.Points) {
+            $r = RjKillAndResume -Opt $opt -Site $p.site -N $p.n -BeforeResume {
+                # What a store of 1.0.0 or 1.1.0 holds: v51, no dataOriginalsRemoved.
+                $file = Get-ChildItem (Join-Path $global:fa.rp 'state') -Filter '*.json' | Select-Object -First 1
+                $raw = Get-Content $file.FullName -Raw | ConvertFrom-Json
+                $raw.schemaVersion = 51
+                if ($raw.PSObject.Properties['putBackJob'] -and $raw.putBackJob.PSObject.Properties['dataOriginalsRemoved']) { $raw.putBackJob.PSObject.Properties.Remove('dataOriginalsRemoved') }
+                $raw | ConvertTo-Json -Depth 30 | Set-Content $file.FullName
+            }
+            if (-not $r.Killed -or -not $r.HadJob) { continue }
+            $checked++
+            $where = "killed at $($p.site) #$($p.n)"
+            if ($r.State -eq $ref.State) { $asRef++ }
+            elseif ($r.State -match '"power":"deallocated"') { $stopped++ }
+            else { $bad.Add("${where}: ended neither as the uninterrupted run nor stopped: $($r.State)") }
+            foreach ($d in @($r.Deleted)) { if ((& $norm $d) -notin $refDeleted) { $bad.Add("${where}: deleted '$d', which the uninterrupted run does not delete") } }
+            if ($r.Record.schemaVersion -ne 52) { $bad.Add("${where}: the record is still v$($r.Record.schemaVersion) after the resume wrote it") }
+        }
+        $checked | Should -BeGreaterThan 20
+        $bad | Should -BeNullOrEmpty
+        ($asRef + $stopped) | Should -Be $checked
+        $asRef | Should -BeGreaterThan 0
+        # Review 2026-11-25: every kill point measured ends as the uninterrupted
+        # run (49 of 49). The "stopped" branch accepted any deallocated state
+        # without checking the record, so a change that stopped a kill point on a
+        # disk from before would still pass: pin that none ends stopped.
+        $stopped | Should -Be 0
     }
     # REBUILD-REMOVE-RECOVER-1: removed with the restore that rebuilds and Rebuild this machine; no restore rebuilds, and an old job of either is not resumed (RebuildRemoveRecover.Tests.ps1).
     # REBUILD-REMOVE-RECOVER-1: removed with the restore that rebuilds and Rebuild this machine; no restore rebuilds, and an old job of either is not resumed (RebuildRemoveRecover.Tests.ps1).
@@ -854,7 +995,7 @@ Describe 'RESTORE-END-JOB-1: kill-resume at every step of Restore this machine (
             $doc = RjRecord $rp
             $doc.restore.restoredUtc | Should -Not -BeNullOrEmpty
             $doc.PSObject.Properties['putBackJob'] | Should -BeNullOrEmpty
-            $doc.schemaVersion | Should -Be 51
+            $doc.schemaVersion | Should -Be 52
         }
         finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -1497,15 +1638,15 @@ Describe 'FINISH-NO-RESTORE-RECORD-1: which restore record is the one of the res
     It 'vm-state v32 declares the operation on the restore record and the swap record, and who wrote the restore record with Finish; the sample validates' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $schema.properties.restore.properties.operationId | Should -Not -BeNullOrEmpty
         $schema.properties.swapPending.properties.operationId | Should -Not -BeNullOrEmpty
         @($schema.properties.restore.properties.writtenByFinish.required) | Should -Be @('by', 'utc')
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         ($sample | ConvertFrom-Json).restore.writtenByFinish.by | Should -Not -BeNullOrEmpty
         Test-Json -Json $sample -SchemaFile $schemaFile | Should -BeTrue
-        $base = { param($w) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"restore":{"operationId":"op-1"' + $w + '}}' }
+        $base = { param($w) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"restore":{"operationId":"op-1"' + $w + '}}' }
         Test-Json -Json (& $base '') -SchemaFile $schemaFile | Should -BeTrue
         Test-Json -Json (& $base ',"writtenByFinish":null') -SchemaFile $schemaFile | Should -BeTrue
         Test-Json -Json (& $base ',"writtenByFinish":{"by":"lead@example.com","utc":"2026-11-02T00:00:00Z"}') -SchemaFile $schemaFile | Should -BeTrue
@@ -1907,7 +2048,7 @@ Describe 'RESTORE-END-JOB-1: the service starts a stopped restore again' {
         $r[0].Action | Should -Be 'resumed'
         $r[0].Execution | Should -Be 'exec-resume'
         $script:svPosts.Count | Should -Be 1
-        (@($w | ForEach-Object { [string]$_ }) -join "`n") | Should -BeLike "*'resume warn' for $($script:vmId) could not be written*The engine started it again (execution exec-resume)*"
+        (@($w | ForEach-Object { [string]$_ }) -join "`n") | Should -BeLike "*'resume warn' for $($script:vmId) could not be written*The service started it again (execution exec-resume)*"
     }
     It 'STEP-LOG-6: a start that Azure refuses is counted, and the pass goes on, when its fail line cannot be written' {
         SvSeed
@@ -1963,6 +2104,39 @@ Describe 'RESTORE-END-JOB-1: the service starts a stopped restore again' {
         $script:svRunning = @('restore')
         @(Invoke-VmfFacadeResumeStalledPutBacks -StorePath (Join-Path $script:svStore 'rj') -RunId 'rj').Count | Should -Be 0
         $script:svPosts.Count | Should -Be 1
+    }
+    # FINISH-GIVEUP-WORDS-1: the line that ends the row names the action the
+    # product offers. With a data disk swap left, a restore is refused
+    # (Get-VmfSwapPendingRefusal) and Finish the restore is the action.
+    It 'at the limit, with a data disk swap left on the record, the line names <Action>, not Restore this machine' -ForEach @(
+        @{ SwapKind = 'restore'; Action = 'Finish the restore' }
+        @{ SwapKind = 'rollback'; Action = 'Finish the rollback' }) {
+        $limit = InModuleScope VmMigrationFactory { $script:VmfPutBackResumeLimit }
+        SvSeed -Resumes $limit
+        InModuleScope VmMigrationFactory -Parameters @{ rp = (Join-Path $script:svStore 'rj'); id = $script:vmId; k = $SwapKind } {
+            param($rp, $id, $k)
+            Set-VmfSwapPending -RunPath $rp -VmId $id -Record (New-VmfSwapPendingRecord -Kind $k -Swaps @([ordered]@{ lun = 0; diskId = 'd'; diskName = 'vm1-data0' }) -Reason 'Azure refused the swap')
+        }
+        SvArm
+        $r = @(Invoke-VmfFacadeResumeStalledPutBacks -StorePath (Join-Path $script:svStore 'rj') -RunId 'rj')
+        $r[0].Action | Should -Be 'gaveUp'
+        $fail = @(SvEvents | Where-Object { $_.step -eq 'engine:restore' -and $_.outcome -eq 'fail' })
+        $fail.Count | Should -Be 1
+        $fail[0].detail | Should -Match "Look at the machine and its disks, then use $Action\. It swaps only the data disks that are left, then starts the machine\.$"
+        # The line starts with the action that stopped; the step it gives is the finish.
+        $fail[0].detail | Should -Not -Match 'start Restore this machine'
+        # The same action the refusal of a restore names.
+        $refusal = InModuleScope VmMigrationFactory -Parameters @{ d = (SvRecord) } { param($d) Get-VmfSwapPendingRefusal -Doc $d -VmName 'vm1' }
+        $refusal | Should -Match ([regex]::Escape("Use $Action on this machine"))
+    }
+
+    It 'at the limit, with no swap left, the line names Restore this machine' {
+        $limit = InModuleScope VmMigrationFactory { $script:VmfPutBackResumeLimit }
+        SvSeed -Resumes $limit
+        SvArm
+        $null = @(Invoke-VmfFacadeResumeStalledPutBacks -StorePath (Join-Path $script:svStore 'rj') -RunId 'rj')
+        $fail = @(SvEvents | Where-Object { $_.step -eq 'engine:restore' -and $_.outcome -eq 'fail' })
+        $fail[0].detail | Should -Match 'Look at the machine and its disks, then start Restore this machine\.$'
     }
     It 'at the limit the service stops trying: the row ends on the engine''s fail line with the operation id, and the record stays, marked gaveUp' {
         $limit = InModuleScope VmMigrationFactory { $script:VmfPutBackResumeLimit }
@@ -2098,8 +2272,8 @@ Describe 'RESTORE-END-JOB-1: the engine and the contract' {
     It 'vm-state v27 declares putBackJob, and the sample holds one that validates' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         @($schema.properties.putBackJob.properties.phase.enum) | Should -Be (InModuleScope VmMigrationFactory { $script:VmfPutBackJobPhases })
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         ($sample | ConvertFrom-Json).putBackJob.operationId | Should -Not -BeNullOrEmpty
@@ -2331,7 +2505,7 @@ Describe 'RESTORE-ORIGINAL-DELETE-RESTART-1: Azure refuses the delete of the ori
     BeforeAll {
         $script:rokWords = "The restore did not happen: Azure refused to delete the OS disk 'vm1-os': ScopeLocked: the disk 'vm1-os' is locked. The machine has its OS disk 'vm1-os' and its data disks again, as before the restore."
         # The machine as it was before the restore, with the disks in Azure.
-        $script:rokAsBefore = '{"exists":true,"size":"Standard_D2ds_v6","controller":"NVMe","power":"running","os":"vm1-os","data":"0=vm1-d0/ReadWrite,1=vm1-d1/None,5=added-later/None","disks":"added-later,vm1-d0,vm1-d1,vm1-os","nic":true}'
+        $script:rokAsBefore = '{"exists":true,"size":"Standard_D2ds_v6","controller":"NVMe","power":"running","os":"vm1-os","data":"0=vm1-d0/ReadWrite,1=vm1-d1/None,5=added-later/None","disks":"added-later,vm1-d0,vm1-d1,vm1-os","nic":true,"fresh":""}' # RESTORE-RESUME-SAME-COPY-1: and no slot on a disk this run made
         # One run of the restore, with the deletes Azure refuses. Returns where
         # it ended, what it said, and every kill point it passed.
         function Global:RokRun {
@@ -2523,8 +2697,8 @@ Describe 'RESTORE-ORIGINAL-DELETE-RESTART-1: Azure refuses the delete of the ori
     It 'vm-state v43 declares originalKept and the steps of the way back; the checkpoint the way back writes validates; the migration note says it' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $kept = $schema.properties.putBackJob.properties.originalKept
         @($kept.required) | Should -Be @('why')
         $kept.additionalProperties | Should -BeFalse
@@ -2534,9 +2708,438 @@ Describe 'RESTORE-ORIGINAL-DELETE-RESTART-1: Azure refuses the delete of the ori
         $part = [ordered]@{ '$schema' = 'https://json-schema.org/draft/2020-12/schema' }
         foreach ($p in $schema.properties.putBackJob.PSObject.Properties) { $part[$p.Name] = $p.Value }
         Test-Json -Json ($r.Record.putBackJob | ConvertTo-Json -Depth 24) -Schema ($part | ConvertTo-Json -Depth 30) | Should -BeTrue
-        $r.Record.schemaVersion | Should -Be 51
+        $r.Record.schemaVersion | Should -Be 52
         $notes = Get-Content (Join-Path $script:repoRoot 'docs' 'schema-migrations.md') -Raw
         $notes | Should -Match '## vm-state v42 -> v43 \(2026-11-12, RESTORE-ORIGINAL-DELETE-RESTART-1\)'
         $notes | Should -Match 'originalKept'
+    }
+}
+
+# RESTORE-KEEP-NAME-MIX-1 (CODE-AUDIT-1 finding ROLLBACK-2): keeping the names,
+# the restore deletes the original OS disk, then makes the OS disk under the old
+# name from the copy and swaps it on. Azure refused either, and the catch of the
+# stopped window started the machine on the temporary OS disk - the moment of
+# the copy - with every data disk of now, with no record. The original OS disk
+# is gone, so the way back of RESTORE-ORIGINAL-DELETE-RESTART-1 cannot run. Now
+# the machine stays STOPPED, the words say which disk is on which copy and what
+# to do, the record says changed, and the checkpoint keeps the safety copies.
+Describe 'RESTORE-KEEP-NAME-MIX-1: keeping the names, Azure refuses the OS disk under the old name after the original is deleted' {
+    BeforeEach { Mock -ModuleName VmMigrationFactory Write-Warning { } }
+    AfterEach { Remove-Variable fa -Scope Global -ErrorAction SilentlyContinue }
+    BeforeAll {
+        $script:knOpt = @{ kind = 'restore'; from = 'prepared'; naming = 'preserve' }
+        $script:knHead = "The restore did not finish, and the machine is left stopped. The restore deleted the OS disk 'vm1-os' to free its name. Then "
+        $script:knTail = "The machine has the OS disk 'vm1-os-rtmp-STAMP', which the restore made from the safety copy. The data disks are not restored: they are the disks the machine had before the restore. The product does not start the machine, because its OS disk and its data disks are from two different moments. Select Restore this machine again, choose the same safety copy, and select Yes for Keep its current managed disks."
+        $script:knMakeWords = $script:knHead + "Azure refused to make the OS disk 'vm1-os' from the safety copy: RequestDisallowedByPolicy: a policy refuses the disk 'vm1-os'. " + $script:knTail +
+            " The disks made from the safety copy that are not on the machine are kept: 'vm1-d0-d0-rtmp-STAMP', 'vm1-d1-d1-rtmp-STAMP'."
+        $script:knSwapWords = $script:knHead + "Azure refused to swap on the OS disk 'vm1-os' that the restore made from the safety copy: Conflict: Azure refused to swap on the disk 'vm1-os'. " + $script:knTail +
+            " The disks made from the safety copy that are not on the machine are kept: 'vm1-os', 'vm1-d0-d0-rtmp-STAMP', 'vm1-d1-d1-rtmp-STAMP'."
+        # The machine stopped on the temporary OS disk, with the data disks of now.
+        $script:knStopped = '"power":"deallocated","os":"vm1-os-rtmp-STAMP","data":"0=vm1-d0/ReadWrite,1=vm1-d1/None,5=added-later/None"'
+        function Global:KnNorm([string]$s) { $s -replace '\d{12}', 'STAMP' }
+        # A fake Azure and a run, with the refusal: make (the disk under the
+        # old name) or swap (onto it). -NoData: a machine with no data disk.
+        function Global:KnSetup {
+            param([string]$Refuse, [switch]$NoData)
+            RjAzure
+            if ($Refuse -eq 'make') { $global:fa.refuseMake = @('vm1-os') }
+            if ($Refuse -eq 'swap') { $global:fa.refuseSwapOnto = @('vm1-os') }
+            $doc = RjDoc -Path 'A'
+            if ($NoData) {
+                $global:fa.vm.data = @{}; $global:fa.vm.caching = @{}
+                $doc.captured.vmConfig.dataDisks = @(); $doc.safety.dataCopies = @(); $doc.safety.pristineDataCopies = @()
+            }
+            $rp = RjRun -Doc $doc
+            $global:fa.rp = $rp
+            $rp
+        }
+        function Global:KnOut([string]$Rp, $Err) {
+            $rec = RjRecord $Rp
+            [pscustomobject]@{ State = (RjState); Error = $Err; Sites = @($global:fa.sites); Record = $rec; Events = @(RjEvents $Rp)
+                Holds = (InModuleScope VmMigrationFactory -Parameters @{ d = $rec } { param($d) Test-VmfPutBackJobHolds -Doc $d }) }
+        }
+        function Global:KnRun {
+            param([string]$Refuse, [switch]$NoData)
+            $rp = KnSetup -Refuse $Refuse -NoData:$NoData
+            try {
+                $err = $null
+                try { $null = RjAct -Rp $rp -Opt $script:knOpt } catch { $err = $_.Exception.Message }
+                $out = KnOut $rp $err
+                $points = [System.Collections.Generic.List[object]]::new()
+                $count = @{}
+                foreach ($s in $out.Sites) { $count[$s] = 1 + [int]$count[$s]; $points.Add([pscustomobject]@{ site = $s; n = $count[$s] }) }
+                $out | Add-Member -NotePropertyName Points -NotePropertyValue @($points)
+                $out
+            }
+            finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        # What the record must say after the stop, in words; empty when right.
+        function Global:KnRecordBad($out, [string]$Words) {
+            $bad = [System.Collections.Generic.List[string]]::new()
+            $rec = $out.Record
+            if ($rec.PSObject.Properties['restore']) { $bad.Add('a restore record was written') }
+            if (-not $rec.putBackJob.ended) { $bad.Add('the checkpoint is not marked ended') }
+            elseif ((KnNorm $rec.putBackJob.ended.why) -ne $Words) { $bad.Add("the checkpoint ended with '$($rec.putBackJob.ended.why)'") }
+            if (-not $out.Holds) { $bad.Add('the checkpoint does not keep the safety copies') }
+            $last = @($rec.history)[-1]
+            if ([string]$last.machineState -ne 'changed' -or [string]$last.outcome -ne 'fail' -or (KnNorm $last.detail) -ne $Words) { $bad.Add("the last stop on the record is $($last.outcome)/$($last.machineState): $($last.detail)") }
+            if ([string]$last.PSObject.Properties['powerNotPutBack'] -and $last.powerNotPutBack) { $bad.Add('the record names a power state owed, which would start the machine') }
+            if (@($out.Sites | Where-Object { $_ -eq 'start:before' }).Count) { $bad.Add('the machine was started') }
+            if (@($out.Sites | Where-Object { $_ -eq 'swapData:before' }).Count) { $bad.Add('a data disk was swapped') }
+            @($bad)
+        }
+    }
+    AfterAll { Remove-Item function:KnNorm, function:KnSetup, function:KnOut, function:KnRun, function:KnRecordBad -ErrorAction SilentlyContinue }
+
+    It 'Azure refuses to make the OS disk under the old name: the machine stays STOPPED on the temporary OS disk, the words say which disk is on which copy, the record says changed, and the copies are kept' {
+        RjMocks
+        $r = KnRun -Refuse 'make'
+        KnNorm $r.Error | Should -Be $script:knMakeWords
+        $r.State | Should -Match ([regex]::Escape($script:knStopped))
+        $r.State | Should -Match '"disks":"added-later,vm1-d0,vm1-d0-d0-rtmp-STAMP,vm1-d1,vm1-d1-d1-rtmp-STAMP,vm1-os-rtmp-STAMP"' -Because 'the original OS disk is deleted, and every disk made from the copy is kept'
+        KnRecordBad $r $script:knMakeWords | Should -BeNullOrEmpty
+        $r.Record.putBackJob.held.operationId | Should -Be 'op-1'
+        $fail = @($r.Events | Where-Object { $_.step -eq 'restore' -and $_.outcome -eq 'fail' })
+        $fail | Should -HaveCount 1
+        KnNorm $fail[0].detail | Should -Be $script:knMakeWords
+        # MADE-DISK-RECORD-1: the temporary OS disk is the machine's own now, so
+        # no cleanup lists it; the temporary data disks are not on the machine.
+        $os = @($r.Record.restoreDisks | Where-Object { [string]$_.diskName -like 'vm1-os-rtmp-*' })
+        $os | Should -HaveCount 1
+        [string]$os[0].usedUtc | Should -Not -BeNullOrEmpty
+        @($r.Record.restoreDisks | Where-Object { [string]$_.diskName -like 'vm1-d*-rtmp-*' -and ($_.usedUtc -or $_.deletedUtc) }) | Should -BeNullOrEmpty
+    }
+
+    It 'Azure refuses the swap onto the OS disk under the old name: the machine stays STOPPED on the temporary OS disk, and the disk under the old name is named as kept' {
+        RjMocks
+        $r = KnRun -Refuse 'swap'
+        KnNorm $r.Error | Should -Be $script:knSwapWords
+        $r.State | Should -Match ([regex]::Escape($script:knStopped))
+        $r.State | Should -Match '"disks":"added-later,vm1-d0,vm1-d0-d0-rtmp-STAMP,vm1-d1,vm1-d1-d1-rtmp-STAMP,vm1-os,vm1-os-rtmp-STAMP"'
+        KnRecordBad $r $script:knSwapWords | Should -BeNullOrEmpty
+        $final = @($r.Record.restoreDisks | Where-Object { [string]$_.diskName -eq 'vm1-os' })
+        $final | Should -HaveCount 1 -Because 'the disk under the old name is on the record of the disks made from the copy'
+        [string]$final[0].usedUtc | Should -BeNullOrEmpty
+    }
+
+    It 'the read of the OS disk fails after the refusal: the words say it was not read and name the disk the machine had, and the machine stays STOPPED' {
+        RjMocks
+        $script:knReads = 0
+        Mock -ModuleName VmMigrationFactory Get-VmfOsDiskInfo {
+            $script:knReads++
+            # The first read is the one the restore makes before it changes
+            # anything; the read after the refusal fails.
+            if ($script:knReads -gt 1) { throw 'NotFound: Azure did not answer the read' }
+            $d = $global:fa.disks[$global:fa.vm.os]
+            [pscustomobject]@{ name = $d.name; id = $global:fa.vm.os; resourceGroup = 'rg-app'; location = 'centralus'; skuName = 'Premium_LRS'; sizeGB = 128; controller = $global:fa.vm.controller }
+        }
+        $r = KnRun -Refuse 'make'
+        KnNorm $r.Error | Should -BeLike "*Azure refused to make the OS disk 'vm1-os' from the safety copy: RequestDisallowedByPolicy: a policy refuses the disk 'vm1-os'. The product could not read which OS disk the machine has: NotFound: Azure did not answer the read. Before the failed step, the machine had the OS disk 'vm1-os-rtmp-STAMP', which the restore made from the safety copy. The data disks are not restored*"
+        $r.State | Should -Match ([regex]::Escape($script:knStopped))
+        @($r.Sites | Where-Object { $_ -eq 'start:before' }) | Should -BeNullOrEmpty
+    }
+
+    It 'a lost hold of the machine while the disk under the old name is made changes nothing more and writes no stop' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory New-VmfDiskFromSnapshot {
+            if ($DiskName -eq 'vm1-os') { throw 'Lease lost: abandon this VM.' }
+            $id = Global:RjDiskId $DiskName
+            if (-not $global:fa.disks[$id]) { $global:fa.disks[$id] = @{ name = $DiskName; source = $SnapshotId; sku = $SkuName }; $global:fa.creates++ }
+            $id
+        }
+        $r = KnRun
+        $r.Error | Should -BeLike '*abandon this VM*'
+        @($r.Sites | Where-Object { $_ -eq 'start:before' }) | Should -BeNullOrEmpty
+        @($r.Record.history | Where-Object { [string]$_.machineState -eq 'changed' }) | Should -BeNullOrEmpty -Because 'another job holds the machine'
+    }
+
+    It 'every kill point of <Refuse> resumes to the same stopped machine, the same words and the same record, and never starts it (rule 4)' -ForEach @(
+        @{ Refuse = 'make' }, @{ Refuse = 'swap' }
+    ) {
+        RjMocks
+        $words = if ($Refuse -eq 'make') { $script:knMakeWords } else { $script:knSwapWords }
+        $ref = KnRun -Refuse $Refuse
+        KnNorm $ref.Error | Should -Be $words
+        $bad = [System.Collections.Generic.List[string]]::new()
+        $checked = 0
+        $initial = $null
+        foreach ($pt in $ref.Points) {
+            $rp = KnSetup -Refuse $Refuse
+            if (-not $initial) { $initial = RjState }
+            $global:fa.killAt = @{ site = $pt.site; n = $pt.n }
+            $where = "killed at $($pt.site) #$($pt.n)"
+            try {
+                try { $null = RjAct -Rp $rp -Opt $script:knOpt } catch { $null = $_ }
+                if (-not $global:fa.snap) { $bad.Add("${where}: the kill did not happen"); continue }
+                RjRevive $rp
+                $hadJob = [bool](RjRecord $rp).PSObject.Properties['putBackJob']
+                $err = $null
+                try { $null = RjAct -Rp $rp -Opt $script:knOpt -Resume } catch { $err = $_.Exception.Message }
+                $checked++
+                $out = KnOut $rp $err
+                if (-not $hadJob) {
+                    if ($out.State -ne $initial) { $bad.Add("${where}: before the checkpoint, the machine changed: $($out.State)") }
+                    continue
+                }
+                if ($out.State -ne $ref.State) { $bad.Add("${where}: ended $($out.State), not $($ref.State)") }
+                if ((KnNorm $err) -ne $words) { $bad.Add("${where}: the resume said '$err'") }
+                foreach ($b in @(KnRecordBad $out $words)) { $bad.Add("${where}: $b") }
+            }
+            finally {
+                Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item "$rp.snap" -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        $ref.Points.Count | Should -BeGreaterThan 10 -Because 'the run passes every step up to the refusal'
+        $checked | Should -Be $ref.Points.Count -Because 'every kill point is resumed'
+        $bad | Should -BeNullOrEmpty
+    }
+
+    It 'the action the words name works: Restore this machine with new names, from the same copy, puts every disk on the copy, starts the machine, and ends the hold' {
+        RjMocks
+        $rp = KnSetup -Refuse 'make'
+        try {
+            { RjAct -Rp $rp -Opt $script:knOpt } | Should -Throw
+            $global:fa.sites.Clear()
+            $null = RjAct -Rp $rp -Opt @{ kind = 'restore'; from = 'prepared'; naming = 'new' }
+            $vm = $global:fa.vm
+            $vm.power | Should -Be 'running'
+            $global:fa.disks[$vm.os].source | Should -Be "$($script:sub)/Microsoft.Compute/snapshots/vm1-prepared"
+            $global:fa.disks[$vm.data['0']].source | Should -Be "$($script:sub)/Microsoft.Compute/snapshots/prepared-d0"
+            $global:fa.disks[$vm.data['1']].source | Should -Be "$($script:sub)/Microsoft.Compute/snapshots/prepared-d1"
+            $rec = RjRecord $rp
+            $rec.restore.fromCopy | Should -Be 'prepared'
+            $rec.PSObject.Properties['putBackJob'] | Should -BeNullOrEmpty -Because 'the restore that finished removes the checkpoint, and with it the hold'
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'a machine with no data disk to put back: every disk the restore puts back is from the copy, so the machine starts on the OS disk made from it' {
+        RjMocks
+        $r = KnRun -Refuse 'make' -NoData
+        $r.State | Should -Match '"power":"running","os":"vm1-os-rtmp-STAMP","data":""'
+        $r.Error | Should -BeLike 'The restore did not complete: *'
+        @($r.Record.history | Where-Object { [string]$_.machineState -eq 'changed' }) | Should -BeNullOrEmpty
+    }
+
+    It 'the checkpoint with the hold validates against the vm-state schema' {
+        RjMocks
+        $r = KnRun -Refuse 'make'
+        $schema = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
+        $part = [ordered]@{ '$schema' = 'https://json-schema.org/draft/2020-12/schema' }
+        foreach ($p in $schema.properties.putBackJob.PSObject.Properties) { $part[$p.Name] = $p.Value }
+        Test-Json -Json ($r.Record.putBackJob | ConvertTo-Json -Depth 24) -Schema ($part | ConvertTo-Json -Depth 30) | Should -BeTrue
+        $r.Record.putBackJob.held.operationId | Should -Be 'op-1' -Because 'the schema is asked about the mark too'
+    }
+
+    It 'the hold keeps a mark the checkpoint already carries (RESUME-GIVEUP-KEEP-1), and an ordinary failure writes none' {
+        $res = InModuleScope VmMigrationFactory -Parameters @{ id = $script:vmId } {
+            param($id)
+            $rp = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-kn-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+            try {
+                Initialize-VmfRun -RunPath $rp -RunId 'kn' | Out-Null
+                New-VmfStateDoc -RunPath $rp -RunId 'kn' -VmId $id -Wave 'w1' | Out-Null
+                $out = @{}
+                foreach ($case in 'carried', 'own', 'plain') {
+                    $doc = Read-VmfStateDoc -RunPath $rp -VmId $id
+                    $job = [pscustomobject]@{ kind = 'restore'; operationId = 'op-2'; phase = 'originalRemoved' }
+                    if ($case -eq 'carried') { $job | Add-Member -NotePropertyName held -NotePropertyValue ([pscustomobject]@{ operationId = 'op-1'; sinceUtc = '2026-11-01T00:00:00Z'; why = 'gave up' }) }
+                    $doc | Add-Member -NotePropertyName putBackJob -NotePropertyValue $job -Force
+                    Write-VmfStateDoc -RunPath $rp -Document $doc
+                    Close-VmfPutBackJob -Token ([pscustomobject]@{ RunPath = $rp; VmId = $id; Job = $job }) -Why 'stopped' -Hold:($case -ne 'plain')
+                    $out[$case] = (Read-VmfStateDoc -RunPath $rp -VmId $id).putBackJob
+                }
+                $out
+            }
+            finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        $res.carried.held.operationId | Should -Be 'op-1'
+        $res.carried.held.why | Should -Be 'gave up'
+        $res.own.held.operationId | Should -Be 'op-2'
+        $res.own.held.why | Should -Be 'stopped'
+        $res.plain.PSObject.Properties['held'] | Should -BeNullOrEmpty
+        $res.plain.ended.why | Should -Be 'stopped'
+    }
+
+    # Review round 1 of RESTORE-KEEP-NAME-MIX-1.
+    It 'the read-back refuses the disk under the old name: the words say the product did not use it, and name it as kept' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory Get-VmfManagedDiskFacts {
+            $type = if ($DiskId -like '*/disks/vm1-os') { 'EncryptionAtRestWithCustomerKey' } else { 'EncryptionAtRestWithPlatformKey' }
+            [pscustomobject]@{ purchasePlan = $null; encryptionType = $type; diskEncryptionSetId = $null }
+        }
+        $r = KnRun
+        KnNorm $r.Error | Should -BeLike ($script:knHead + "The product did not use the OS disk 'vm1-os' that it made from the safety copy: Azure made the disk 'vm1-os', but *")
+        $r.Error | Should -Not -BeLike '*Azure refused to make*'
+        KnNorm $r.Error | Should -BeLike "* are kept: 'vm1-os', 'vm1-d0-d0-rtmp-STAMP', 'vm1-d1-d1-rtmp-STAMP'."
+        $r.State | Should -Match ([regex]::Escape($script:knStopped))
+        @($r.Sites | Where-Object { $_ -eq 'start:before' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Azure refuses the NVMe disk controller on the disk under the old name: the words say so, and the machine stays STOPPED' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory Set-VmfOsDiskControllerTypes { if ($DiskName -eq 'vm1-os') { throw 'OperationNotAllowed: the controller types cannot be set.' } }
+        $r = KnRun
+        KnNorm $r.Error | Should -BeLike ($script:knHead + "Azure refused to allow the NVMe disk controller on the OS disk 'vm1-os' that the restore made from the safety copy: OperationNotAllowed: the controller types cannot be set. The machine has the OS disk 'vm1-os-rtmp-STAMP'*")
+        $r.State | Should -Match ([regex]::Escape($script:knStopped))
+        @($r.Sites | Where-Object { $_ -eq 'start:before' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Azure reports the swap failed and the machine has the disk under the old name: the words name that disk, it is marked used, and the temporary OS disk is named as kept' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory Set-VmfVmOsDisk {
+            Global:RjKill 'swapOs:before'
+            if ($global:fa.vm.power -ne 'deallocated') { throw 'Azure swaps an OS disk only on a stopped machine' }
+            $global:fa.vm.os = $DiskId
+            if ($DiskName -eq 'vm1-os') { throw 'InternalServerError: the operation timed out.' }
+        }
+        $r = KnRun
+        KnNorm $r.Error | Should -BeLike "*The machine has the OS disk 'vm1-os', which the restore made from the safety copy.*"
+        KnNorm $r.Error | Should -BeLike "* are kept: 'vm1-os-rtmp-STAMP', 'vm1-d0-d0-rtmp-STAMP', 'vm1-d1-d1-rtmp-STAMP'."
+        $r.State | Should -Match '"power":"deallocated","os":"vm1-os","data":"0=vm1-d0/ReadWrite'
+        $final = @($r.Record.restoreDisks | Where-Object { [string]$_.diskName -eq 'vm1-os' })
+        [string]$final[0].usedUtc | Should -Not -BeNullOrEmpty
+        $temp = @($r.Record.restoreDisks | Where-Object { [string]$_.diskName -like 'vm1-os-rtmp-*' })
+        [string]$temp[0].usedUtc | Should -BeNullOrEmpty
+    }
+
+    It 'the restore that mends it fails at its OS disk swap: the machine is never started on disks from two moments, and the hold stays' {
+        RjMocks
+        $rp = KnSetup -Refuse 'make'
+        try {
+            { RjAct -Rp $rp -Opt $script:knOpt } | Should -Throw
+            Mock -ModuleName VmMigrationFactory Set-VmfVmOsDisk {
+                Global:RjKill 'swapOs:before'
+                if ($DiskName -like '*-restored-*') { throw 'OperationNotAllowed: Azure refused the OS disk swap.' }
+                $global:fa.vm.os = $DiskId
+            }
+            $global:fa.sites.Clear()
+            $err = $null
+            try { $null = RjAct -Rp $rp -Opt @{ kind = 'restore'; from = 'prepared'; naming = 'new' } } catch { $err = $_.Exception.Message }
+            $err | Should -BeLike 'The restore did not finish, and the machine is left stopped. An earlier restore of the machine did not finish, so its disks can be from two moments, and the product does not start it. Correct the cause, then select Restore this machine again. Restore failure: OperationNotAllowed: Azure refused the OS disk swap.*'
+            @($global:fa.sites | Where-Object { $_ -eq 'start:before' }) | Should -BeNullOrEmpty
+            RjState | Should -Match ([regex]::Escape($script:knStopped))
+            $rec = RjRecord $rp
+            $rec.putBackJob.held | Should -Not -BeNullOrEmpty
+            $rec.putBackJob.ended.why | Should -Be $err
+            (InModuleScope VmMigrationFactory -Parameters @{ d = $rec } { param($d) Test-VmfPutBackJobHolds -Doc $d }) | Should -BeTrue
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'POWER-AFTER-MOVE-1: a machine that ran before the first restore runs after the restore that mends it, and the line says which power state it returns to' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory Get-VmfPowerState { "PowerState/$($global:fa.vm.power)" }
+        $rp = KnSetup -Refuse 'make'
+        try {
+            { RjAct -Rp $rp -Opt $script:knOpt } | Should -Throw
+            $global:fa.vm.power | Should -Be 'deallocated'
+            $null = RjAct -Rp $rp -Opt @{ kind = 'restore'; from = 'prepared'; naming = 'new' }
+            $global:fa.vm.power | Should -Be 'running' -Because 'the machine ran when the first restore found it'
+            (RjRecord $rp).restore.powerAtStart | Should -Be 'PowerState/running'
+            @(RjEvents $rp | Where-Object { $_.outcome -eq 'info' -and [string]$_.detail -eq 'An earlier restore of the machine did not finish. At the end, the restore returns the machine to the power state that the earlier restore found: running.' }) | Should -HaveCount 1
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'review 2: the mend starts the machine and its agent wait fails - the machine is not said to be stopped, and it returns to the power state the first restore found' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory Get-VmfPowerState { "PowerState/$($global:fa.vm.power)" }
+        $rp = KnSetup -Refuse 'make'
+        try {
+            $global:fa.vm.power = 'deallocated'
+            { RjAct -Rp $rp -Opt $script:knOpt } | Should -Throw
+            Mock -ModuleName VmMigrationFactory Wait-VmfVmAgentReady { throw 'Timeout: the VM agent did not report ready in 600 seconds.' }
+            $global:fa.sites.Clear()
+            $err = $null
+            try { $null = RjAct -Rp $rp -Opt @{ kind = 'restore'; from = 'prepared'; naming = 'new' } } catch { $err = $_.Exception.Message }
+            $err | Should -Not -BeLike '*left stopped*'
+            $err | Should -Not -BeLike '*two moments*'
+            $err | Should -BeLike '*Timeout: the VM agent did not report ready in 600 seconds.*'
+            @($global:fa.sites | Where-Object { $_ -eq 'start:before' }).Count | Should -BeGreaterThan 0
+            $global:fa.vm.power | Should -Be 'deallocated' -Because 'the first restore found it deallocated, and the return runs after the start'
+            $vm = $global:fa.vm
+            $global:fa.disks[$vm.os].source | Should -Be "$($script:sub)/Microsoft.Compute/snapshots/vm1-prepared"
+            $global:fa.disks[$vm.data['0']].source | Should -Be "$($script:sub)/Microsoft.Compute/snapshots/prepared-d0"
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'review 3: the mend puts every disk back, and Azure takes the start but its wait times out - the recover start and the return to the power state run, with no words of two moments' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory Get-VmfPowerState { "PowerState/$($global:fa.vm.power)" }
+        $rp = KnSetup -Refuse 'make'
+        try {
+            $global:fa.vm.power = 'deallocated'
+            { RjAct -Rp $rp -Opt $script:knOpt } | Should -Throw
+            $script:knStarts = 0
+            Mock -ModuleName VmMigrationFactory Start-VmfVm {
+                Global:RjKill 'start:before'
+                $script:knStarts++
+                $global:fa.vm.power = 'running'
+                if ($script:knStarts -eq 1) { throw 'The machine did not reach PowerState/running within 360s.' }
+            }
+            $global:fa.sites.Clear()
+            $err = $null
+            try { $null = RjAct -Rp $rp -Opt @{ kind = 'restore'; from = 'prepared'; naming = 'new' } } catch { $err = $_.Exception.Message }
+            $err | Should -Not -BeLike '*two moments*'
+            $err | Should -BeLike '*did not reach PowerState/running within 360s*'
+            $script:knStarts | Should -Be 2 -Because 'the recover start runs once after the start that timed out'
+            $global:fa.vm.power | Should -Be 'deallocated' -Because 'the return to the power state the first restore found runs'
+            $global:fa.disks[$global:fa.vm.os].source | Should -Be "$($script:sub)/Microsoft.Compute/snapshots/vm1-prepared"
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'review 3: the mend puts every disk back, and Azure refuses the start - the recover start tries again, and the words say what Azure said, with no words of two moments' {
+        RjMocks
+        $rp = KnSetup -Refuse 'make'
+        try {
+            { RjAct -Rp $rp -Opt $script:knOpt } | Should -Throw
+            Mock -ModuleName VmMigrationFactory Start-VmfVm { Global:RjKill 'start:before'; throw 'AllocationFailed: no capacity.' }
+            $global:fa.sites.Clear()
+            $err = $null
+            try { $null = RjAct -Rp $rp -Opt @{ kind = 'restore'; from = 'prepared'; naming = 'new' } } catch { $err = $_.Exception.Message }
+            $err | Should -Not -BeLike '*two moments*'
+            $err | Should -BeLike 'The restore did not complete, and Azure did not start the machine.*AllocationFailed: no capacity.*'
+            @($global:fa.sites | Where-Object { $_ -eq 'start:before' }).Count | Should -Be 2
+            $global:fa.vm.power | Should -Be 'deallocated'
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'review 2: the held record gives no power state - the mend does not read the stop, says so, and the machine runs at the end' {
+        RjMocks
+        Mock -ModuleName VmMigrationFactory Get-VmfPowerState { "PowerState/$($global:fa.vm.power)" }
+        $rp = KnSetup -Refuse 'make'
+        try {
+            { RjAct -Rp $rp -Opt $script:knOpt } | Should -Throw
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $rp; id = $script:vmId } {
+                param($rp, $id)
+                $d = Read-VmfStateDoc -RunPath $rp -VmId $id
+                $d.putBackJob.PSObject.Properties.Remove('powerAtStart')
+                Write-VmfStateDoc -RunPath $rp -Document $d
+            }
+            $null = RjAct -Rp $rp -Opt @{ kind = 'restore'; from = 'prepared'; naming = 'new' }
+            $global:fa.vm.power | Should -Be 'running'
+            (RjRecord $rp).restore.powerAtStart | Should -BeNullOrEmpty
+            @(RjEvents $rp | Where-Object { $_.outcome -eq 'info' -and [string]$_.detail -eq 'An earlier restore of the machine did not finish, and its record does not give the power state that it found. The machine runs at the end of the restore. Then set the power state that you want.' }) | Should -HaveCount 1
+        }
+        finally { Remove-Item $rp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'Get-VmfPutBackHeldPower: the first reading only while the record holds the copies, and only a power state the return knows' {
+        InModuleScope VmMigrationFactory {
+            $job = { param($ended, $held, $power) $j = [pscustomobject]@{ kind = 'restore'; operationId = 'op-1'; powerAtStart = $power }
+                if ($ended) { $j | Add-Member -NotePropertyName ended -NotePropertyValue ([pscustomobject]@{ outcome = 'fail'; why = 'x' }) }
+                if ($held) { $j | Add-Member -NotePropertyName held -NotePropertyValue ([pscustomobject]@{ operationId = 'op-1' }) }
+                [pscustomobject]@{ putBackJob = $j } }
+            Get-VmfPutBackHeldPower -Doc (& $job $true $true 'PowerState/running') | Should -Be 'PowerState/running'
+            Get-VmfPutBackHeldPower -Doc (& $job $true $false 'PowerState/running') | Should -BeNullOrEmpty
+            # Review 2: a hold with no power state the return knows is unknown,
+            # never a reason to read the stop that restore left.
+            Get-VmfPutBackHeldPower -Doc (& $job $true $true 'PowerState/starting') | Should -Be 'unknown'
+            Get-VmfPutBackHeldPower -Doc (& $job $true $true $null) | Should -Be 'unknown'
+            Get-VmfPutBackHeldPower -Doc ([pscustomobject]@{ state = 'MIGRATED' }) | Should -BeNullOrEmpty
+        }
     }
 }

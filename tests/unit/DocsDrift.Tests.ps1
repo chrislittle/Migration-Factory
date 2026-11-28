@@ -187,7 +187,8 @@ Describe 'UPST-3: the pinned docs baseline is well-formed' {
 
     It 'says which of our rules to re-read when a page moves' {
         @($script:baseline.folders[0].localDerivatives).Count | Should -BeGreaterThan 2
-        @($script:baseline.folders[0].localDerivatives) -join ' ' | Should -Match 'CLAUDE\.md'
+        # CLOUD-RULES-1: the domain facts moved from CLAUDE.md to the agent skills.
+        @($script:baseline.folders[0].localDerivatives) -join ' ' | Should -Match 'agent skills with the domain facts: targets-and-sizes'
     }
 
     It 'every spec file a size page includes is listed with the pinned page that includes it' {

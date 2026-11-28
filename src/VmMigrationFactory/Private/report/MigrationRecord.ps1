@@ -475,7 +475,7 @@ function New-VmfMigrationRecord {
     param(
         [Parameter(Mandatory)][string]$RunPath,
         [Parameter(Mandatory)][ValidateSet('waveClosed', 'putBack', 'stopped', 'dailyCheck', 'downloaded', 'deleted')][string]$Reason,
-        [Parameter()][string]$GeneratedBy = 'the engine',
+        [Parameter()][string]$GeneratedBy = 'the product',
         # RECORD-DELETE-1: refuse, rather than keep, when a delete of this
         # migration has started to remove it. The download asks for this.
         [Parameter()][switch]$RefuseWhileDeleting
@@ -643,7 +643,7 @@ function Get-VmfMigrationRecordFromStore {
     param(
         [Parameter(Mandatory)][string]$RunPath,
         [Parameter(Mandatory)][ValidateSet('waveClosed', 'putBack', 'stopped', 'dailyCheck', 'downloaded', 'deleted')][string]$Reason,
-        [Parameter()][string]$GeneratedBy = 'the engine'
+        [Parameter()][string]$GeneratedBy = 'the product'
     )
     $manifest = Read-VmfStoreJson -RunPath $RunPath -RelPath 'run.json' -Depth 8
     if (-not $manifest) { throw "There is no migration at '$RunPath'." }

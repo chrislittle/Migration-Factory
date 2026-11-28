@@ -1,0 +1,110 @@
+{
+  "_comment": [
+    "RETRY-STALE-FAILURE-1. Where Try this machine again starts the machine again:",
+    "VALIDATING (Verifying only) or PRECHECK (Checking, a complete new attempt).",
+    "Verifying only is right for one case: the stop of THIS attempt is a failed",
+    "Verifying that left the machine on its new size (validationFailedAfterConversion,",
+    "machineState changed), and no restore came after that stop. An attempt starts at",
+    "the last history entry at PRECHECK. Every other case is PRECHECK, which cannot",
+    "skip a check. The rule is decided in TWO places: the engine",
+    "(Get-VmfRetryEntryState, asked by Resolve-VmfDecision) and the run page",
+    "(retryEntryState in migrations.js, which says which one the retry does and",
+    "asks it in retryHeld). Both are held to this one list:",
+    "tests/unit/StopReasons.Tests.ps1 and tests/js/retry-entry-state.test.js."
+  ],
+  "cases": [
+    { "why": "a park for a decision: its facts were never verified",
+      "doc": { "state": "NEEDS_DECISION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T10:05:00Z", "state": "NEEDS_DECISION", "outcome": "ok", "reasonCode": "driverBelowFloor", "machineState": "untouched" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a failed Verifying that rolled back: the machine is on its original size again",
+      "doc": { "state": "FAILED_ROLLED_BACK", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_ROLLED_BACK", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "restored" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "this attempt failed Verifying and left the machine on its new size: Verifying only",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T10:40:00Z", "state": "VALIDATING", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T10:45:00Z", "state": "VALIDATING", "outcome": "retry", "detail": "Attempt 1 of 3 failed: x" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" },
+        { "tsUtc": "2026-11-20T11:05:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "info" } ] },
+      "returnTo": "VALIDATING" },
+    { "why": "MOVE-1: attempt 1 failed Verifying and rolled back; attempt 2 stopped untouched with a returned stop (outcome ok): Checking, never Verifying",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_ROLLED_BACK", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "restored" },
+        { "tsUtc": "2026-11-21T09:00:00Z", "state": "PRECHECK", "outcome": "ok", "detail": "Decision resolved by operator@example.com: retry. The machine returns to Checking." },
+        { "tsUtc": "2026-11-21T09:10:00Z", "state": "GUEST_PREP", "outcome": "ok" },
+        { "tsUtc": "2026-11-21T09:20:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "ok", "reasonCode": "guestPrepBlocked", "machineState": "untouched" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "MOVE-1: attempt 2 stopped after its rollback disks were not made, with the power state owed: Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_ROLLED_BACK", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "restored" },
+        { "tsUtc": "2026-11-21T09:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-21T09:20:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "ok", "reasonCode": "rollbackDisksBeforeMoveNotMade", "machineState": "changed", "powerNotPutBack": "PowerState/deallocated" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "an earlier attempt failed Verifying on its new size; this attempt has a stop that names no reason and no machine state: unknown, so Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" },
+        { "tsUtc": "2026-11-21T09:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-21T09:20:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "detail": "The step failed." } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "Check the volumes found every volume after the failed Verifying: the machine is not as that stop left it, so Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" },
+        { "tsUtc": "2026-11-20T12:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "ok", "machineState": "restored" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a restore after the failed Verifying put the machine back: Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "restore": { "restoredUtc": "2026-11-20T12:00:00Z" }, "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a restore from before the failed Verifying does not change it: Verifying only",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "restore": { "restoredUtc": "2026-11-19T12:00:00Z" }, "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" } ] },
+      "returnTo": "VALIDATING" },
+    { "why": "a restore at the same instant as the stop is not before it: Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "restore": { "restoredUtc": "2026-11-20T11:00:00Z" }, "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a rollback after a failed Verifying that could not return the power state: rolled back, so Checking",
+      "doc": { "state": "FAILED_ROLLED_BACK", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_ROLLED_BACK", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed", "powerNotPutBack": "PowerState/deallocated" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a restore whose time cannot be read is not proof that it came first: Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "restore": { "restoredUtc": "not a time" }, "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a failed Verifying whose stop does not say the machine is changed: unknown, so Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a failed start on the new size: nothing runs to check, so Checking",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "bootFailedAfterConversion", "machineState": "changed" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "a stop that the failed Verifying is not the newest of: the newest stop decides",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [
+        { "tsUtc": "2026-11-20T10:00:00Z", "state": "PRECHECK", "outcome": "ok" },
+        { "tsUtc": "2026-11-20T11:00:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "fail", "reasonCode": "validationFailedAfterConversion", "machineState": "changed" },
+        { "tsUtc": "2026-11-20T11:30:00Z", "state": "FAILED_NEEDS_ATTENTION", "outcome": "ok", "reasonCode": "powerNotPutBack", "machineState": "changed", "powerNotPutBack": "PowerState/deallocated" } ] },
+      "returnTo": "PRECHECK" },
+    { "why": "no history at all",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION", "history": [] },
+      "returnTo": "PRECHECK" },
+    { "why": "no history field",
+      "doc": { "state": "FAILED_NEEDS_ATTENTION" },
+      "returnTo": "PRECHECK" }
+  ]
+}

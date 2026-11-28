@@ -91,17 +91,17 @@ Describe 'FINISH-EMPTY-LUN-WORDS-1: the contract (rule 1)' {
     It 'vm-state v38 declares lunHolds and oldTemporary on each row of a swap that is left (required since v48); the sample validates; another value is refused' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $item = $schema.properties.swapPending.properties.swaps.items
         @($item.properties.lunHolds.enum) | Should -Be @('had', 'none', 'notRead', 'other')
         $item.properties.oldTemporary.type | Should -Be 'boolean'
         @($item.required) | Should -Contain 'lunHolds' -Because 'every row a swap of this version leaves says it (v48)'
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
-        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 51
+        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 52
         [string](($sample | ConvertFrom-Json).swapPending.swaps[0].lunHolds) | Should -Be 'had'
         Test-Json -Json $sample -SchemaFile $schemaFile | Should -BeTrue
-        $base = { param($r) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"swapPending":{"kind":"restore","leftUtc":"2026-11-06T00:00:00Z","error":"e","swaps":[' + $r + '],"swapped":[],"kept":[]}}' }
+        $base = { param($r) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"swapPending":{"kind":"restore","leftUtc":"2026-11-06T00:00:00Z","error":"e","swaps":[' + $r + '],"swapped":[],"kept":[]}}' }
         $row = '{"lun":1,"name":"d1","diskId":"/d/x","diskName":"x","snapshotId":"/s/c"'
         foreach ($h in 'had', 'none', 'notRead', 'other') { Test-Json -Json (& $base ($row + ',"lunHolds":"' + $h + '"}')) -SchemaFile $schemaFile | Should -BeTrue }
         Test-Json -Json (& $base ($row + ',"lunHolds":null,"oldTemporary":true}')) -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse -Because 'v48: every row says what is on its LUN'

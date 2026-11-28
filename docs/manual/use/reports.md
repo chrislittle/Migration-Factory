@@ -81,11 +81,13 @@ The report has five sections:
 
 - **Results.** How many machines migrated, were restored, or stopped.
 - **Moves.** One row for each size, target and kind of change, with how many machines took it. A machine moved with the preview feature VMTempDiskResizePreview shows **In-place upgrade (Preview)**.
-- **Machines.** Each machine by wave, with its result. Open **Evidence** under a machine to see each reading before and after the move. A machine that the plan does not move shows **Not moved**, as on the Migrations page. A machine that you removed from its wave before it started is not in the report.
+- **Machines.** Each machine by wave, with its result. Open **Evidence** under a machine to see each reading before and after the move. The report groups machines without a wave under **Not in a wave**. A machine that the plan does not move shows **Not moved**, as on the Migrations page. A machine that you removed from its wave before it started is not in the report.
 - **Exceptions.** Each machine that did not migrate: the reason, who or what stopped it, when, and the next step.
 - **Sign-off.** Each approval: the plan sign-off, each wave approval, each accepted set of wave settings, and the note about machines defined in code. A row names the SQL Server machines of **Before you sign off: SQL Server and the temporary disk**, with who signed off and when.
 
-Then the follow-up. A table shows the changes to each machine that a definition in code must match. It covers the size, the disk controller, accelerated networking and new disks. Then come the on-demand capacity reservations. It also says what the scan could not read.
+Then the follow-up. A table shows the changes to each machine that a definition in code must match. It covers the size, the disk controller, accelerated networking and new disks.
+
+The report lists the on-demand capacity reservations next. **Capacity and cost** names the **Wave**, **Subscription**, and **Zone** for each row, including released on-demand capacity reservations. A record without a wave shows **Not in a wave**. Two waves on the same size keep separate rows, each with its own state. When the scan cannot read facts, **What this scan could not read** names them.
 
 The report has no engineering codes. The engineering detail is in the migration record.
 

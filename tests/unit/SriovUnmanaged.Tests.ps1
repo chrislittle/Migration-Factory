@@ -24,6 +24,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     Block-VmfAzureCalls -TestFile $PSCommandPath
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+    . (Join-Path $PSScriptRoot '_TestBash.ps1')
 
     # Microsoft's rule, as azure-vm-utils ships it (udev/10-azure-unmanaged-sriov.rules).
     $script:msRule = 'SUBSYSTEM=="net", ACTION!="remove", DRIVERS=="mana|mlx4_core|mlx5_core", ATTR{flags}=="0x?[89ABCDEF]??", ENV{AZURE_UNMANAGED_SRIOV}="1", ENV{ID_NET_MANAGED_BY}="unmanaged", ENV{NM_UNMANAGED}="1"'
@@ -435,6 +436,11 @@ Describe 'VF-UNMANAGED-CONFIG-1: the Linux script, run here with stand-ins' {
         $script:suBash = @(@(Get-Command bash -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source) +
             @(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Git' 'bin' 'bash.exe' }) |
             Where-Object { $_ -and (Test-Path $_) -and $_ -notmatch 'WindowsApps|System32' }) | Select-Object -First 1
+        # AN-TRAFFIC-VERIFY-FLAKY-1 (VF-UNMANAGED-TEST-FLAKY-1): a path goes to
+        # Git's bash as /c/<rest>, never as cygpath gives it. Under the temp
+        # folder cygpath gives /tmp/<rest>, and the next bash can read /tmp in the
+        # temp folder of another group of the suite: no stand-in systemctl, so
+        # BLOCKED with no networkd fact.
         # Runs the script with a fake root and stand-ins for systemctl and
         # cloud-init. -Files maps a path under the root to its text.
         function Global:SuRunScript {
@@ -452,7 +458,7 @@ Describe 'VF-UNMANAGED-CONFIG-1: the Linux script, run here with stand-ins' {
                     $null = New-Item -ItemType Directory -Path (Split-Path $full) -Force
                     [System.IO.File]::WriteAllText($full, $Files[$k])
                 }
-                $u = { param($w) (& $script:suBash -c "cygpath -u '$w'" | Out-String).Trim() }
+                $u = { param($w) ConvertTo-VmfTestBashPath -Path $w -Kind $(if ($IsWindows) { 'git' } else { 'native' }) }
                 $unixBin = & $u (Join-Path $work 'bin')
                 $unixRoot = & $u (Join-Path $work 'root')
                 $unixScript = & $u (Join-Path $script:repoRoot 'src' 'guest' 'linux' 'sriov-unmanaged-check.sh')
@@ -510,7 +516,7 @@ Describe 'VF-UNMANAGED-CONFIG-1: the Linux script, run here with stand-ins' {
             # A PATH with only the tools the script needs, and no systemctl.
             $bin = Join-Path $work 'bin'
             $null = New-Item -ItemType Directory -Path $bin -Force
-            $u = { param($w) (& $script:suBash -c "cygpath -u '$w'" | Out-String).Trim() }
+            $u = { param($w) ConvertTo-VmfTestBashPath -Path $w -Kind $(if ($IsWindows) { 'git' } else { 'native' }) }
             $unixBin = & $u $bin
             $unixScript = & $u (Join-Path $script:repoRoot 'src' 'guest' 'linux' 'sriov-unmanaged-check.sh')
             foreach ($tool in 'sed', 'tr', 'grep', 'head', 'cat', 'basename', 'sort', 'awk') {

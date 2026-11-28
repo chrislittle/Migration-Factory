@@ -83,7 +83,7 @@ globalThis.$ = (sel) => (sel === '#drill-body' ? { querySelectorAll: () => [] } 
 // fails on what the page DOES before the change, not on a missing name.
 const maybe = ['activityLines', 'timelineLine', 'restoreEndAfter', 'restoreEndCard'].filter(n => { try { extract('migrations.html', n); return true; } catch { return false; } });
 const page = liftAll('migrations.html', ['openDrill', 'capacityLine', 'agoSpan', 'drillKey', 'machineTimeline',
-  'attemptStop', 'currentStop', 'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'lastStopEntry', 'sizeRefusedStop', 'retryHeld', 'decisionWaiting',
+  'attemptStop', 'currentStop', 'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'lastStopEntry', 'sizeRefusedStop', 'retryEntryState', 'retryHeld', 'decisionWaiting',
   'putBackControls', 'finishOffered', 'machinePill', 'shownState', 'restoredPill', 'statePill', 'checkpointLine',
   'restoredNoteHtml', 'restoreEarlierDisks', 'recordedMachineDiskIds', 'madeDiskRows', 'madeDisksHtml', 'recordDiskIdsInUse',
   'rollbackOriginalDisks', 'rollbackOriginalsHtml', 'machineStatusOf', 'statusWord', 'statusPill', 'timelineDuration',

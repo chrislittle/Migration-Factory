@@ -87,8 +87,8 @@ Describe 'OLD-REBUILD-RESTORE-READERS-1: the engine reads no record of a rebuild
 Describe 'OLD-REBUILD-RESTORE-READERS-1: the contracts' {
     It 'vm-state v45 has no recovery, recoveryDisks, restore.rebuilt or putBackJob.rebuild, and a job is a restore or a finish' {
         $s = OrrSchema 'vm-state.schema.json'
-        $s.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion } | Should -Be 51
+        $s.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion } | Should -Be 52
         $s.properties.Keys | Should -Not -Contain 'recovery'
         $s.properties.Keys | Should -Not -Contain 'recoveryDisks'
         $s.properties.restore.properties.Keys | Should -Not -Contain 'rebuilt'
@@ -96,7 +96,7 @@ Describe 'OLD-REBUILD-RESTORE-READERS-1: the contracts' {
         $s.properties.putBackJob.properties.kind.enum | Should -Be @('restore', 'finish')
         foreach ($p in 'rebuildRead', 'shellDeleted', 'rebuilt', 'renameStopped') { $s.properties.putBackJob.properties.phase.enum | Should -Not -Contain $p }
         $sample = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json')) | ConvertFrom-Json -AsHashtable -Depth 40
-        $sample.schemaVersion | Should -Be 51
+        $sample.schemaVersion | Should -Be 52
         $sample.Keys | Should -Not -Contain 'recovery'
         $sample.Keys | Should -Not -Contain 'recoveryDisks'
         [string]$sample.pathCheckpoint | Should -Not -Match '^B:'

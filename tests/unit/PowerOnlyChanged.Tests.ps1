@@ -656,8 +656,8 @@ Describe 'POWER-ONLY-CHANGED-1: the contract' {
         $script:schema = Get-Content (Join-Path $script:repo 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
     }
     It 'vm-state is at least v37 (now v39, POWER-AFTER-MOVE-1), and the store writes it' {
-        $script:schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $script:schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
     }
     It 'a history entry may name the power state not returned: Stopped (deallocated), Stopped, or Running' {
         $p = $script:schema.properties.history.items.properties.powerNotPutBack
@@ -667,7 +667,7 @@ Describe 'POWER-ONLY-CHANGED-1: the contract' {
     It 'the sample holds one, and the migration note says it' {
         $sample = Get-Content (Join-Path $script:repo 'schemas' 'samples' 'vm-state.sample.json') -Raw | ConvertFrom-Json
         @($sample.history | Where-Object { $_.PSObject.Properties['powerNotPutBack'] }) | Should -Not -BeNullOrEmpty
-        $sample.schemaVersion | Should -Be 51
+        $sample.schemaVersion | Should -Be 52
         Get-Content (Join-Path $script:repo 'docs' 'schema-migrations.md') -Raw | Should -Match 'vm-state v36 -> v37 \(2026-11-06, POWER-ONLY-CHANGED-1\)'
     }
     It 'the stop powerNotPutBack has words, and the retry it offers' {

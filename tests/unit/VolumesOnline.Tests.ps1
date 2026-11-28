@@ -1248,7 +1248,7 @@ Describe 'VOLUMES-ONLINE-1: Verifying, a rollback and Restore this machine compa
 Describe 'VOLUMES-ONLINE-1: the contract and the words' {
     It 'vm-state declares the check on the rollback checkpoint and on the restore checkpoint (v49, and v50 since VOLUMES-RETRY-CHECK-1)' {
         $s = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
-        $s.properties.schemaVersion.const | Should -Be 51
+        $s.properties.schemaVersion.enum | Should -Be @(51, 52)
         $s.properties.rollbackPending.properties.volumes | Should -Not -BeNullOrEmpty
         $s.properties.putBackJob.properties.volumes | Should -Not -BeNullOrEmpty
         (Get-Content (Join-Path $script:repoRoot 'docs' 'schema-migrations.md') -Raw) | Should -Match 'vm-state v48 -> v49'

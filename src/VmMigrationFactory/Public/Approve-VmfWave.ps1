@@ -43,6 +43,10 @@ function Approve-VmfWave {
         # version rebuilds a machine.
     )
 
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave are not part
+    # of the migration, so nobody approves them. Before anything is read or
+    # written.
+    if (Test-VmfReservedWaveName -Wave $Wave) { throw "400: $(Get-VmfReservedWaveRefusal -Wave $Wave -Action 'approve')" }
     $planText = Read-VmfTextDocument -Path $PlanPath
     if (-not $planText) { throw "No plan found at '$PlanPath'." }
     $plan = $planText | ConvertFrom-Json -Depth 24

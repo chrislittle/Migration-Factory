@@ -355,7 +355,7 @@ Describe 'FINISH-END-JOB-1: Finish keeps a checkpoint (rule 4)' {
         $first.putBackJob.startedBy | Should -Be 'operator@example.com'
         $first.putBackJob.note | Should -Be 'Azure accepts the swap now'
         $first.putBackJob.phase | Should -Be 'begun'
-        $first.schemaVersion | Should -Be 51
+        $first.schemaVersion | Should -Be 52
 
         # Never a moment with neither, nor with the finish ended and its
         # checkpoint left behind.
@@ -640,7 +640,7 @@ Describe 'FINISH-END-JOB-1: the service starts a stopped finish again' {
         (SvRecord).putBackJob.resumes | Should -Be 1
         $line = @(SvEvents | Where-Object { $_.step -eq 'resume' -and $_.outcome -eq 'warn' })[-1]
         $line.vmId | Should -Be $script:vmId
-        $line.detail | Should -Match "^Finish the rollback of 'vm1' stopped part way when its job stopped\. The engine started it again \(execution exec-resume\)\. It swaps only the data disks that are left, then starts the machine\.$"
+        $line.detail | Should -Match "^Finish the rollback of 'vm1' stopped part way when its job stopped\. The service started it again \(execution exec-resume\)\. It swaps only the data disks that are left, then starts the machine\.$"
     }
     It 'a live hold, or a finish Azure lists as running, means the job runs: nothing is started' {
         SvSeed -LeaseAge 10
@@ -758,16 +758,16 @@ Describe 'FINISH-END-JOB-1: the engine and the contract' {
     It 'vm-state v33 declares a finish checkpoint; a record with it validates, and another kind or another finish is refused' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         @($schema.properties.putBackJob.properties.kind.enum) | Should -Contain 'finish'
-        $base = { param($kind, $fin) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"putBackJob":{"kind":"' + $kind + '","operationId":"op-1","startedUtc":"2026-11-02T09:00:00Z","options":{"finishes":"' + $fin + '"},"stamp":"202611020900","phase":"dataSwapped","resumes":0}}' }
+        $base = { param($kind, $fin) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"putBackJob":{"kind":"' + $kind + '","operationId":"op-1","startedUtc":"2026-11-02T09:00:00Z","options":{"finishes":"' + $fin + '"},"stamp":"202611020900","phase":"dataSwapped","resumes":0}}' }
         Test-Json -Json (& $base 'finish' 'rollback') -SchemaFile $schemaFile | Should -BeTrue
         Test-Json -Json (& $base 'finish' 'restore') -SchemaFile $schemaFile | Should -BeTrue
         Test-Json -Json (& $base 'finish' 'rebuild') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse
         Test-Json -Json (& $base 'discard' 'rollback') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
-        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 51
+        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 52
         Test-Json -Json $sample -SchemaFile $schemaFile | Should -BeTrue
         (Get-Content (Join-Path $script:repoRoot 'docs' 'schema-migrations.md') -Raw) | Should -Match '## vm-state v32 -> v33 \(2026-11-02, FINISH-END-JOB-1\)'
     }

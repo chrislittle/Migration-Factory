@@ -91,7 +91,7 @@ function New-VmfReport {
     # RETAIN-KIND-1: the one rule for what a run is.
     if (-not $Record -and (Get-VmfRunKind -Manifest $manifest) -eq 'migration') {
         # Built, not kept: the reason is the record's and is not rendered here.
-        try { $Record = Get-VmfMigrationRecordFromStore -RunPath $OutPath -Reason 'downloaded' -GeneratedBy 'the engine' }
+        try { $Record = Get-VmfMigrationRecordFromStore -RunPath $OutPath -Reason 'downloaded' -GeneratedBy 'the product' }
         catch {
             $recordProblem = $_.Exception.Message
             # STEP-LOG-4: a line that cannot be written never stops the report.
@@ -135,7 +135,7 @@ function New-VmfReport {
         # TERMS-AUDIT-1: "and", not "&"; the state in words, not QUOTA_VERIFIED;
         # and no count of reserved machines beside "no reservation".
         $null = $sb.AppendLine('<h2>Capacity and cost</h2>')
-        $null = $sb.AppendLine('<table><tr><th>Size / region</th><th>Reserved</th><th>In an availability set</th><th>Used</th><th>Capacity reservation window</th><th>State</th></tr>')
+        $null = $sb.AppendLine('<table><tr><th>Wave</th><th>Size / region</th><th>Subscription</th><th>Zone</th><th>Reserved</th><th>In an availability set</th><th>Used</th><th>Capacity reservation window</th><th>State</th></tr>')
         $anyAvsetDemand = $false
         $ownGroupMachines = [System.Collections.Generic.List[string]]::new()
         $stateWords = @{
@@ -172,7 +172,9 @@ function New-VmfReport {
             $state = [string]$claim.state
             $stateCls = if ($pillFor.ContainsKey($state)) { $pillFor[$state] } else { 'info' }
             $stateSaid = if ($stateWords.ContainsKey($state)) { $stateWords[$state] } else { $state }
-            $null = $sb.AppendLine("<tr><td>$(Encode "$($claim.size) @ $($claim.region)")</td><td>$(Encode $reservedCell)</td><td>$(Encode $generalCell)</td><td>$(Encode $consumed)</td><td>$window</td><td><span class='pill $stateCls'>$(Encode $stateSaid)</span></td></tr>")
+            $waveName = if (-not [string]$claim.wave -or [string]$claim.wave -ceq 'unscheduled') { 'Not in a wave' } else { [string]$claim.wave }
+            $zoneName = if ($claim.zone) { [string]$claim.zone } else { '-' }
+            $null = $sb.AppendLine("<tr><td>$(Encode $waveName)</td><td>$(Encode "$($claim.size) @ $($claim.region)")</td><td>$(Encode $claim.subscriptionId)</td><td>$(Encode $zoneName)</td><td>$(Encode $reservedCell)</td><td>$(Encode $generalCell)</td><td>$(Encode $consumed)</td><td>$window</td><td><span class='pill $stateCls'>$(Encode $stateSaid)</span></td></tr>")
         }
         $null = $sb.AppendLine('</table>')
         if ($anyAvsetDemand) {

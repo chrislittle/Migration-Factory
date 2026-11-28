@@ -1435,7 +1435,7 @@ Describe 'RESUME-1: a wave that stopped mid-flight is started again' {
         $r[0].Wave | Should -Be 'w1'
         $script:starts | Should -Be 1
         $ev = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rsStore } { Read-VmfEvents -RunPath $rp }
-        @($ev | Where-Object { $_.step -eq 'resume' -and $_.outcome -eq 'warn' -and $_.detail -match 'started again' }).Count | Should -Be 1
+        @($ev | Where-Object { $_.step -eq 'resume' -and $_.outcome -eq 'warn' -and $_.detail -match 'The service started the wave again' }).Count | Should -Be 1
     }
 
     It 'a wave nobody started is WAITING, not stalled - all PLANNED is left alone' {

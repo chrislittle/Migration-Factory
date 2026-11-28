@@ -34,7 +34,7 @@ globalThis.PUTBACK_HOLD_MS = eval(PAGE.match(/const PUTBACK_HOLD_MS = (\d+);/)[1
 const page = liftAll('migrations.html', ['restoreIndex', 'restoreRecordEnds', 'restoreInFlight',
   'restoreCopiesThere', 'restoreOffered', 'finishOffered', 'putBackControls']);
 // POWER-ONLY-CHANGED-1: retryHeld asks powerOwed, so both are lifted together.
-const { retryHeld } = liftAll('migrations.html', ['powerOwed', 'retryHeld']);
+const { retryHeld } = liftAll('migrations.html', ['powerOwed', 'retryEntryState', 'retryHeld']);
 
 const VM = '/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-lab/providers/Microsoft.Compute/virtualMachines/app01';
 const at = (n) => new Date(Date.UTC(2026, 9, 23, 12, n, 0)).toISOString();

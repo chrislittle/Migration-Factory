@@ -264,3 +264,154 @@ Describe 'PLANRUN-1: the timer' {
         $timer | Should -Match "Write-VmfStepLine -RunPath \`$sp -Step 'planrun' -Outcome fail"
     }
 }
+
+Describe 'UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave never start on the plan sign-off' {
+    # The audit (PLAN-1): an Approver signs off a plan that holds moving
+    # machines in no wave (the stored wave name unscheduled). The sign-off
+    # names the real waves only. A user with only Vmf.Operator then called
+    # accept-options and the engine start with wave unscheduled, and the
+    # approval gate passed it on the plan sign-off: both machines moved.
+    BeforeAll {
+        $script:sgWho = @{ Identity = 'approver@example.com'; TenantId = $null }
+        $script:sgOperator = [pscustomobject]@{ Identity = 'operator@example.com'; Roles = @('Vmf.Operator') }
+        $script:sgApprover = [pscustomobject]@{ Identity = 'approver@example.com'; Roles = @('Vmf.Approver') }
+        $script:SgGate = { param([string]$Wave)
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath; pp = $script:planPath; w = $Wave } {
+                Test-VmfWaveApproval -RunPath $rp -PlanPath $pp -Wave $w }
+        }
+    }
+    BeforeEach {
+        $script:runPath = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-signoff-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        New-Item -ItemType Directory -Path $script:runPath -Force | Out-Null
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { Initialize-VmfRun -RunPath $rp -RunId 'r1' | Out-Null }
+        $pol = { [ordered]@{ safetyCopy = 'pristine'; capacityGate = 'BestEffort'; requireApproval = $true; onDDataFound = 'stop' } }
+        # wave w1 and two moving machines in no wave.
+        $p = [ordered]@{ schemaVersion = 15; assessmentRunId = 'r1'; entries = @(
+            foreach ($row in @(@('w1', 'a'), @('w1', 'b'), @('unscheduled', 'c'), @('unscheduled', 'd'))) {
+                [ordered]@{ schemaVersion = (Get-VmfTestPlanEntryVersion); vmId = "/s/rg/vm/$($row[1])"; wave = $row[0]; path = 'A'; policy = (& $pol) } }) }
+        $script:planPath = Join-Path $script:runPath 'plan.json'
+        $p | ConvertTo-Json -Depth 8 | Set-Content $script:planPath -Encoding utf8NoBOM
+        $script:planHash = InModuleScope VmMigrationFactory -Parameters @{ pp = $script:planPath } { Get-VmfDocumentVersion -Text (Read-VmfTextDocument -Path $pp) }
+        Approve-VmfPlan -RunPath $script:runPath -PlanPath $script:planPath -Note 'reviewed' -OnBehalfOf $script:sgWho | Out-Null
+    }
+    AfterEach { if (Test-Path $script:runPath) { Remove-Item $script:runPath -Recurse -Force } }
+
+    It 'the sign-off names wave w1 only, and wave w1 passes the approval gate' {
+        $signed = Get-Content (Join-Path $script:runPath 'plan-approval.json') -Raw | ConvertFrom-Json
+        @($signed.waves) -join ',' | Should -Be 'w1'
+        (& $script:SgGate 'w1').Pass | Should -BeTrue -Because 'the control: the plan sign-off still passes the wave it signed'
+    }
+
+    It 'the approval gate refuses the machines in no wave, in every spelling of the name' {
+        foreach ($w in 'unscheduled', 'Unscheduled', 'UNSCHEDULED', 'unplanned') {
+            $g = & $script:SgGate $w
+            $g.Pass | Should -BeFalse -Because "the plan sign-off does not approve '$w'"
+            $g.Code | Should -Be 'reservedWave'
+            $g.Detail | Should -Match 'not in a wave'
+        }
+    }
+
+    It 'a current plan sign-off passes only a wave its record lists' {
+        # The rule apart from the reserved names: w1 has no approval of its
+        # own, and the sign-off of this exact plan text does not list it.
+        Remove-Item (Join-Path $script:runPath 'approvals' 'w1.json')
+        $doc = Get-Content (Join-Path $script:runPath 'plan-approval.json') -Raw | ConvertFrom-Json
+        (& $script:SgGate 'w1').Pass | Should -BeTrue -Because 'the control: a sign-off that lists w1 still passes it'
+        $doc.waves = @('w9')
+        $doc | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $script:runPath 'plan-approval.json') -Encoding utf8NoBOM
+        $g = & $script:SgGate 'w1'
+        $g.Pass | Should -BeFalse -Because 'a sign-off passes only the waves it names'
+        $g.Code | Should -Be 'notApproved'
+    }
+
+    It 'a current plan sign-off does not stand in for an out-of-date wave approval of a wave it does not list' {
+        # The second place the sign-off passes a wave: w1 has an approval of
+        # another version of the wave.
+        $apPath = Join-Path $script:runPath 'approvals' 'w1.json'
+        $ap = Get-Content $apPath -Raw | ConvertFrom-Json
+        $ap.waveVersion = ('0' * 64)
+        $ap | ConvertTo-Json -Depth 8 | Set-Content $apPath -Encoding utf8NoBOM
+        (& $script:SgGate 'w1').Pass | Should -BeTrue -Because 'the control: a sign-off that lists w1 passes it over the old approval'
+        $doc = Get-Content (Join-Path $script:runPath 'plan-approval.json') -Raw | ConvertFrom-Json
+        $doc.waves = @('w9')
+        $doc | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $script:runPath 'plan-approval.json') -Encoding utf8NoBOM
+        $g = & $script:SgGate 'w1'
+        $g.Pass | Should -BeFalse
+        $g.Code | Should -Be 'approvalOutOfDate'
+    }
+
+    It 'the engine start gate of the signed-off plan refuses the machines in no wave' {
+        $g = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath; pp = $script:planPath } {
+            Get-VmfWaveStartGate -RunPath $rp -PlanPath $pp -Plan (Get-Content $pp -Raw | ConvertFrom-Json -Depth 12) -Wave 'unscheduled' }
+        $g | Should -Not -BeNullOrEmpty
+        $g.Pass | Should -BeFalse
+        $g.Code | Should -Be 'reservedWave' -Because 'its own reason, before the acceptance it can never get (GATE-WORDS-1)'
+        $g.Gate | Should -Be 'approval'
+    }
+
+    It 'an Operator''s accept-options for wave unscheduled is refused, and nothing is written' {
+        { Invoke-VmfFacadeAcceptWaveOptions -Principal $script:sgOperator -StorePath $script:runPath -Wave 'unscheduled' `
+            -Note 'n' -PlanHash $script:planHash } | Should -Throw '400:*not in a wave*'
+        @(Get-ChildItem (Join-Path $script:runPath 'acceptances') -ErrorAction SilentlyContinue).Count | Should -Be 0
+        # The control: the same call for the real wave is accepted.
+        Invoke-VmfFacadeAcceptWaveOptions -Principal $script:sgOperator -StorePath $script:runPath -Wave 'w1' `
+            -Note 'n' -PlanHash $script:planHash | Out-Null
+        @(Get-ChildItem (Join-Path $script:runPath 'acceptances')).Count | Should -Be 1
+    }
+
+    It 'an Operator''s engine start for wave unscheduled is refused by the service before anything starts' {
+        foreach ($w in 'unscheduled', 'Unplanned') {
+            { Invoke-VmfFacadeStartEngine -Principal $script:sgOperator -Operation 'wave' -RunId 'r1' -Wave $w -Note 'n' } |
+                Should -Throw '400:*not in a wave*'
+        }
+    }
+
+    It 'nobody reserves capacity for the machines in no wave: the engine and the service refuse it before any Azure call' {
+        # An on-demand capacity reservation bills from the moment it exists,
+        # and no wave close-out releases one for machines that never run.
+        foreach ($w in 'unscheduled', 'Unplanned') {
+            { New-VmfWaveReservation -OutPath $script:runPath -Wave $w } | Should -Throw '*not in a wave*Nobody can reserve capacity*'
+            { Invoke-VmfFacadeStartEngine -Principal $script:sgOperator -Operation 'reserve' -RunId 'r1' -Wave $w -Note 'n' } |
+                Should -Throw '400:*not in a wave*Nobody can reserve capacity*'
+        }
+        @(Get-ChildItem (Join-Path $script:runPath 'capacity') -ErrorAction SilentlyContinue).Count | Should -Be 0 -Because 'not even the quota check ran'
+    }
+
+    It 'a release for the machines in no wave is not refused: it frees what a claim of theirs holds' {
+        # Test-VmfQuota writes claims for these machines, and a reservation
+        # made before the rule bills until Release frees it. The call goes on
+        # past the name check (here to the job id this test has none of).
+        $err = $null
+        try { Invoke-VmfFacadeStartEngine -Principal $script:sgOperator -Operation 'release' -RunId 'r1' -Wave 'unscheduled' -Note 'n' }
+        catch { $err = [string]$_.Exception.Message }
+        $err | Should -Not -BeNullOrEmpty -Because 'the control: the call went on to the engine job, which this test does not have'
+        $err | Should -Not -BeLike '*not in a wave*'
+        $err | Should -BeLike '*VMF_ENGINE_JOB_ID*'
+    }
+
+    It 'Start-VmfWave refuses the machines in no wave before it reads anything else' {
+        foreach ($w in 'unscheduled', 'Unscheduled', 'unplanned') {
+            { Start-VmfWave -PlanPath $script:planPath -Wave $w -RunPath $script:runPath -WhatIfOnly } |
+                Should -Throw '*not in a wave*'
+        }
+        # The control: the real wave still renders its plan.
+        (Start-VmfWave -PlanPath $script:planPath -Wave 'w1' -RunPath $script:runPath -WhatIfOnly 6>$null).Planned | Should -Be 2
+    }
+
+    It 'nobody approves or schedules the machines in no wave' {
+        { Approve-VmfWave -RunPath $script:runPath -PlanPath $script:planPath -Wave 'unscheduled' -Note 'n' -OnBehalfOf $script:sgWho } |
+            Should -Throw '400:*not in a wave*'
+        Test-Path (Join-Path $script:runPath 'approvals' 'unscheduled.json') | Should -BeFalse
+        { Set-VmfWaveSchedule -RunPath $script:runPath -Wave 'unscheduled' -RunAtUtc (Get-Date).AddHours(2) -Note 'n' -Confirm:$false } |
+            Should -Throw '400:*not in a wave*'
+        Test-Path (Join-Path $script:runPath 'schedules' 'unscheduled.json') | Should -BeFalse
+    }
+
+    It 'one list answers which wave names are kept for the machines in no wave, in any letter case' {
+        # Set-VmfWavePlan asks the same list (NotInWaveQueued.Tests.ps1 runs
+        # its refusals and holds the list to the wave editor's).
+        $names = InModuleScope VmMigrationFactory { foreach ($n in 'unscheduled', 'UNSCHEDULED', 'unplanned', 'Unplanned', 'w1', 'unscheduled2', '') {
+                "$n=$(Test-VmfReservedWaveName -Wave $n)" } }
+        @($names) -join ',' | Should -Be 'unscheduled=True,UNSCHEDULED=True,unplanned=True,Unplanned=True,w1=False,unscheduled2=False,=False'
+    }
+}

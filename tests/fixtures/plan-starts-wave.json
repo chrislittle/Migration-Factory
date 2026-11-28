@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "SCHEDULE-WINDOW-LATE-START-1 review (AGENTS.md section 1, item 8). Would a",
+    "signed-off plan start this wave by itself if it had no start time? Decided",
+    "in TWO places: the service (PowerShell, Test-VmfPlanStartsWaveUnscheduled,",
+    "for the held schedule lines and the engine's refusal) and the dashboard",
+    "(JavaScript, planStartsWave in migrations.js, for the wave card). When it",
+    "is yes, Cancel the scheduled start would let the plan start the wave with",
+    "no window, so neither offers it. If the two disagree, the card and the",
+    "activity give different ways out for one wave.",
+    "signedOff: a plan sign-off exists. exactPlan: it is for the plan as it is",
+    "now. waveApprovalCurrent: the wave's own approval signs the wave as it is",
+    "(the wave editor removes an approval a change made old, so the page reads",
+    "an approval that exists as current).",
+    "Held by tests/unit/WaveSchedule.Tests.ps1 and",
+    "tests/js/schedule-start-shown.test.js."
+  ],
+  "cases": [
+    { "name": "no sign-off", "signedOff": false, "exactPlan": false, "waveApprovalCurrent": false, "startsWave": false },
+    { "name": "no sign-off, the wave approved", "signedOff": false, "exactPlan": false, "waveApprovalCurrent": true, "startsWave": false },
+    { "name": "a sign-off of the plan as it is", "signedOff": true, "exactPlan": true, "waveApprovalCurrent": false, "startsWave": true },
+    { "name": "a sign-off of the plan as it is, the wave approved", "signedOff": true, "exactPlan": true, "waveApprovalCurrent": true, "startsWave": true },
+    { "name": "a sign-off of an earlier plan, the wave approval current", "signedOff": true, "exactPlan": false, "waveApprovalCurrent": true, "startsWave": true },
+    { "name": "a sign-off of an earlier plan, the wave changed since", "signedOff": true, "exactPlan": false, "waveApprovalCurrent": false, "startsWave": false }
+  ]
+}

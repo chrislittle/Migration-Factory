@@ -6,7 +6,7 @@
     "and the pages (VmfHelp.machineHold in src/dashboard/help.js, JavaScript,",
     "which the Migrations page and the wave editor ask).",
     "  none       nothing holds the machine: no lease, and no state document or a final one.",
-    "  working    a worker or a restore works on it, or its state is not final.",
+    "  working    a worker or a restore works on it, or its state is not final. Each job that holds a machine as a restore does (PUTBACK-BUSY-WORDS-1) counts as a restore.",
     "  endedHold  a WAVE WORKER's lease older than the lease limit, on a machine whose",
     "             state is final: the worker stopped after the move ended, and the",
     "             service removes the hold at its next check (STALE-WAVE-HOLD-1).",
@@ -32,6 +32,12 @@
     { "name": "NEEDS_DECISION and an old worker lease",              "state": "NEEDS_DECISION",         "lease": { "workerId": "w1-worker-0", "heartbeatAgeSeconds": 3600 },  "hold": "endedHold" },
     { "name": "MIGRATED and a live restore lease",                   "state": "MIGRATED",               "lease": { "workerId": "restore:op-1", "heartbeatAgeSeconds": 60 },   "hold": "working" },
     { "name": "MIGRATED and an old restore lease",                   "state": "MIGRATED",               "lease": { "workerId": "restore:op-1", "heartbeatAgeSeconds": 3600 }, "hold": "working" },
+    { "name": "MIGRATED and an old finishrestore lease",       "state": "MIGRATED",               "lease": { "workerId": "restore:finishrestore:op-1", "heartbeatAgeSeconds": 3600 }, "hold": "working" },
+    { "name": "MIGRATED and an old finishrollback lease",      "state": "MIGRATED",               "lease": { "workerId": "restore:finishrollback:op-1", "heartbeatAgeSeconds": 3600 }, "hold": "working" },
+    { "name": "MIGRATED and an old powerback lease",           "state": "MIGRATED",               "lease": { "workerId": "restore:powerback:op-1", "heartbeatAgeSeconds": 3600 }, "hold": "working" },
+    { "name": "MIGRATED and an old deleteearlier lease",       "state": "MIGRATED",               "lease": { "workerId": "restore:deleteearlier:op-1", "heartbeatAgeSeconds": 3600 }, "hold": "working" },
+    { "name": "MIGRATED and an old deletemade lease",          "state": "MIGRATED",               "lease": { "workerId": "restore:deletemade:op-1", "heartbeatAgeSeconds": 3600 }, "hold": "working" },
+    { "name": "MIGRATED and an old checkvolumes lease",        "state": "MIGRATED",               "lease": { "workerId": "restore:checkvolumes:op-1", "heartbeatAgeSeconds": 3600 }, "hold": "working" },
     { "name": "MIGRATED and a worker lease whose heartbeat is not a time", "state": "MIGRATED",         "lease": { "workerId": "w1-worker-0", "heartbeatUtc": "not a time" }, "hold": "working" },
     { "name": "MIGRATED and a worker lease with no heartbeat",       "state": "MIGRATED",               "lease": { "workerId": "w1-worker-0" },                                "hold": "working" }
   ]

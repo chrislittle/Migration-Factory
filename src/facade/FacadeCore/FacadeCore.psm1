@@ -1347,11 +1347,12 @@ function Invoke-VmfFacadeDiscardRun {
         # migration, from the one table - with a reservation, which bills and
         # whose only record the delete removes, and a power return.
         if ($busyRunId -and (Test-VmfFacadeEngineRunning -Operation (Get-VmfFacadeEngineOperation -Kind 'changes', 'records') -RunId $busyRunId -Project $busyProject)) {
-            throw '400: The engine works on this migration now. Delete it when that job ends.'
+            # ENGINE-WORD-REFUSALS-1: the product, as the manual says it (DOC-4).
+            throw '400: The product works on this migration now. Delete it when that job ends.'
         }
 
         if ($DeleteSafetyCopies -and ($copies + $rollbackDisksBeforeMove + $madeDisks) -gt 0) {
-            if (-not $RunId) { throw '400: deleting the safety copies needs the migration id, so the engine can find it' }
+            if (-not $RunId) { throw '400: To delete the safety copies, the product needs the ID of the migration.' }
             # One delete at a time: a second press while the engine works would
             # start a second job over the same copies.
             if (Test-VmfFacadeEngineRunning -Operation 'discard' -RunId $RunId -Project $Project) {
@@ -1383,7 +1384,7 @@ function Invoke-VmfFacadeDiscardRun {
                 $why = $_.Exception.Message
                 & (Get-Module VmMigrationFactory) { param($rp, $w)
                     Write-VmfStepLine -RunPath $rp -Step 'discard' -Outcome fail `
-                        -Detail "The engine did not start, so nothing was deleted. The service said: $w"
+                        -Detail "The product did not start the delete, so it deleted nothing. The service said: $w"
                 } $StorePath $why
                 throw
             }
@@ -1466,7 +1467,11 @@ function Test-VmfFacadeEngineRunning {
         # TIMER-EXEC-LIST-1: read Azure now, also inside a timer pass that
         # keeps a list. For a question whose "no" starts something that the
         # start's own guard does not ask about.
-        [Parameter()][switch]$Fresh
+        [Parameter()][switch]$Fresh,
+        # PUTBACK-BUSY-WORDS-1: given, it gets the operation of each execution
+        # found, from the same listing - so a refusal names the job without a
+        # second read of Azure.
+        [Parameter()][AllowNull()][ref]$Found
     )
     # S4: every page (the module's ARM list follows nextLink), and a new
     # execution is 'Processing' before it is 'Running' - the one most likely
@@ -1490,6 +1495,11 @@ function Test-VmfFacadeEngineRunning {
         (-not $VmId -or [string](@($envs | Where-Object { $_.name -eq 'VMF_VM_ID' }) | Select-Object -First 1).value -ieq $VmId) -and
         (-not $Wave -or [string](@($envs | Where-Object { $_.name -eq 'VMF_WAVE' }) | Select-Object -First 1).value -eq $Wave)
     })
+    if ($null -ne $Found) {
+        $Found.Value = @($alive | ForEach-Object {
+            [string](@(@($_.properties.template.containers[0].env) | Where-Object { $_.name -eq 'VMF_OPERATION' }) | Select-Object -First 1).value
+        })
+    }
     $alive.Count -gt 0
 }
 
@@ -2276,14 +2286,16 @@ function Invoke-VmfFacadeReleaseDueSchedules {
                 Write-Warning "the runs of the scheduled start of wave $wave could not be listed, so its start time stays: $($_.Exception.Message)"
                 continue
             }
-            Complete-VmfFacadeScheduledStart -StorePath $StorePath -Wave $wave -Version $version -Executions @($s.executions) -Recorded -EarlierPass -EngineRuns:$live
+            Complete-VmfFacadeScheduledStart -StorePath $StorePath -Wave $wave -Version $version -Executions @($s.executions) -Recorded -EarlierPass -EngineRuns:$live `
+                -Schedule $s -StartedUtc $s.startingUtc
             continue
         }
         if ($item.Step -eq 'starting') {
             $made = @(Get-VmfFacadeScheduleStartExecutions -StartId ([string]$s.startId))
             if ($made.Count) {
                 $live = @(Get-VmfFacadeScheduleStartExecutions -StartId ([string]$s.startId) -Alive).Count -gt 0
-                Complete-VmfFacadeScheduledStart -StorePath $StorePath -Wave $wave -Version $version -Executions $made -EarlierPass -EngineRuns:$live
+                Complete-VmfFacadeScheduledStart -StorePath $StorePath -Wave $wave -Version $version -Executions $made -EarlierPass -EngineRuns:$live `
+                    -Schedule $s -StartedUtc $s.startingUtc
                 continue
             }
             # None listed, and the record is younger than the grace period: it
@@ -2313,6 +2325,11 @@ function Invoke-VmfFacadeReleaseDueSchedules {
             $approval = Test-VmfWaveApproval -RunPath $rp -PlanPath $pp -Wave $w -PlanText $text
             @{ Approval = $approval
                Unattended = $(if ($approval.Pass) { Get-VmfUnattendedStartRefusal -RunPath $rp -PlanText $text -Wave $w } else { $null })
+               # SCHEDULE-WINDOW-LATE-START-1 review: does a signed-off plan start
+               # this wave by itself once it has no start time? Then a line that
+               # says Cancel the scheduled start sends the wave into the plan, which
+               # starts it in about 5 minutes with no window.
+               Covered = (Test-VmfPlanStartsWaveUnscheduled -RunPath $rp -PlanText $text -Wave $w)
                WaveVersion = $(if ($text) { Get-VmfWaveVersion -PlanText $text -Wave $w } else { '' }) }
         } $StorePath (Get-VmfFacadePlanPath -StorePath $StorePath) $wave
         $approvalGate = $gates.Approval
@@ -2327,14 +2344,41 @@ function Invoke-VmfFacadeReleaseDueSchedules {
         # line here, and the wave stays scheduled ($held). The checks run in
         # the order they always did.
         $held = $null
+        # SCHEDULE-WINDOW-LATE-START-1: the window is a time on the clock - it
+        # starts at the start time and lasts windowMinutes - and the estimate
+        # is compared with the time LEFT now ($AsOf: the clock that judged the
+        # schedule due). A wave approved late, held and then fitted, or due
+        # when no pass ran, started hours after its window and stopped its
+        # machines in business hours. A wave whose window ended stays
+        # scheduled (pending) and never starts by itself: a removed schedule
+        # would let a signed-off plan start it at once (Get-VmfNextPlanWave
+        # waits only for a wave that has a start time).
         if ($s.windowMinutes) {
+            $windowStart = & $m { param($v) ConvertFrom-VmfScheduleTime -Value $v } $s.runAtUtc
             $fit = Test-VmfWaveWindow -RunPath $StorePath -PlanPath (Get-VmfFacadePlanPath -StorePath $StorePath) `
-                -Wave $wave -WindowMinutes ([int]$s.windowMinutes)
-            if (-not $fit.Fits) { $held = @{ PutBack = $true; Line = "wave $wave was due to start but will not fit its window: $($fit.Reason)" } }
+                -Wave $wave -WindowMinutes ([int]$s.windowMinutes) -WindowStartUtc $windowStart -NowUtc $AsOf
+            if (-not $fit.Fits) {
+                # Review: the way out is a new start time (Set a new start time on
+                # the wave), which keeps a signed-off plan waiting. Cancel then
+                # Start this wave is offered only when no signed-off plan starts
+                # the wave by itself (Get-VmfScheduleHeldWayOut).
+                $wayOut = & $m { param($c) Get-VmfScheduleHeldWayOut -Covered:$c } ([bool]$gates.Covered)
+                $line = switch ([string]$fit.Code) {
+                    'ended' { "The time window of wave $wave ended at $($fit.WindowEndUtc.ToString('yyyy-MM-dd HH:mm')) UTC, so the service did not start the wave. The wave stays scheduled, but it does not start by itself. $wayOut" }
+                    'longerThanTimeLeft' { "wave $wave was due to start but will not fit its window: $($fit.Reason). It stays scheduled. $wayOut" }
+                    default { "wave $wave was due to start but will not fit its window: $($fit.Reason)" }
+                }
+                $held = @{ PutBack = $true; Line = $line }
+            }
         }
         if (-not $held -and -not $approvalGate.Pass) {
             $held = @{ PutBack = $true; Line = "wave $wave was due to start but has not been approved - it stays scheduled until someone signs it off" }
         }
+        # SCHEDULE-WINDOW-LATE-START-1 review: Cancel then Start this wave is safe
+        # here. This refusal is the plan's own rule for a start nobody presses
+        # (Get-VmfUnattendedStartRefusal), and Get-VmfPlanRunDecision asks it
+        # too, so after a cancel the plan does not start the wave by itself;
+        # the wave card then shows Start this wave (planStartsWave is false).
         if (-not $held -and $gates.Unattended) {
             $held = @{ PutBack = $true; Line = "wave $wave was due to start, but it changed after the plan was signed off. It does not start by itself, so it stays scheduled. To start it, select Cancel the scheduled start, then select Start this wave." }
         }
@@ -2400,7 +2444,10 @@ function Invoke-VmfFacadeReleaseDueSchedules {
         # on record, for the engine run to remove or put back (-EngineRuns).
         $execs = @(@($r.executions) | Where-Object { $_ } | ForEach-Object { [string]$_ })
         if (-not $execs.Count -and $r.execution) { $execs = @([string]$r.execution) }
-        Complete-VmfFacadeScheduledStart -StorePath $StorePath -Wave $wave -Version $claim.Version -Executions $execs -EngineRuns
+        # SCHEDULE-WINDOW-LATE-START-1: the line says the time the start was
+        # made, by the service's clock, when it is late.
+        Complete-VmfFacadeScheduledStart -StorePath $StorePath -Wave $wave -Version $claim.Version -Executions $execs -EngineRuns `
+            -Schedule $s -StartedUtc ([datetime]::UtcNow)
         $released += [pscustomobject]@{ Wave = $wave; Execution = $r.execution; ScheduledBy = $s.scheduledBy }
     }
     @($released)
@@ -2434,11 +2481,23 @@ function Complete-VmfFacadeScheduledStart {
         [Parameter()][AllowEmptyCollection()][string[]]$Executions = @(),
         [Parameter()][switch]$Recorded,
         [Parameter()][switch]$EarlierPass,
-        [Parameter()][switch]$EngineRuns
+        [Parameter()][switch]$EngineRuns,
+        # SCHEDULE-WINDOW-LATE-START-1: the schedule as the pass read it, and
+        # when the start was made (a date, or the text 'o' of the record).
+        [Parameter()][AllowNull()]$Schedule,
+        [Parameter()][AllowNull()]$StartedUtc
     )
     $m = Get-Module VmMigrationFactory
     $names = @($Executions | Where-Object { $_ })
-    $started = "Wave $Wave started at its scheduled time" +
+    # SCHEDULE-WINDOW-LATE-START-1: a start more than 10 minutes after its
+    # time names the time it was made; never "at its scheduled time" for a
+    # start hours late. A time that cannot be read claims no time at all.
+    $when = ''
+    if ($Schedule -and $StartedUtc) {
+        try { $when = ' ' + [string](& $m { param($sc, $at) Get-VmfScheduledStartWhen -Schedule $sc -StartedUtc $at } $Schedule $StartedUtc) }
+        catch { $when = '' }
+    }
+    $started = "Wave $Wave started$when" +
         $(if ($names.Count -gt 1) { " (executions $($names -join ', '))" } elseif ($names.Count) { " (execution $($names[0]))" } else { '' })
     $why = $null
     $removeVersion = $Version
@@ -2454,11 +2513,11 @@ function Complete-VmfFacadeScheduledStart {
         # record that failed stays 'starting': the next pass finds the start
         # in Azure by its id, and the engine settles either record.
         if ($Recorded) { return }
-        $made = "The service started the engine for wave $Wave at its scheduled time" +
+        $made = "The service started wave $Wave$when" +
             $(if ($names.Count -gt 1) { " (executions $($names -join ', '))" } elseif ($names.Count) { " (execution $($names[0]))" } else { '' }) +
             $(if ($EarlierPass) { ' on an earlier pass' } else { '' }) + '.'
         $words = if ($why) { "$made The service could not record the start: $(([string]$why).TrimEnd('.')). It does not start the wave again." }
-                 else { "$made The engine checks the wave again, and then removes the start time. If the wave changed, it does not start and it stays scheduled." }
+                 else { "$made The product checks the wave again, and then removes the start time. If the wave changed, it does not start and it stays scheduled." }
         & $m { param($rp, $o, $d) Write-VmfStepLine -RunPath $rp -Step 'schedule' -Outcome $o -Detail $d } $StorePath $(if ($why) { 'warn' } else { 'info' }) $words
         return
     }
@@ -2587,7 +2646,7 @@ function Get-VmfFacadeWaveContainers {
     )
     if ($Workers -lt 1) { throw '400: how many machines at once must be at least 1' }
     if ($Workers -gt 60) {
-        throw '400: at most 60 machines at once. The engine runs up to four containers of 15 workers on one wave; more needs a larger environment, which this version does not do.'
+        throw '400: at most 60 machines at once. The product runs up to four engine containers of 15 workers on one wave; more needs a larger environment, which this version does not do.'
     }
     $perMax = if ($ConsumptionOnly) { 7 } else { 15 }
     $forced = 0
@@ -2882,6 +2941,20 @@ function Invoke-VmfFacadeStartEngine {
     }
     if ($Operation -eq 'wave' -and -not $Wave) { throw '400: the wave operation requires a wave name' }
     if ($Operation -eq 'wave' -and -not $Note) { throw '400: starting a wave requires a note explaining the action' }
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave never start,
+    # and nobody reserves capacity for them (an on-demand capacity reservation
+    # bills from the moment it exists, and no wave close-out releases one for
+    # machines that never run). The engine refuses both too (Start-VmfWave,
+    # New-VmfWaveReservation); refused here as well, so no container starts.
+    # The engine's one list and words. Release is NOT refused: a claim of the
+    # machines in no wave can hold a reservation (Test-VmfQuota writes such
+    # claims, and a reservation made before this rule bills), and Release is
+    # the way to free it.
+    if ($Operation -in @('wave', 'reserve')) {
+        $reserved = & (Get-Module VmMigrationFactory) { param($w, $a)
+            if (Test-VmfReservedWaveName -Wave $w) { Get-VmfReservedWaveRefusal -Wave $w -Action $a } } $Wave $(if ($Operation -eq 'wave') { 'start' } else { 'reserve' })
+        if ($reserved) { throw "400: $reserved" }
+    }
     if ($Operation -eq 'quotacheck' -and -not $Wave) { throw '400: checking the quota requires a wave name' }
     # REACH-1. Reserving spends money from the moment the reservation exists,
     # and releasing gives back a guarantee somebody may still be counting on -
@@ -2898,7 +2971,7 @@ function Invoke-VmfFacadeStartEngine {
     # would skip every check Invoke-VmfFacadeDiscardRun makes, the start line
     # the page shows and the one-at-a-time check. Only that function sets this.
     if ($Operation -eq 'discard' -and -not $script:VmfDiscardDispatch) {
-        throw '400: a migration is deleted with Delete this migration, which checks it first - not by starting the engine directly'
+        throw '400: Use Delete this migration to delete a migration. It checks the migration first.'
     }
     # DISCARD-ENGINE-1: deleting safety copies cannot be undone, so it records
     # why, on the same bar as a restore.
@@ -3064,11 +3137,27 @@ function Invoke-VmfFacadeStartEngine {
     # VOLUMES-RESTORE-MIGRATED-1: and Check the volumes, which can start the
     # machine and writes its record - the same hold, the same refusals.
     if ($Operation -in @('restore', 'finish', 'deleteearlier', 'deletemade', 'checkvolumes')) {
-        if (Test-VmfFacadeEngineRunning -Operation @('restore', 'finish', 'deleteearlier', 'deletemade', 'checkvolumes') -RunId $RunId -Project $Project -VmId $VmId) {
-            # MANUAL-REVIEW-1: the job Azure lists can be a restore, a finish or
-            # a delete of disks, so the sentence names no one job.
-            # PUTBACK-BUSY-WORDS-1 names the job.
-            throw '400: The engine works on this machine now. Wait until that job ends, then try again.'
+        $runningOps = @()
+        if (Test-VmfFacadeEngineRunning -Operation @('restore', 'finish', 'deleteearlier', 'deletemade', 'checkvolumes') -RunId $RunId -Project $Project -VmId $VmId -Found ([ref]$runningOps)) {
+            # PUTBACK-BUSY-WORDS-1: the sentence names the job Azure lists, in
+            # the engine's words (Get-VmfMachineJobRefusal) - a restore, a
+            # finish, a delete of disks or a check of the volumes. A finish is
+            # named from the machine's record. MANUAL-REVIEW-1: never "a
+            # restore" for a job that is not one.
+            $vmLabel = ($VmId -split '/')[-1]
+            $busyWords = try {
+                & (Get-Module VmMigrationFactory) { param($rp, $id, $ops, $name)
+                    $op = @($ops | Where-Object { $_ }) | Select-Object -First 1
+                    if (-not $op) { return $null }
+                    $doc = if ($op -eq 'finish') {
+                        try { Read-VmfStateDoc -RunPath $rp -VmId (Resolve-VmfRecordedVmId -RunPath $rp -VmId $id) } catch { $null }
+                    }
+                    $action = Get-VmfOperationJobAction -Operation $op -Doc $doc
+                    if ($action) { Get-VmfMachineJobRefusal -Action $action -VmName $name }
+                } (Get-VmfFacadeStorePath -RunId $(if ($Project) { "$Project/$RunId" } else { $RunId })) $VmId $runningOps $vmLabel
+            } catch { $null }
+            if (-not $busyWords) { $busyWords = "The product runs another job on '$vmLabel'. Wait until that job ends, then try again." }
+            throw "400: $busyWords"
         }
         # A store this cannot read is left to the engine, which asks again.
         $holdRefusal = try {
@@ -3283,7 +3372,7 @@ function Invoke-VmfFacadeStartEngine {
                 $refusal = $_.Exception.Message
             }
             if ($refusal) {
-                if (-not $execNames.Count) { throw "Engine start failed: $refusal" }
+                if (-not $execNames.Count) { throw "The product could not start the job: $refusal" }
                 $notStarted.Add([pscustomobject]@{ container = $place; workers = $share; reason = $refusal })
                 continue
             }
@@ -3338,8 +3427,8 @@ function Invoke-VmfFacadeStartEngine {
         } $storePath $RunId $auditKind $Project
     }
     catch {
-        Write-Warning ("The run manifest (run.json) of '$storeRunId' could not be written, and the engine runs (execution $($execNames -join ', ')): " +
-                       "$($_.Exception.Message) The engine writes the manifest when it starts.")
+        Write-Warning ("The run manifest (run.json) of '$storeRunId' could not be written, and the job runs (execution $($execNames -join ', ')): " +
+                       "$($_.Exception.Message) The product writes the manifest when the job starts.")
     }
     # SCHEDULE-PASS-DUE-1: a wave, a restore or a finish can stop part way, and
     # the five-minute pass starts it again, removes the hold it left and starts
@@ -3704,7 +3793,7 @@ function Invoke-VmfFacadeResumeStalledWaves {
         # RETRY-WAIT-SAYS-WHY-1: the wave as data, and 'resumed', which ends a
         # hold the line above said (Write-VmfResumeHoldLine).
         & $m { param($rp, $d, $w) Write-VmfStepLine -RunPath $rp -Step 'resume' -Outcome warn -Detail $d -Data @{ wave = $w; code = 'resumed' } } $StorePath `
-            "The run stopped before wave $wave finished ($stoppedWith). The engine was started again (execution $($r.execution))." $wave
+            "The run stopped before wave $wave finished ($stoppedWith). The service started the wave again (execution $($r.execution))." $wave
         $resumed += [pscustomobject]@{ Wave = $wave; Execution = $r.execution; Machines = @(@($stuck | ForEach-Object { [string]$_.vmId }) + @($takenHere)) }
     }
     @($resumed)
@@ -3869,7 +3958,7 @@ function Invoke-VmfFacadeResumeStalledPutBacks {
                 $job = Get-VmfPutBackJob -Doc $doc
                 # FINISH-END-JOB-1: a finish keeps the same checkpoint.
                 if ($job -and [string]$job.operationId -and [string]$job.kind -in @('restore', 'finish')) {
-                    [pscustomobject]@{ VmId = [string]$doc.vmId; Job = $job }
+                    [pscustomobject]@{ VmId = [string]$doc.vmId; Job = $job; Doc = $doc }
                 }
             }
         } $StateDocs)
@@ -3927,7 +4016,15 @@ function Invoke-VmfFacadeResumeStalledPutBacks {
             continue
         }
         if ([int]$job.resumes -ge $limit) {
-            $giveUpWhy = "$action of '$vmName' stopped part way when its job stopped, at the step '$([string]$job.phase)'. The service started it again $([int]$job.resumes) times, and it did not finish. The machine can be stopped, or part way. The product keeps the safety copies of the machine and the disks made for it until a restore of the machine finishes. Look at the machine and its disks, then start Restore this machine."
+            # FINISH-GIVEUP-WORDS-1: with a data disk swap left on the
+            # machine's record, a restore is refused (Get-VmfSwapPendingRefusal)
+            # and the panel offers the finish, so the line names the finish.
+            $finishLeft = & $m { param($d)
+                $sp = Get-VmfSwapPending -Doc $d
+                if ($sp) { Get-VmfFinishActionName -Kind $(if ([string]$sp.kind -eq 'restore') { 'restore' } else { 'rollback' }) }
+            } $j.Doc
+            $nextStep = if ($finishLeft) { "use $finishLeft. It swaps only the data disks that are left, then starts the machine." } else { 'start Restore this machine.' }
+            $giveUpWhy = "$action of '$vmName' stopped part way when its job stopped, at the step '$([string]$job.phase)'. The service started it again $([int]$job.resumes) times, and it did not finish. The machine can be stopped, or part way. The product keeps the safety copies of the machine and the disks made for it until a restore of the machine finishes. Look at the machine and its disks, then $nextStep"
             # FINISH-END-JOB-1: a finish makes no disk and needs no safety
             # copy - the swap record keeps every disk it needs, and the page
             # offers the finish again. Its record goes, and the record it
@@ -3977,10 +4074,10 @@ function Invoke-VmfFacadeResumeStalledPutBacks {
         # STEP-LOG-6: the job runs again, so a line that cannot be written must
         # not stop the pass, or lose the record of what it started.
         $resumedWords = if ($isFinish) {
-            "$action of '$vmName' stopped part way when its job stopped. The engine started it again (execution $($r.execution)). It swaps only the data disks that are left, then starts the machine."
+            "$action of '$vmName' stopped part way when its job stopped. The service started it again (execution $($r.execution)). It swaps only the data disks that are left, then starts the machine."
         }
         else {
-            "$action of '$vmName' stopped part way when its job stopped, at the step '$([string]$job.phase)'. The engine started it again (execution $($r.execution)), and it goes on from that step with the disks it made."
+            "$action of '$vmName' stopped part way when its job stopped, at the step '$([string]$job.phase)'. The service started it again (execution $($r.execution)), and it goes on from that step with the disks it made."
         }
         & $m { param($rp, $id, $d) Write-VmfStepLine -RunPath $rp -Step 'resume' -Outcome warn -VmId $id -Detail $d } $StorePath $vmId $resumedWords
         $out += [pscustomobject]@{ VmId = $vmId; Kind = $kind; OperationId = $opId; Action = 'resumed'; Execution = [string]$r.execution }
@@ -4067,7 +4164,7 @@ function Invoke-VmfFacadeResumeStalledVolumeChecks {
             continue
         }
         & $m { param($rp, $id, $d) Write-VmfStepLine -RunPath $rp -Step 'resume' -Outcome warn -VmId $id -Detail $d } $StorePath $vmId `
-            "The check of the volumes of '$vmName' started the machine. The check did not finish. The engine started the check again (execution $($r.execution)). The check returns the machine to the power state $powerName."
+            "The check of the volumes of '$vmName' started the machine. The check did not finish. The service started the check again (execution $($r.execution)). The check returns the machine to the power state $powerName."
         $out += [pscustomobject]@{ VmId = $vmId; Action = 'resumed'; Execution = [string]$r.execution }
     }
     @($out)

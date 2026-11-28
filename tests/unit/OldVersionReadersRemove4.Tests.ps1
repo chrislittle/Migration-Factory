@@ -242,23 +242,23 @@ Describe 'OLD-VERSION-READERS-REMOVE-4: rollback.sizeAfter is gone' {
 
 Describe 'OLD-VERSION-READERS-REMOVE-4: vm-state v47 holds what a 1.0 record always holds' {
     It 'the contract, the engine and the sample are version 47' {
-        $script:schema.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion } | Should -Be 51
+        $script:schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion } | Should -Be 52
         $sample = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json'))
-        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 51
+        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 52
         Ovr4Valid $sample | Should -BeTrue
     }
 
     It 'a rollback record has no sizeAfter' {
         $script:schema.properties.rollback.properties.ContainsKey('sizeAfter') | Should -BeFalse
-        Ovr4Valid '{"schemaVersion":51,"runId":"r","vmId":"v","state":"FAILED_ROLLED_BACK","history":[],"rollback":{"rolledBackUtc":"2026-11-12T00:00:00Z","path":"A","sizeAfter":"Standard_D2ds_v5","osDisk":null,"dataDisks":[]}}' | Should -BeFalse
+        Ovr4Valid '{"schemaVersion":52,"runId":"r","vmId":"v","state":"FAILED_ROLLED_BACK","history":[],"rollback":{"rolledBackUtc":"2026-11-12T00:00:00Z","path":"A","sizeAfter":"Standard_D2ds_v5","osDisk":null,"dataDisks":[]}}' | Should -BeFalse
     }
 
     It 'a capture of this attempt needs the first capture beside it' {
         $cap = '{"capacityReservationGroupId":null,"patchSettings":null}'
-        Ovr4Valid ('{"schemaVersion":51,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + '}}') | Should -BeFalse
-        Ovr4Valid ('{"schemaVersion":51,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + ',"original":null}}') | Should -BeFalse
-        Ovr4Valid ('{"schemaVersion":51,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + ',"original":{"vmConfig":' + $cap + '}}}') | Should -BeTrue
+        Ovr4Valid ('{"schemaVersion":52,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + '}}') | Should -BeFalse
+        Ovr4Valid ('{"schemaVersion":52,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + ',"original":null}}') | Should -BeFalse
+        Ovr4Valid ('{"schemaVersion":52,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + ',"original":{"vmConfig":' + $cap + '}}}') | Should -BeTrue
     }
 
     It 'every capture says its capacity reservation group and its patch settings' {
@@ -267,8 +267,8 @@ Describe 'OLD-VERSION-READERS-REMOVE-4: vm-state v47 holds what a 1.0 record alw
             $h.Remove($missing)
             $cap = $h | ConvertTo-Json -Compress
             $full = '{"capacityReservationGroupId":null,"patchSettings":null}'
-            Ovr4Valid ('{"schemaVersion":51,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + ',"original":{"vmConfig":' + $full + '}}}') | Should -BeFalse -Because "vmConfig without $missing"
-            Ovr4Valid ('{"schemaVersion":51,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $full + ',"original":{"vmConfig":' + $cap + '}}}') | Should -BeFalse -Because "original.vmConfig without $missing"
+            Ovr4Valid ('{"schemaVersion":52,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $cap + ',"original":{"vmConfig":' + $full + '}}}') | Should -BeFalse -Because "vmConfig without $missing"
+            Ovr4Valid ('{"schemaVersion":52,"runId":"r","vmId":"v","state":"PRECHECK","history":[],"captured":{"vmConfig":' + $full + ',"original":{"vmConfig":' + $cap + '}}}') | Should -BeFalse -Because "original.vmConfig without $missing"
         }
     }
 

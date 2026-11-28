@@ -126,7 +126,7 @@ function Write-VmfStepLine {
         # STEP-LOG-2 review: the line's own words go into the engine output, so
         # a fact that is only in the line is not lost with it.
         $said = if ($Detail) { " The line said: $Detail" } else { '' }
-        Write-Warning "The run history line '$Step $Outcome'$for could not be written, and the engine goes on: $($_.Exception.Message)$said"
+        Write-Warning "The run history line '$Step $Outcome'$for could not be written, and the job goes on: $($_.Exception.Message)$said"
     }
 }
 

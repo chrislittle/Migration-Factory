@@ -174,7 +174,7 @@ Describe 'ROLLBACK-DISKS-FIRST-1: SAFETY_PRISTINE builds the way back before the
         @($rec.disks | ForEach-Object diskName) | Should -Be @("vm1-osdisk-asitwas-$($rec.stamp)", "vm1-data0-d0-asitwas-$($rec.stamp)")
         @($rec.disks | Where-Object { $null -eq $_.lun }).Count | Should -Be 1
         $rec.pristineSnapshotId | Should -Be (Global:PbdDoc $script:rp).safety.pristineSnapshotId
-        (Global:PbdDoc $script:rp).schemaVersion | Should -Be 51
+        (Global:PbdDoc $script:rp).schemaVersion | Should -Be 52
         Global:PbdLog $script:rp | Should -Match 'made the rollback disks from the first safety copies, before it changes the machine'
     }
 
@@ -614,7 +614,7 @@ Describe 'ROLLBACK-DISKS-FIRST-1: retention and run deletion find them' {
             $now = (Global:PbdDoc $script:rp).safety.rollbackDisksBeforeMove
             $now.complete | Should -BeTrue
             @($now.disks | ForEach-Object diskName) | Should -Not -Contain 'vm1-osdisk-asitwas-202610110700'
-            (Global:PbdDoc $script:rp).schemaVersion | Should -Be 51
+            (Global:PbdDoc $script:rp).schemaVersion | Should -Be 52
         }
         finally { if (Test-Path $script:rp) { Remove-Item $script:rp -Recurse -Force } }
     }
@@ -653,19 +653,19 @@ Describe 'ROLLBACK-DISKS-FIRST-1: the contract, vm-state v22' {
     It 'the store, the schema and the sample say 22, and the sample holds a record of the rollback disks' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
         $sampleText = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         Test-Json -Json $sampleText -SchemaFile $schemaFile -ErrorAction Stop | Should -BeTrue
         $sample = $sampleText | ConvertFrom-Json
-        $sample.schemaVersion | Should -Be 51
+        $sample.schemaVersion | Should -Be 52
         $sample.safety.rollbackDisksBeforeMove.complete | Should -BeTrue
         @($sample.safety.rollbackDisksBeforeMove.disks).Count | Should -BeGreaterThan 1
     }
 
     It 'the record is closed: an unknown field, or a disk with no id, is refused' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
-        $base = { param($disk) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"PLANNED","history":[],"safety":{"rollbackDisksBeforeMove":{"stamp":"202610110700","pristineSnapshotId":"/s/p","complete":true,"disks":[' + $disk + ']}}}' }
+        $base = { param($disk) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"PLANNED","history":[],"safety":{"rollbackDisksBeforeMove":{"stamp":"202610110700","pristineSnapshotId":"/s/p","complete":true,"disks":[' + $disk + ']}}}' }
         Test-Json -Json (& $base '{"lun":null,"diskId":"/d/1","diskName":"d1","madeUtc":"2026-10-11T07:00:00Z"}') -SchemaFile $schemaFile -ErrorAction Stop | Should -BeTrue
         # SWAP-REFUSED-AFTER-STOP-1: Test-Json returns False, and does not throw, for a
         # fault inside a nested list (measured on PowerShell 7.6.7, 2026-10-23), so a

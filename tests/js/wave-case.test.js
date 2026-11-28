@@ -32,7 +32,7 @@ test('a rename to the name of another wave in another letter case is refused', (
   const clash = waveNameClashFor('Prod', ['prod', 'wave-2'], ['wave-1', 'wave-2']);
   eq(clash, { name: 'Prod', other: 'prod', kind: 'case' }, 'the other wave is named');
   eq(waveNameClashNote(clash, 'Prod'),
-    'The names "Prod" and "prod" are different only in letter case. The engine reads them as one wave. Use a different name.',
+    'The names "Prod" and "prod" are different only in letter case. The product reads them as one wave. Use a different name.',
     'the editor says why');
 });
 

@@ -92,7 +92,7 @@ function Approve-VmfPlan {
     }
 
     # The sign-off record: who signed off which waves, and the consent for the
-    # run to carry on by itself (v3). Its planHash still passes every wave
+    # run to carry on by itself (v3). Its planHash still passes every wave it lists
     # while the plan is the text it signed (Test-VmfPlanSignedOff), and a v3
     # record stays the consent after a change (Test-VmfPlanRunConsent) - each
     # wave's own approval is the gate.

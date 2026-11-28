@@ -49,6 +49,10 @@ function Confirm-VmfWaveOptions {
     )
 
     $ErrorActionPreference = 'Stop'
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave are not part
+    # of the migration, so nobody accepts settings for them. Before anything
+    # is read or written.
+    if (Test-VmfReservedWaveName -Wave $Wave) { throw "400: $(Get-VmfReservedWaveRefusal -Wave $Wave -Action 'accept')" }
     # Read the bytes ONCE and hash those, then put them through the same
     # supported-plan gate Read-VmfPlanFile applies. Reading twice - once to
     # hash, once to parse - would leave a gap between the two reads, which is a

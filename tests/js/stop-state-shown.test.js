@@ -150,7 +150,8 @@ test('RUN: the brake card of a stopped migration says Stopped, claims no failure
 
 test('RUN: a stopped migration shows no scheduled start and no Cancel the scheduled start', () => {
   const sched = { wave: 'wave-2', runAtUtc: '2026-11-18T01:00:00Z', scheduledBy: 'lead@example.com', state: 'pending' };
-  eq(page.waveScheduleHtml('wave-2', sched, true, true), { chip: '', cancel: '' });
+  // SCHEDULE-WINDOW-LATE-START-1: and no Set a new start time.
+  eq(page.waveScheduleHtml('wave-2', sched, true, true), { chip: '', cancel: '', newTime: '' });
   ok(page.waveScheduleHtml('wave-2', sched, true, false).cancel.includes(UX_ACT.cancelSchedule), 'with no stop, as before');
 });
 
@@ -159,7 +160,7 @@ test('the page reads the stop record, and passes it to the cards', () => {
   ok(/runStop = stopDoc && stopDoc\.stoppedUtc \? stopDoc : null;/.test(PAGE), 'kept for the cards, and a record with no time is no stop');
   ok(/renderKpis\(allVms, halted, runStop\)/.test(PAGE), 'the brake card');
   ok(/waveStatus\(sts, halted, stopOfWave\(wave, info\.entries, runStop\)\)/.test(PAGE), 'each wave');
-  ok(PAGE.includes('waveScheduleHtml(wave, sched, canOperate(), Boolean(runStop))'), 'the scheduled start');
+  ok(PAGE.includes('waveScheduleHtml(wave, sched, canOperate(), Boolean(runStop),'), 'the scheduled start');
 });
 
 run('stop-state-shown');

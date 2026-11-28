@@ -54,3 +54,58 @@ Describe 'DOC-1: every function the document names exists' {
         $missing -join ', ' | Should -BeNullOrEmpty -Because 'a document describing code that does not exist is worse than none - it manufactures confidence'
     }
 }
+
+# ARCH-REWRITE-1 (2026-11-26): the document had become 408 KB citing 406 work
+# items, and said built work was "not yet implemented" long after it shipped.
+# Two rules keep it straight: every work item it cites is a real item, and a
+# sentence that says something is not built names an item that is still OPEN -
+# so when that item closes, this fails until the sentence is updated.
+# PUBLIC-SYNC-1: docs/backlog does not ship to the public repository, so there
+# these checks are skipped.
+Describe 'ARCH-REWRITE-1: the work items the document names are real, and unbuilt work names an open item' {
+
+    BeforeAll {
+        $script:backlogDir = Join-Path $script:repoRoot 'docs' 'backlog'
+        $script:hasBacklog = Test-Path $script:backlogDir
+        $script:idPattern = '\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[0-9]+\b'
+        $script:itemState = @{}
+        if ($script:hasBacklog) {
+            foreach ($f in Get-ChildItem $script:backlogDir -Filter '*.md') {
+                $text = [System.IO.File]::ReadAllText($f.FullName)
+                $m = [regex]::Match($text, '(?m)^# ([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[0-9]+):')
+                if ($m.Success) { $script:itemState[$m.Groups[1].Value] = [bool]($text -match '(?m)^\*\*OPEN') }
+            }
+            $ledger = Join-Path $script:repoRoot 'docs' 'backlog.md'
+            $script:ledgerIds = if (Test-Path $ledger) { @([regex]::Matches([System.IO.File]::ReadAllText($ledger), $script:idPattern) | ForEach-Object Value) } else { @() }
+        }
+        $body = $script:doc.Substring([Math]::Max(0, $script:doc.IndexOf('<header')))
+        # Each paragraph, list item and table cell, as text.
+        $script:units = @([regex]::Matches($body, '(?s)<(p|li|td)\b[^>]*>.*?</\1>') | ForEach-Object {
+                ($_.Value -replace '<[^>]+>', ' ' -replace '&[a-z]+;', ' ' -replace '\s+', ' ').Trim() })
+        # Standard names with the same shape as an item ID are not items.
+        $notItems = @('SHA-256', 'SHA-1', 'TLS-1', 'UTF-8', 'ISO-8601', 'X-509', 'ASD-STE100')
+        $script:cited = @([regex]::Matches(($script:units -join ' '), $script:idPattern) | ForEach-Object Value | Where-Object { $_ -notin $notItems }) | Sort-Object -Unique
+        # Words that mean the work is not built - not the product's own
+        # "a power state is owed".
+        $script:unbuilt = '(?i)\b(not (yet )?(built|implemented)|not built yet|in a later (release|version)|after 1\.0|is planned|planned for|not yet (proven|run|measured))\b'
+    }
+
+    It 'read the backlog and the document, so this cannot pass by reading nothing' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'docs' 'backlog'))) {
+        $script:itemState.Count | Should -BeGreaterThan 500
+        $script:units.Count | Should -BeGreaterThan 100
+        $script:cited.Count | Should -BeGreaterThan 5
+    }
+
+    It 'every work item the document cites exists' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'docs' 'backlog'))) {
+        $missing = @($script:cited | Where-Object { -not $script:itemState.ContainsKey($_) -and $_ -notin $script:ledgerIds })
+        $missing -join ', ' | Should -BeNullOrEmpty -Because 'a work item the document names must be one a reader can open'
+    }
+
+    It 'a sentence that says something is not built names a work item that is still open' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'docs' 'backlog'))) {
+        $bad = @($script:units | Where-Object { $_ -match $script:unbuilt } | Where-Object {
+                $open = @([regex]::Matches($_, $script:idPattern) | ForEach-Object Value | Where-Object { $script:itemState[$_] })
+                $open.Count -eq 0
+            })
+        $bad -join ' | ' | Should -BeNullOrEmpty -Because 'unbuilt work lives in an open item; the document points to it, and is updated when it closes'
+    }
+}

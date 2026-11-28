@@ -147,7 +147,7 @@ globalThis.noteField = eval(PAGE.match(/const noteField = (\(required = true\) =
 const page = liftAll('migrations.html', ['openModal', 'modalFieldHtml', 'modalHelpHtml', 'modalHelpText', 'closeModal', 'askResolve', 'askHalt', 'retryFacts', 'panelDialog', 'markDialogStale',
   'openDrill', 'capacityLine', 'drawDrill', 'refreshDrill', 'closeDrill', 'refocusDrill', 'revealDiskDelete', 'awaitsServiceCheck', 'awaitsSince', 'serviceHoldLine', 'retryHoldOf', 'waitingHold', 'holdWords',
   'agoSpan', 'drillKey', 'fillRetrySeries', 'retrySeriesOptions', 'lastStopEntry', 'sizeRefusedStop', 'restoreOntoTarget',
-  'machineTimeline', 'attemptStop', 'currentStop', 'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'retryHeld', 'decisionWaiting',
+  'machineTimeline', 'attemptStop', 'currentStop', 'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'retryEntryState', 'retryHeld', 'decisionWaiting',
   'putBackControls', 'finishOffered', 'machinePill', 'shownState', 'restoredPill', 'statePill', 'checkpointLine',
   'restoredNoteHtml', 'restoreEarlierDisks', 'recordedMachineDiskIds', 'madeDiskRows', 'madeDisksHtml', 'recordDiskIdsInUse', 'rollbackOriginalDisks', 'rollbackOriginalsHtml', 'machineStatusOf', 'statusWord', 'statusPill', 'timelineDuration', 'activityLines', 'timelineLine', 'restoreEndAfter', 'restoreEndCard', 'foldedCallLines', 'rollbackFollows', 'stepRetried', 'retriedText']);
 globalThis.openModal = page.openModal;

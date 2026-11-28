@@ -7,14 +7,21 @@
     else can see happens before the last one:
 
       1. The document is there, or nothing is created.
+      1b. RELEASE-NOTES-AUTO-1: the notes are there, or nothing is created:
+         the section "## <version>" of the changelog -NotesPath
+         (tools/_VmfChangelog.ps1). A file that is not there, a version with no
+         section, or an empty section stops here. A release with no notes is
+         never published: unknown is its own answer.
       1a. RELEASE-DRAFT-RERUN-1: read the releases of the repository first,
          drafts included. A tag that already has a published release stops
          here, and so does a tag with more than one draft; nothing is created
          or changed. One draft of the tag is what an earlier run of the same
          version left: this run finishes that draft (an attachment of the
          same name on it is removed first) instead of making a second one.
-      2. Create the release as a DRAFT, with release notes GitHub writes from
-         the commits since the last release. Below 1.0.0 it is a pre-release:
+      2. Create the release as a DRAFT, with that section as its notes. GitHub
+         no longer writes them from the commits: the public repository gets
+         each release with no history, and the private commits hold item ids.
+         Below 1.0.0 it is a pre-release:
          the schemas, the cmdlet names and the install path can still change.
       3. Attach the document (the release's upload address).
       4. Read the release's attachments back: the upload's own answer is not
@@ -37,6 +44,10 @@
 .PARAMETER SbomPath
     The document tools/New-VmfSbom.ps1 wrote.
 
+.PARAMETER NotesPath
+    The changelog: CHANGELOG.md at the root of the public repository; the
+    private repository keeps it with the files the export copies there. Each release writes its section there before the release.
+
 .PARAMETER Rest
     { param($Method, $Uri, $Body, $InFile, $ContentType) }. Tests give a
     stand-in GitHub; the default calls the API with -Token.
@@ -46,6 +57,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')][string]$Repository,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][string]$SbomPath,
+    [Parameter(Mandatory)][string]$NotesPath,
     [string]$Token = $env:GH_TOKEN,
     [scriptblock]$Rest
 )
@@ -54,6 +66,9 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $SbomPath -PathType Leaf)) {
     throw "There is no bill of materials at $SbomPath, so no release was created."
 }
+. (Join-Path $PSScriptRoot '_VmfChangelog.ps1')
+try { $notes = Get-VmfChangelogSection -Path $NotesPath -Version $Version }
+catch { throw "$($_.Exception.Message) No release was created." }
 if (-not $Rest) {
     $headers = @{
         Authorization          = "Bearer $Token"
@@ -104,7 +119,7 @@ else {
     $body = @{
         tag_name               = $tag
         name                   = $tag
-        generate_release_notes = $true
+        body                   = $notes
         draft                  = $true
         prerelease             = ([version]$Version -lt [version]'1.0.0')
     } | ConvertTo-Json
@@ -126,7 +141,9 @@ catch {
     throw "The bill of materials did not attach to $tag, so the release stays a draft that only writers of the repository see ($($draft.html_url)): $($_.Exception.Message). Attach the file to the draft and publish it, or delete the draft."
 }
 
-$published = & $Rest 'Patch' "$api/$($draft.id)" (@{ draft = $false } | ConvertTo-Json) $null $null
+# The publish carries the notes too: a draft an earlier run left is finished
+# with the notes of this run.
+$published = & $Rest 'Patch' "$api/$($draft.id)" (@{ draft = $false; body = $notes } | ConvertTo-Json) $null $null
 if ($published.draft -ne $false) {
     throw "GitHub still reports $tag as a draft after the publish ($($published.html_url))."
 }

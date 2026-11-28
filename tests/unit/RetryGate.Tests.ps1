@@ -141,6 +141,75 @@ Describe 'RETRY-GATE-1: a retry in a wave that cannot start is refused, and name
     }
 }
 
+Describe 'RETRY-STALE-FAILURE-1: a failed Verifying of an earlier attempt never sends the retry to Verifying' {
+    # MOVE-1 of CODE-AUDIT-1, run through the product's Resolve-VmfDecision. The
+    # first attempt failed Verifying and rolled back; the second stopped with a
+    # returned stop (outcome ok). The retry went to Verifying, and the failed
+    # Verifying rolled back a machine that never moved. Every gate passes here,
+    # so only the entry state decides.
+    BeforeEach {
+        $script:fx = Script:NewRun
+        Script:Ack $script:fx; Script:Accept $script:fx; Script:SignOff $script:fx
+        # Attempt 1 failed Verifying and rolled back; a person tried again.
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:fx.Run; vm = $script:vm } {
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'FAILED_ROLLED_BACK' -Outcome fail -ReasonCode 'validationFailedAfterConversion' `
+                -MachineState 'restored' -Detail 'The Verifying step failed, and the product rolled the machine back to how it was.' | Out-Null
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'PRECHECK' -Outcome ok -Detail 'Decision resolved by operator@example.com: retry. The machine returns to Checking.' | Out-Null
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'GUEST_PREP' -Outcome ok | Out-Null
+        }
+    }
+
+    It 'THE DEFECT: attempt 2 stopped untouched - the retry goes to Checking, with a new attempt' {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:fx.Run; vm = $script:vm } {
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'FAILED_NEEDS_ATTENTION' -Outcome ok -ReasonCode 'guestPrepBlocked' `
+                -MachineState 'untouched' -Detail 'The check script answered BLOCKED.' | Out-Null
+        }
+        $r = Script:Retry $script:fx
+        $r.ReturnTo | Should -Be 'PRECHECK' -Because 'the failed Verifying belongs to attempt 1, which rolled back'
+        $r.NewState | Should -Be 'PRECHECK'
+        $doc = Script:Doc $script:fx
+        $doc.safety.PSObject.Properties['earlierCopies'] | Should -Not -BeNullOrEmpty -Because 'a retry from Checking is a new attempt, with new safety copies'
+        [string]$doc.safety.pristineSnapshotId | Should -BeNullOrEmpty
+    }
+
+    It 'THE SECOND FORM: attempt 2 owes a check of the volumes - the retry is taken at Checking, not refused' {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:fx.Run; vm = $script:vm } {
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'FAILED_NEEDS_ATTENTION' -Outcome ok -ReasonCode 'volumesNotChecked' `
+                -MachineState 'changed' -Detail 'The product did not try this machine again. The check of the volumes could not run.' `
+                -Amend { param($d) Set-VmfVolumesCheckOwed -Doc $d -Verdict 'UNKNOWN' -Kind 'rollback' } | Out-Null
+        }
+        $r = Script:Retry $script:fx
+        $r.ReturnTo | Should -Be 'PRECHECK' -Because 'Checking runs the check of the volumes first'
+        (Script:Doc $script:fx).state | Should -Be 'PRECHECK'
+    }
+
+    It 'Check the volumes found every volume, then the retry - Checking, never Verifying' {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:fx.Run; vm = $script:vm } {
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'FAILED_NEEDS_ATTENTION' -Outcome ok -ReasonCode 'volumesNotChecked' `
+                -MachineState 'changed' -Detail 'The product did not try this machine again. The check of the volumes could not run.' `
+                -Amend { param($d) Set-VmfVolumesCheckOwed -Doc $d -Verdict 'UNKNOWN' -Kind 'rollback' } | Out-Null
+            # Invoke-VmfVolumesCheck on a MATCH: one line in the state the
+            # machine has, and the record that owed the check removed.
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'FAILED_NEEDS_ATTENTION' -Outcome ok -MachineState 'restored' `
+                -Amend { param($d) if ($d.PSObject.Properties['volumesCheckOwed']) { $d.PSObject.Properties.Remove('volumesCheckOwed') } } `
+                -Detail 'Every volume is mounted.' | Out-Null
+        }
+        $r = Script:Retry $script:fx
+        $r.ReturnTo | Should -Be 'PRECHECK'
+        (Script:Doc $script:fx).safety.PSObject.Properties['earlierCopies'] | Should -Not -BeNullOrEmpty
+    }
+
+    It 'a failed Verifying of THIS attempt that left the machine on its new size still repeats Verifying only' {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:fx.Run; vm = $script:vm } {
+            Add-VmfStateTransition -RunPath $rp -VmId $vm -NewState 'FAILED_NEEDS_ATTENTION' -Outcome fail -ReasonCode 'validationFailedAfterConversion' `
+                -MachineState 'changed' -Detail 'The Verifying step failed.' | Out-Null
+        }
+        $r = Script:Retry $script:fx
+        $r.ReturnTo | Should -Be 'VALIDATING'
+        [string](Script:Doc $script:fx).safety.pristineSnapshotId | Should -Be '/subscriptions/s/snapshots/vm1-vmf-rg-test-pristine' -Because 'a retry of Verifying keeps the copies of the conversion it checks'
+    }
+}
+
 Describe 'RETRY-GATE-1: the gate is the engine''s, not a narrower copy' {
 
     It 'a plan entry with no wave is refused in words, not with an error the page cannot read' {

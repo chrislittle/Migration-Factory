@@ -19,7 +19,7 @@ globalThis.SAYS_ITSELF = liftConst('migrations.html', 'SAYS_ITSELF');
 globalThis.STEP_MAP = liftConst('migrations.html', 'STEP_MAP');
 const UX_ACT = liftConst('migrations.html', 'UX_ACT');
 globalThis.UX_ACT = UX_ACT;
-const page = liftAll('migrations.html', ['stepText', 'retryFacts', 'askResolve']);
+const page = liftAll('migrations.html', ['stepText', 'retryEntryState', 'retryFacts', 'askResolve']);
 
 const vmId = '/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm1';
 const stopLine = 'The product did not try this machine again. These volumes were mounted before the move and are not mounted now: /var/crash.';

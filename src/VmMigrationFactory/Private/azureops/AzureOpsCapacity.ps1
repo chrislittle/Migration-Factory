@@ -273,6 +273,31 @@ function Get-VmfRetailPrice {
     catch { $null }
 }
 
+function Test-VmfReservationCreateRefused {
+    <#
+    .SYNOPSIS
+        RESERVATION-THROTTLED-READ-1: did Azure refuse a create of a capacity
+        reservation, so that this create made nothing? Pure, and it must not
+        throw: it runs inside a catch block.
+    .DESCRIPTION
+        Only a status from 400 to 499 that is not a passing fault says so: Azure
+        read the request and refused it (a quota, a policy, a parameter, a
+        permission). A throttle (429) or a timeout (408), a 5xx, a broken
+        connection, or an error with no status is NOT a refusal: the answer was
+        lost, and the create can have reached Azure. The status is read the way
+        every retry reads it (Resolve-VmfOperationError,
+        Get-VmfTransientVerdict).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][AllowNull()]$ErrorRecord)
+    try {
+        $verdict = Get-VmfTransientVerdict -ErrorInfo (Resolve-VmfOperationError -ErrorRecord $ErrorRecord)
+        $status = $verdict.StatusCode
+        [bool]($null -ne $status -and $status -ge 400 -and $status -le 499 -and -not $verdict.Transient)
+    }
+    catch { $false }
+}
 function New-VmfCapacityReservation {
     <#
     .SYNOPSIS
@@ -302,10 +327,45 @@ function New-VmfCapacityReservation {
         # UNINSTALL-RESERVE-1: tags that find it after the product is gone
         # (Get-VmfReservationTags). Put on the group and the reservation when
         # they are created.
-        [Parameter()][hashtable]$Tags
+        [Parameter()][hashtable]$Tags,
+        # RESERVATION-THROTTLED-READ-1: the caller's record, across every try
+        # of Invoke-VmfAzOperation, of whether a reservation may exist:
+        # MayExist is set before each create is sent and when a read finds the
+        # reservation, and put back only when Azure refused that create
+        # (Test-VmfReservationCreateRefused). A later try that fails on a read
+        # cannot say what an earlier try's create did, so the caller reads this,
+        # never the last error alone.
+        [Parameter()][hashtable]$AskState
     )
 
     $ctx = Get-VmfAzContextForSubscription -SubscriptionId $SubscriptionId
+    # One create, marked before it is sent. A create whose answer is lost - a
+    # 5xx, a timeout, a broken connection - can still have reached Azure.
+    $askCreate = {
+        param([hashtable]$CreateParams)
+        $before = if ($AskState) { [bool]$AskState['MayExist'] } else { $false }
+        if ($AskState) { $AskState['MayExist'] = $true }
+        try { New-AzCapacityReservation @CreateParams }
+        catch {
+            $createError = $_
+            if ($AskState -and (Test-VmfReservationCreateRefused -ErrorRecord $createError)) {
+                # RESERVATION-THROTTLED-READ-1 review: a refusal stands only
+                # when Azure then has no such reservation. An HTTP retry inside
+                # the Az cmdlet can be refused (a 409) after its first request
+                # made the reservation - not verified either way. So read it
+                # once by name: not found is the refusal; found, or a read that
+                # fails, is unknown, and the mark stays.
+                $foundAfter = $true
+                try {
+                    $null = Get-AzCapacityReservation -ResourceGroupName $ResourceGroupName `
+                        -ReservationGroupName $GroupName -Name $CreateParams['Name'] -DefaultProfile $ctx -ErrorAction Stop
+                }
+                catch { if (Test-VmfAzNotFound -ErrorRecord $_) { $foundAfter = $false } }
+                if (-not $foundAfter) { $AskState['MayExist'] = $before }
+            }
+            throw $createError
+        }
+    }
     # MISSING-READ-2: only a NotFound is "no group yet", and the same for the
     # reservation below. A read Azure does not answer throws, and the claim
     # says the reservation failed - never a second create sent on a guess.
@@ -354,6 +414,7 @@ function New-VmfCapacityReservation {
     catch {
         if (-not (Test-VmfAzNotFound -ErrorRecord $_)) { throw }
     }
+    if ($reservation -and $AskState) { $AskState['MayExist'] = $true }
     if (-not $reservation) {
         $resParams = @{
             ResourceGroupName = $ResourceGroupName; ReservationGroupName = $GroupName
@@ -363,13 +424,13 @@ function New-VmfCapacityReservation {
         if ($Zone) { $resParams.Zone = $Zone }
         # The same rule: the removal finds the reservation by its group.
         if ($Tags) {
-            try { $reservation = New-AzCapacityReservation @resParams -Tag $Tags }
+            try { $reservation = & $askCreate (@{ Tag = $Tags } + $resParams) }
             catch {
                 Write-Warning ("The capacity reservation '$resName' was refused with its tags, so it is made without them. " +
                                "Azure said: $($_.Exception.Message)")
             }
         }
-        if (-not $reservation) { $reservation = New-AzCapacityReservation @resParams }
+        if (-not $reservation) { $reservation = & $askCreate $resParams }
     }
 
     # ODCR-VERIFY-1. An ODCR can complete or fail depending on Azure, so a
@@ -437,7 +498,12 @@ function Wait-VmfReservationProvisioned {
 
         if ($last -eq 'Succeeded') { return $r }
         if ($last -in @('Failed', 'Canceled')) {
-            throw "Azure did not provision the capacity reservation '$Name' in '$ReservationGroupName': provisioningState is $last. The capacity was not held."
+            # RESERVATION-THROTTLED-READ-1: Azure's answer that nothing is
+            # held, marked so the caller tells it from a read that failed.
+            $notHeld = [System.InvalidOperationException]::new(
+                "Azure did not provision the capacity reservation '$Name' in '$ReservationGroupName': provisioningState is $last. The capacity was not held.")
+            $notHeld.Data['vmfReservationNotHeld'] = $true
+            throw $notHeld
         }
         if ((Get-Date) -ge $deadline) {
             # RESERVING-STUCK-1: silence is not a no. Azure can still finish
@@ -765,3 +831,56 @@ function Get-VmfVmCapacityReservationGroupId {
     return $null
 }
 
+function Get-VmfCapacityReservationGroupVmIds {
+    <#
+    .SYNOPSIS
+        RESERVATION-JOIN-RACE-1: the resource ID of each machine that Azure
+        shows in one capacity reservation group, read by the group's resource
+        ID. Release takes these out of the group as well as the machines the
+        quota record names, because a record can miss one.
+    .DESCRIPTION
+        GET {group id}?api-version=2024-07-01, with no $expand. SAFETY-2
+        measured on 2026-08-27 (tests/lab/Invoke-SafetyDrill.ps1) that
+        Get-AzCapacityReservation does not fill VirtualMachinesAssociated, and
+        gives it empty whether or not a machine is on the reservation, so the
+        group is read by REST.
+        RESERVATION-GROUP-READ-1: this GET first sent
+        $expand=virtualMachinesAssociated, and ARM refused every call with
+        HTTP 400 "The request URL is not valid" (lab, 2026-11-26). The Learn
+        page of Capacity Reservation Groups - Get (api-version 2024-07-01)
+        lists instanceView as the only $expand value. The plain GET (az
+        capacity reservation group show, same lab, same day) named the
+        machines in the group. The action is
+        Microsoft.Compute/capacityReservationGroups/read, which the VMF
+        Assessment role already holds (Get-AzCapacityReservationGroup in
+        data/rbac-actions.json), and the VMF Migration role holds every action
+        of that role, so no role changes.
+        The group holds one on-demand capacity reservation for each size of its
+        cell, so the list can hold machines of other sizes: the caller reads
+        each machine's size. Only entries with an id count (@($null).Count is 1).
+        No machines only when Azure says not found - the group or its resource
+        group. Any other answer throws: a read Azure refused or did not give is
+        never "no machines".
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][string]$GroupId)
+    $null = Assert-VmfResourceId -ResourceId $GroupId -Kind 'capacity reservation group'
+    if ($GroupId -notmatch '(?i)^/subscriptions/[^/?#&]+/resourceGroups/[^/?#&]+/providers/Microsoft\.Compute/capacityReservationGroups/[^/?#&]+$') {
+        throw "Not a full capacity reservation group resource ID: '$GroupId'."
+    }
+    $r = Invoke-VmfArmRequest -Method GET -Path ($GroupId + '?api-version=2024-07-01')
+    $code = if ($r) { [int]$r.StatusCode } else { 0 }
+    $content = if ($r) { [string]$r.Content } else { '' }
+    if ($code -eq 404) {
+        $errorCode = ''
+        try { $errorCode = [string](($content | ConvertFrom-Json -Depth 10).error.code) } catch { $errorCode = '' }
+        if ($errorCode -in @('ResourceNotFound', 'ResourceGroupNotFound')) { return @() }
+    }
+    if ($code -ne 200 -or -not $content) {
+        throw "The read of the capacity reservation group '$GroupId' failed with HTTP $($code): $content"
+    }
+    $props = ($content | ConvertFrom-Json -Depth 20).properties
+    $list = if ($props -and $props.PSObject.Properties['virtualMachinesAssociated']) { @($props.virtualMachinesAssociated) } else { @() }
+    @($list | Where-Object { $_ -and $_.PSObject.Properties['id'] -and [string]$_.id } | ForEach-Object { [string]$_.id })
+}

@@ -147,7 +147,7 @@ Describe 'SAFETY-RETRY-1: a retry from the first step keeps the earlier copies o
         $schema = Get-Content $script:schemaFile -Raw | ConvertFrom-Json
         # Derived, not pinned: VERIFY-FP-1 part 3 raised the contract to v10.
         $current = InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }
-        $schema.properties.schemaVersion.const | Should -Be $current
+        @($schema.properties.schemaVersion.enum)[-1] | Should -Be $current
         (SrDoc $script:rp).schemaVersion | Should -Be $current
         { Test-Json -Json ((SrDoc $script:rp) | ConvertTo-Json -Depth 30) -SchemaFile $script:schemaFile -ErrorAction Stop } | Should -Not -Throw
     }

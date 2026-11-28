@@ -186,6 +186,13 @@ function Restore-VmfVm {
     # RESTORE-ORIGINAL-DELETE-RESTART-1: the words a restore that did not happen ends
     # with, kept on its checkpoint as it is marked ended (ended.why).
     $endWhy = ''
+    # RESTORE-KEEP-NAME-MIX-1: a restore that ends with the machine part way,
+    # on disks from two moments, keeps the safety copies (Close-VmfPutBackJob).
+    $endHold = $false
+    # RESTORE-KEEP-NAME-MIX-1 (review 2, 3): set once every disk is back from
+    # the copy, before the start - a start that fails or times out after that
+    # is not a machine on disks from two moments.
+    $allDisksBack = $false
     try {
     # RESTORE-ONE-AT-A-TIME-1: one restore of a machine at a time,
     # and none while a wave worker holds it. Taken before anything is read from
@@ -480,7 +487,13 @@ function Restore-VmfVm {
     else {
     # RESTORE-END-JOB-1 (rule 4): the checkpoint, before the start line and
     # before anything changes. If it cannot be written, the restore stops here.
-    $powerAtStart = Get-VmfJobStartPower -RunPath $RunPath -VmId $VmId -Step 'restore' -JobWords 'the restore'
+    # RESTORE-KEEP-NAME-MIX-1 (review): over a restore that did not finish
+    # and holds the copies, the machine is stopped by that restore - the power
+    # state to return to is the one that restore found.
+    # A held record with no power state the return knows: not read again -
+    # that read would give the stop - and the line says so.
+    $heldPower = Get-VmfPutBackHeldPower -Doc $doc
+    $powerAtStart = if ($heldPower -eq 'unknown') { $null } elseif ($heldPower) { $heldPower } else { Get-VmfJobStartPower -RunPath $RunPath -VmId $VmId -Step 'restore' -JobWords 'the restore' }
     $jobToken = New-VmfPutBackJob -RunPath $RunPath -VmId $VmId -Kind 'restore' -OperationId $(if ($CorrelationId) { $CorrelationId } else { [guid]::NewGuid().ToString() }) `
         -StartedBy $RestoredBy -Note $Note -Stamp $stamp -PowerAtStart $powerAtStart `
         -Options @{ from = $From; diskNaming = $naming; acceptPreserveRisk = [bool]$AcceptPreserveRisk; snapshotId = $(if ($SnapshotId) { $SnapshotId } else { $null })
@@ -491,6 +504,14 @@ function Restore-VmfVm {
         -Before ([pscustomobject][ordered]@{ osDisk = $current; dataDisks = @($liveData); sizeNow = [string]$sizeNow })
     Write-VmfEvent -RunPath $RunPath -Step 'restore' -Outcome start -VmId $VmId -CorrelationId $CorrelationId `
         -Detail "restoring from safety copy (naming=$naming) by $RestoredBy"
+    if ($heldPower -eq 'unknown') {
+        Write-VmfStepLine -RunPath $RunPath -Step 'restore' -Outcome info -VmId $VmId `
+            -Detail 'An earlier restore of the machine did not finish, and its record does not give the power state that it found. The machine runs at the end of the restore. Then set the power state that you want.'
+    }
+    elseif ($heldPower) {
+        Write-VmfStepLine -RunPath $RunPath -Step 'restore' -Outcome info -VmId $VmId `
+            -Detail "An earlier restore of the machine did not finish. At the end, the restore returns the machine to the power state that the earlier restore found: $(($heldPower -replace '^PowerState/', ''))."
+    }
     if ($preWords) { Write-VmfEvent -RunPath $RunPath -Step 'restore' -Outcome info -VmId $VmId -Detail $preWords }
     }
     # MADE-DISK-RECORD-1 (rule 4): the disks an earlier restore made from the
@@ -843,8 +864,11 @@ function Restore-VmfVm {
 
     # RESTORE-END-JOB-1: each OS disk step saves when it ends. A resume that
     # finds a delete not saved asks Azure first (Remove-VmfDiskForResume):
-    # keeping the name, the disk made under it has the original's resource id,
-    # and only the copy it was made from tells the two apart.
+    # keeping the name, the disk made under it has the original's resource id.
+    # RESTORE-RESUME-SAME-COPY-1: the copy it was made from does not tell the
+    # two apart (a rollback or an earlier restore made the original from the
+    # same copy). This job's own checkpoints do: before originalRemoved, the
+    # disk under the name is the original, unless it is on the machine.
     if ($naming -eq 'preserve') {
         if (-not (& $stepDone 'osOnTemp')) {
         # The temporary disk was made, read back and given its controller
@@ -873,7 +897,10 @@ function Restore-VmfVm {
         if (-not $keptWhy -and -not (& $stepDone 'originalRemoved')) {
         try {
             if (& $wasDone 'osOnTemp') {
-                $null = Remove-VmfDiskForResume -RunPath $RunPath -VmId $VmId -DiskId ([string]$current.id) -ResourceGroupName $current.resourceGroup -DiskName $current.name -NotFrom $snapshot
+                # RESTORE-RESUME-SAME-COPY-1: never kept for the copy it came
+                # from - after a rollback or an earlier restore, the original
+                # was made from the same copy.
+                $null = Remove-VmfDiskForResume -RunPath $RunPath -VmId $VmId -DiskId ([string]$current.id) -ResourceGroupName $current.resourceGroup -DiskName $current.name -OnMachine $VmId
             }
             else {
             Invoke-VmfAzOperation -Name 'restore:removeOriginal' -RunPath $RunPath -VmId $VmId -Operation {
@@ -912,13 +939,55 @@ function Restore-VmfVm {
             throw $backEnd
         }
         if (-not (& $stepDone 'osSwapped')) {
-        # Only now can the disk that keeps the name be made: the name was in
-        # use until the original was deleted. SAFETY-CMK-1: read back too.
-        $newId = New-VmfOsDiskFromCopy -Context $restoreContext -OpName 'restore:createDisk' `
-            -ResourceGroupName $finalRg -DiskName $finalName -SnapshotId $snapshot -Location $current.location -SkuName $newSku -Zone $zone `
-            -Disk $capturedVm.osDisk
-        $osPending = $finalName
-        & $allowController $finalName $finalRg
+        # RESTORE-KEEP-NAME-MIX-1: the original OS disk is gone now. If Azure
+        # refuses the disk under the old name, or the swap onto it, the machine
+        # is on the temporary OS disk (the copy) with every data disk of now.
+        # The catch of the stopped window started it like that. Now it stays
+        # STOPPED, on record (Invoke-VmfRestoreKeepNameStop), and the
+        # checkpoint keeps the safety copies (-Hold below).
+        $keepStep = 'make'
+        $finalMade = [System.Collections.Generic.List[string]]::new()
+        try {
+            # Only now can the disk that keeps the name be made: the name was in
+            # use until the original was deleted. SAFETY-CMK-1: read back too.
+            $newId = New-VmfOsDiskFromCopy -Context $restoreContext -OpName 'restore:createDisk' `
+                -ResourceGroupName $finalRg -DiskName $finalName -SnapshotId $snapshot -Location $current.location -SkuName $newSku -Zone $zone `
+                -Disk $capturedVm.osDisk -OnMade { param($madeId) $finalMade.Add([string]$madeId) }
+            $osPending = $finalName
+            $keepStep = 'controller'
+            & $allowController $finalName $finalRg
+            $keepStep = 'swap'
+            Invoke-VmfAzOperation -Name 'restore:swapDisk' -RunPath $RunPath -VmId $VmId -Operation {
+                Set-VmfVmOsDisk -ResourceGroupName $rg -Name $vmName -DiskId $newId -DiskName $finalName
+            } | Out-Null
+        }
+        catch {
+            # A lost hold of the machine: another job has it, so this one
+            # changes nothing more - the catch below never starts it.
+            if ($_.Exception.Message -match 'abandon this VM') {
+                $lostHold = [System.InvalidOperationException]::new($_.Exception.Message)
+                $lostHold.Data['vmfRestoreStranded'] = $true
+                throw $lostHold
+            }
+            # With no data disk to put back, every disk the restore puts back
+            # is from the copy: the catch below starts the machine on the
+            # temporary OS disk, as before (RESTORE-KEEP-NAME-NO-DATA-RECORD-1).
+            if (-not @($dataPlan.Restore).Count) { throw }
+            # Azure made the disk and its read-back refused it (SAFETY-CMK-1).
+            if ($keepStep -eq 'make' -and $finalMade.Count) { $keepStep = 'readBack' }
+            try {
+                $endWhy = Invoke-VmfRestoreKeepNameStop -RunPath $RunPath -VmId $VmId -ResourceGroupName $rg -VmName $vmName -OriginalName ([string]$current.name) `
+                    -Step $keepStep -Why ([string]$_.Exception.Message) -TempName $tempName -TempId $tempId `
+                    -FinalId $(if ($finalMade.Count) { $finalMade[0] } else { '' }) -TempDataNames @($dataPending)
+                $endHold = $true
+                $keepStop = [System.InvalidOperationException]::new($endWhy)
+            }
+            catch { $keepStop = [System.InvalidOperationException]::new($_.Exception.Message) }
+            # Said already. The catch below starts nothing on any disk.
+            $keepStop.Data['vmfRestoreStranded'] = $true
+            throw $keepStop
+        }
+        Save-VmfPutBackJobStep -Token $jobToken -Phase 'osSwapped' -Data @{ os = [pscustomobject]@{ newId = [string]$newId; finalName = [string]$finalName } }
         }
     }
 
@@ -973,7 +1042,7 @@ function Restore-VmfVm {
     else {
     $dataResult = Invoke-VmfResumableDataRestore -Context $restoreContext `
         -VmName $vmName -Plan $dataPlan -Naming $naming -Location $current.location -Zone $zone -Made $dataMade -TempMade $tempData -Progress $dataProgress `
-        -UsedBy $(if ($preMade) { 'restore' } else { '' }) -Resuming:(& $wasDone 'osSwapped')
+        -UsedBy $(if ($preMade) { 'restore' } else { '' }) -JobToken $jobToken -Resuming:(& $wasDone 'osSwapped')
     Save-VmfPutBackJobStep -Token $jobToken -Phase 'dataSwapped' -Data @{ result = [pscustomobject]@{ newId = [string]$newId; finalName = [string]$finalName; data = $dataResult } }
     }
     # SWAP-REFUSED-AFTER-STOP-1 (review): on record the moment the data restore
@@ -1002,6 +1071,10 @@ function Restore-VmfVm {
     # other disks are back from the copy. Stopped, and recorded below.
     $swapLeft = @(@($dataResult.Left) | Where-Object { $_ })
     if (-not $leftStopped.Count -and -not $swapLeft.Count -and -not (& $stepDone 'started')) {
+        # RESTORE-KEEP-NAME-MIX-1 (review 3): every disk is back from the copy
+        # here. A start Azure refuses or does not finish in time goes to the
+        # recover start below, and the return to the power state runs.
+        $allDisksBack = $true
         Invoke-VmfAzOperation -Name 'restore:start' -RunPath $RunPath -VmId $VmId -Operation {
             Start-VmfVm -ResourceGroupName $rg -Name $vmName
         } | Out-Null
@@ -1058,6 +1131,20 @@ function Restore-VmfVm {
             Write-VmfStepLine -RunPath $RunPath -Step 'restore' -Outcome fail -VmId $VmId `
                 -Detail "The restore did not finish, and the machine is left STOPPED: $(Format-VmfEmptyDataLuns $empty). $failure"
             throw "The restore did not finish, and the machine is left STOPPED: $(Format-VmfEmptyDataLuns $empty). Restore failure: $failure"
+        }
+        # RESTORE-KEEP-NAME-MIX-1 (review): this restore runs over one that
+        # did not finish and holds the copies (held) - a restore that left the
+        # machine stopped on disks from two moments, or one the service gave up
+        # on, part way. The machine was stopped when this restore found it, on
+        # disks this restore has not mended, so it is never started here: it
+        # would run on those disks. The hold stays on the checkpoint.
+        # Only while a disk is not back from the copy: once every disk is back,
+        # the path below (the recover start, the power return) applies.
+        if ($jobToken -and (Get-VmfRecordField -Object $jobToken.Job -Name 'held') -and -not $allDisksBack) {
+            $endWhy = "The restore did not finish, and the machine is left stopped. An earlier restore of the machine did not finish, so its disks can be from two moments, and the product does not start it. Correct the cause, then select Restore this machine again. Restore failure: $failure"
+            $endHold = $true
+            Write-VmfStepLine -RunPath $RunPath -Step 'restore' -Outcome fail -VmId $VmId -Detail $endWhy
+            throw $endWhy
         }
         try {
             Invoke-VmfAzOperation -Name 'restore:recoverStart' -RunPath $RunPath -VmId $VmId -Operation {
@@ -1169,12 +1256,10 @@ function Restore-VmfVm {
         Add-VmfStateTransition -RunPath $RunPath -VmId $VmId -NewState ([string]$doc.state) -Outcome fail -MachineState 'changed' -ReasonCode 'volumesNotBack' `
             -Detail "The restore swapped on the disks from the safety copy. Not every volume is mounted. $([string]$volumes.words) $(Get-VmfVolumesCheckNextStep)" | Out-Null
     }
-    # SKIP-CHANGED-FREED-1: a machine left out while it was changed kept its
-    # claim in this run. The record now says it is restored, so the claim
-    # goes - by the settled-claim rule, which still keeps it while a data disk
-    # swap is left. Never a failed restore: the end of a wave asks again.
-    try { Remove-VmfSettledVmClaim -RunPath $RunPath -VmId $VmId | Out-Null }
-    catch { Write-Warning "The claim of '$vmName' was not released: $($_.Exception.Message)" }
+    # SKIP-CHANGED-FREED-1 with RESTORE-CROSS-RUN-2: the claim is given back
+    # when this restore ends, in its finally (Exit-VmfMachineLease ->
+    # Remove-VmfPutBackVmClaim), by the record written above - which still
+    # keeps it while a data disk swap is left.
 
     # The id change must be REPORTED, never silent - this is the line an
     # operator needs when their next terraform plan shows a replacement.
@@ -1243,7 +1328,7 @@ function Restore-VmfVm {
         # with an answer it said - never resumed. Never throws.
         # Only a job that held the machine did anything: a resume the hold
         # refused stays open, and the timer asks again.
-        if ($machineLease) { Close-VmfPutBackJob -Token $jobToken -Why $endWhy }
+        if ($machineLease) { Close-VmfPutBackJob -Token $jobToken -Why $endWhy -Hold:$endHold }
         # RESTORE-ONE-AT-A-TIME-1: on every exit. Never throws.
         Exit-VmfMachineLease -Token $machineLease
         # Put it back whatever happened, so the next operation in this process

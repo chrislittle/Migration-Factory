@@ -10,10 +10,14 @@ name: Release
 #      job waits for it, up to two hours, and refuses unless it passed. It
 #      does not run the suite again: that took about an hour in one job
 #      (RELEASE-NO-SECOND-SUITE-1);
+#   1a. reads the release notes of the version: its section of CHANGELOG.md
+#      (tools/_VmfChangelog.ps1). With no notes nothing is tagged: a release
+#      is never published with no notes;
 #   2. makes the bill of materials (tools/New-VmfSbom.ps1: an SPDX 2.3
 #      document of what the release contains and what the install pulls in);
 #   3. tags the commit v<version> and pushes the tag;
-#   4. publishes the GitHub Release with the bill of materials attached
+#   4. publishes the GitHub Release with the bill of materials attached and
+#      the version's section of CHANGELOG.md as its notes
 #      (tools/Publish-VmfRelease.ps1: it refuses a tag that already has a
 #      release, makes a draft, and publishes it only when the attachment is
 #      read back). Below 1.0.0 it is a pre-release.
@@ -77,6 +81,16 @@ jobs:
           "number=$number" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
+      - name: Check the release notes of the version
+        shell: pwsh
+        env:
+          VMF_VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./tools/_VmfChangelog.ps1
+          $null = Get-VmfChangelogSection -Path CHANGELOG.md -Version $env:VMF_VERSION
+          Write-Host "CHANGELOG.md holds the release notes of $env:VMF_VERSION."
+
       # RELEASE-NO-SECOND-SUITE-1: the push CI of THIS commit, not a pull
       # request run (that tests the pull request merged into its base, which
       # is another commit), and not the newest commit of main.
@@ -120,4 +134,4 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $sbom = Join-Path $env:RUNNER_TEMP "migration-factory-$env:VMF_VERSION.spdx.json"
-          ./tools/Publish-VmfRelease.ps1 -Repository $env:GITHUB_REPOSITORY -Version $env:VMF_VERSION -SbomPath $sbom
+          ./tools/Publish-VmfRelease.ps1 -Repository $env:GITHUB_REPOSITORY -Version $env:VMF_VERSION -SbomPath $sbom -NotesPath CHANGELOG.md

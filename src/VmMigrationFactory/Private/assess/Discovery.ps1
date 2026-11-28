@@ -61,7 +61,7 @@ Resources
          // the first screen, so it needs the fact here.
          identityType = tostring(identity.type),
          identityPrincipalId = tostring(identity.principalId),
-         // ADE-2: Azure Disk Encryption, at SCAN time. The engine already
+         // ADE-2: Azure Disk Encryption, at SCAN time. The product already
          // refuses an encrypted machine, but it learned this from the VM
          // extensions at the moment the wave ran - so the machine stopped
          // mid-migration, days after somebody planned around it.

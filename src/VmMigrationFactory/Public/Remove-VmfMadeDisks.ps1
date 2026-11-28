@@ -71,7 +71,7 @@ function Remove-VmfMadeDisks {
     $previousAzContext = Use-VmfSubscriptionContext -SubscriptionId $subscriptionId
     $lease = $null
     try {
-        $lease = Enter-VmfMachineLease -RunPath $RunPath -VmId $recorded -Holder (Get-VmfMachineLeaseHolder -Kind 'restore' -CorrelationId $CorrelationId)
+        $lease = Enter-VmfMachineLease -RunPath $RunPath -VmId $recorded -Holder (Get-VmfMachineLeaseHolder -Kind 'deletemade' -CorrelationId $CorrelationId)
         # Read again under the hold: the record the disks come from is the one
         # no other job can change now.
         $doc = Read-VmfStateDoc -RunPath $RunPath -VmId $recorded

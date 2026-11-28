@@ -601,7 +601,7 @@ Describe 'DISCARD-ENGINE-1: the service checks the request and starts the engine
             DeAddUnwaved $script:fx.Run
             Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { (@($Operation) -contains 'wave') -and $RunId -eq 'run-x' }
             { Invoke-VmfFacadeDiscardRun -Principal $script:operator -StorePath $script:fx.Run -RunId 'run-x' -Note 'n' } |
-                Should -Throw '400: The engine works on this migration now. Delete it when that job ends.'
+                Should -Throw '400: The product works on this migration now. Delete it when that job ends.'
             $global:DeStarts.Count | Should -Be 0
             Test-Path (Join-Path $script:fx.Run 'plan.json') | Should -BeTrue
         }
@@ -685,10 +685,10 @@ Describe 'DISCARD-ENGINE-1: the service checks the request and starts the engine
         $global:DeBusy = $Busy
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { (@($Operation) -contains $global:DeBusy) -and $RunId -eq 'run-x' }
         { Invoke-VmfFacadeDiscardRun -Principal $script:operator -StorePath $script:fx.Run -RunId 'run-x' -Note 'n' -DeleteSafetyCopies:($Copies -eq 'delete') } |
-            Should -Throw '400: The engine works on this migration now*'
+            Should -Throw '400: The product works on this migration now*'
         # MANUAL-REVIEW-1: one sentence for every job, so it lists none of them.
         { Invoke-VmfFacadeDiscardRun -Principal $script:operator -StorePath $script:fx.Run -RunId 'run-x' -Note 'n' -DeleteSafetyCopies:($Copies -eq 'delete') } |
-            Should -Throw '400: The engine works on this migration now. Delete it when that job ends.'
+            Should -Throw '400: The product works on this migration now. Delete it when that job ends.'
         $global:DeStarts.Count | Should -Be 0
         Test-Path (Join-Path $script:fx.Run 'plan.json') | Should -BeTrue
         Remove-Variable -Name DeBusy -Scope Global -ErrorAction SilentlyContinue
@@ -708,7 +708,7 @@ Describe 'DISCARD-ENGINE-1: the service checks the request and starts the engine
     }
     It 'S3: an engine that does not start ends the delete in the log, so nothing says deleting for an hour' {
         $script:fx = DeRun
-        Mock -ModuleName FacadeCore Invoke-VmfFacadeStartEngine { throw 'Engine start failed: HTTP 409 conflict' }
+        Mock -ModuleName FacadeCore Invoke-VmfFacadeStartEngine { throw 'The product could not start the job: HTTP 409 conflict' }
         { Invoke-VmfFacadeDiscardRun -Principal $script:operator -StorePath $script:fx.Run -RunId 'run-x' -Note 'n' -DeleteSafetyCopies } |
             Should -Throw '*409*'
         $events = @(DeEvents $script:fx.Run 'discard')

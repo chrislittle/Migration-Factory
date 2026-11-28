@@ -37,7 +37,11 @@ param(
     # CI-SHARD-1: run one CI job's share of the files, as "Pester 2 of 3" in
     # the CI run is -Shard 2 -ShardCount 3. Both or neither.
     [Parameter()][int]$Shard,
-    [Parameter()][int]$ShardCount
+    [Parameter()][int]$ShardCount,
+    # CI-PUBLIC-COPY-SUITE-1: with -Shard in a GitHub Actions job, the job
+    # output the share writes its split id to (Invoke-VmfPesterParallel.ps1
+    # -GitHubOutputName). CI on main runs the public copy's shares this way.
+    [Parameter()][string]$GitHubOutputName
 )
 
 $ErrorActionPreference = 'Stop'
@@ -158,6 +162,7 @@ try {
     $shardArgs = @{}
     if ($PSBoundParameters.ContainsKey('Shard')) { $shardArgs.Shard = $Shard }
     if ($PSBoundParameters.ContainsKey('ShardCount')) { $shardArgs.ShardCount = $ShardCount }
+    if ($GitHubOutputName) { $shardArgs.GitHubOutputName = $GitHubOutputName }
     ./tools/Invoke-VmfPesterParallel.ps1 -TestPath $TestPath -PesterVersion $PesterVersion @shardArgs
     if ($LASTEXITCODE) { exit 1 }
 }

@@ -153,7 +153,8 @@ Describe 'MACHINES-AT-ONCE-RANGE-1: one reading of a wave''s number' {
         try {
             # 30 resizes at 10 minutes: 30 at once is 13 minutes with the safety
             # factor, 3 at once would be 125.
-            $fit = Test-VmfWaveWindow -RunPath $rp -PlanPath (Join-Path $rp 'plan.json') -Wave 'w1' -WindowMinutes 20
+            $fit = Test-VmfWaveWindow -RunPath $rp -PlanPath (Join-Path $rp 'plan.json') -Wave 'w1' -WindowMinutes 20 `
+                -WindowStartUtc ([datetime]::UtcNow) -NowUtc ([datetime]::UtcNow)
             $fit.Throttle | Should -Be 30
             $fit.Fits | Should -BeTrue
         }

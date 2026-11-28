@@ -62,6 +62,11 @@ function Start-VmfWave {
     # there can only make it refuse. So an equal wave version means nothing
     # that let this wave start has changed on the worker's read. Comparing the
     # whole plan refused a wave whose approval an edit to ANOTHER wave had kept.
+    # UNSCHEDULED-WAVE-START-BY-SIGNOFF-1: the machines in no wave never start,
+    # whoever asks and whatever is on record. First, before anything is read,
+    # so no caller's value gets past it. The approval gate below refuses the
+    # name too, for every starter that asks that gate alone.
+    if (Test-VmfReservedWaveName -Wave $Wave) { throw (Get-VmfReservedWaveRefusal -Wave $Wave -Action 'start') }
     $read = Read-VmfPlanFileVersioned -Path $PlanPath
     if (-not $read) { throw "No plan found at '$PlanPath'." }
     $checkedWaveVersion = Get-VmfWaveVersion -PlanText $read.Text -Wave $Wave
@@ -102,22 +107,73 @@ function Start-VmfWave {
             if ($back) {
                 throw "Wave $Wave changed after the service checked it for its scheduled start, so it did not start. It stays scheduled, and the service checks it again on its next pass."
             }
-            throw "Wave $Wave changed after the service checked it for its scheduled start, so it did not start. The engine could not keep its schedule, so the wave is not scheduled. To start it, select Start this wave."
+            throw "Wave $Wave changed after the service checked it for its scheduled start, so it did not start. The product could not keep its schedule, so the wave is not scheduled. To start it, select Start this wave."
         }
         throw "Wave $Wave changed after the service checked it for this start, so it did not start. The service checks the wave again at its next check."
+    }
+    # SCHEDULE-WINDOW-LATE-START-1 (CODE-AUDIT-1 wave 2, FACADE-1): a
+    # scheduled start never begins after its time window. The service's pass
+    # judged the window on its clock; this run judges it again on its own,
+    # when it starts - an engine container that starts late must not stop
+    # machines after the window. The same check (Test-VmfWaveWindow), with the
+    # schedule's start time and window. A refusal puts the schedule back to
+    # pending (only the record of THIS start), so the wave stays scheduled and
+    # never starts by itself. Asked also of a schedule that is pending: with
+    # more than one container, the first one that refused put it back, and the
+    # next one must refuse too. A schedule with no window has no time limit.
+    # Review: a read of the schedule that fails is said in the activity and
+    # does not stop the wave, as a failed removal below does not: the service's
+    # pass judged the window minutes ago, and a refusal here would leave the
+    # schedule 'started' with no run of it, which the next pass removes as a
+    # start that was made.
+    $schedDoc = $null
+    if ($ScheduleStartId) {
+        try {
+            $schedText = Read-VmfStoreText -RunPath $RunPath -RelPath "schedules/$Wave.json"
+            if ($null -ne $schedText) { $schedDoc = $schedText | ConvertFrom-Json -Depth 8 -DateKind String }
+        }
+        catch {
+            Write-VmfStepLine -RunPath $RunPath -Step 'schedule' -Outcome warn -Detail "The product could not read the schedule of wave $Wave, so it did not check the time window again: $(([string]$_.Exception.Message).TrimEnd('.')). The service checked the window before it started the wave."
+        }
+        $ofStart = Test-VmfScheduleOfStart -Schedule $schedDoc -StartId $ScheduleStartId
+        if ($schedDoc -and ($ofStart -or [string]$schedDoc.state -eq 'pending') -and $schedDoc.windowMinutes) {
+            $fit = Test-VmfWaveWindow -RunPath $RunPath -PlanPath $PlanPath -Wave $Wave -WindowMinutes ([int]$schedDoc.windowMinutes) `
+                -WindowStartUtc (ConvertFrom-VmfScheduleTime -Value $schedDoc.runAtUtc) -NowUtc (Get-Date).ToUniversalTime()
+            if (-not $fit.Fits) {
+                $kept = -not $ofStart
+                if ($ofStart) {
+                    try { $kept = [bool](Reset-VmfScheduleStartRecord -RunPath $RunPath -Wave $Wave -StartId $ScheduleStartId) }
+                    catch { Write-Warning "the schedule of wave $Wave could not be set to pending again: $($_.Exception.Message)" }
+                }
+                $lead = "Wave $Wave did not start, because it does not fit the time left in its time window: $($fit.Reason)."
+                if ($kept) {
+                    # Review: Cancel then Start this wave only when no signed-off
+                    # plan starts the wave by itself (Get-VmfScheduleHeldWayOut).
+                    $covered = $false
+                    try { $covered = Test-VmfPlanStartsWaveUnscheduled -RunPath $RunPath -PlanText $read.Text -Wave $Wave } catch { $covered = $true }
+                    throw "$lead It stays scheduled. $(Get-VmfScheduleHeldWayOut -Covered:$covered)"
+                }
+                throw "$lead The product could not keep its schedule, so the wave is not scheduled. To start it, select Start this wave."
+            }
+        }
     }
     # SCHEDULE-WAVE-VERSION-1: this run reads the wave the scheduled start
     # judged, so the start time goes now. Only the record of THIS start. A
     # removal that fails never stops the wave: the service removes the start
     # time after this run, and never starts the wave again for it.
+    # SCHEDULE-WINDOW-LATE-START-1: the line names the time this run started
+    # when it is more than 10 minutes after the start time.
     if ($ScheduleStartId) {
+        $when = 'at its scheduled time'
+        if ($schedDoc) { try { $when = Get-VmfScheduledStartWhen -Schedule $schedDoc -StartedUtc (Get-Date).ToUniversalTime() } catch { $when = '' } }
+        $startedWords = if ($when) { "Wave $Wave started $when" } else { "Wave $Wave started" }
         try {
             if (Remove-VmfScheduleOfStart -RunPath $RunPath -Wave $Wave -StartId $ScheduleStartId) {
-                Write-VmfStepLine -RunPath $RunPath -Step 'schedule' -Outcome info -Detail "Wave $Wave started at its scheduled time, and the engine removed its start time."
+                Write-VmfStepLine -RunPath $RunPath -Step 'schedule' -Outcome info -Detail "$startedWords, and the product removed its start time."
             }
         }
         catch {
-            Write-VmfStepLine -RunPath $RunPath -Step 'schedule' -Outcome warn -Detail "Wave $Wave started at its scheduled time, but the engine could not remove its start time: $(([string]$_.Exception.Message).TrimEnd('.')). The service removes it when this run ends, and does not start the wave again."
+            Write-VmfStepLine -RunPath $RunPath -Step 'schedule' -Outcome warn -Detail "$startedWords, but the product could not remove its start time: $(([string]$_.Exception.Message).TrimEnd('.')). The service removes it when this run ends, and does not start the wave again."
         }
     }
 

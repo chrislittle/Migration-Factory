@@ -465,6 +465,12 @@ const SHOTS = [
           const later = document.querySelector('input[name="mf-when"][value="later"]');
           later.checked = true; later.dispatchEvent(new Event('change'));`,
     expect: '#m-fields .mf[data-mf="runAt"]:not([style*="none"])', clip: '#modal-back .modal', clipPad: 0 },
+  // SCHEDULE-WINDOW-LATE-START-1: Set a new start time on a scheduled wave that
+  // its time window holds. The page's own dialog, opened by its own function:
+  // in the sample, no schedule is held.
+  { file: 'new-start-time.png', url: 'migrations.html?demo',
+    act: `askNewStartTime('billing-apps');`,
+    expect: '#m-fields .mf[data-mf="runAt"]', clip: '#modal-back .modal', clipPad: 0 },
   // Delete this migration, which asks what to do with the safety copies.
   { file: 'delete-migration.png', url: 'migrations.html?demo',
     act: `askDiscardRun()`, expect: '#m-fields .mf[data-mf="copies"]', clip: '#modal-back .modal', clipPad: 0 },

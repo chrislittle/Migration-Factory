@@ -129,7 +129,7 @@ const UX_STEP = {
   workerPickup:  'A migration worker started work on this machine',
   workerRecover: 'A worker stopped. Another worker continues its machine.',
   // RESUME-1: the timer started the engine again after an execution stopped.
-  waveRestarted: 'The run stopped before this wave finished. The engine was started again.',
+  waveRestarted: 'The run stopped before this wave finished. The service started the wave again.',
   // VERSION-1 / SCALE-UX-1: what the engine says about itself. During a scale
   // drill the feed printed raw step names that read as stray noise -
   // "engine:memory" - because nothing here
@@ -172,13 +172,13 @@ const UX_STEP = {
   originalDisksDeleted: 'The product deleted the original disks that a rollback left',
   ackedDrift:       'An operator acknowledged that infrastructure code manages these machines',
   approvedByPerson: 'An operator approved a wave or an assessment',
-  targetOptions:    'The engine wrote the target options for each machine',
+  targetOptions:    'The product wrote the target options for each machine',
   targetsSaved:     'An operator saved the target for each machine',
   // MACHINE-PICK-1
   machinesSaved:    'An operator chose the machines for the migration',
   claimChanged:     'A machine changed hands between runs',
-  driverChecked:    'The engine checked the network driver',
-  precheckNote:     'The engine checked this machine before migrating it',
+  driverChecked:    'The product checked the network driver',
+  precheckNote:     'The product checked this machine before migrating it',
   putBackNote:      'The product checked the retirement date of the size that the machine returns to',
   rearmed:          'The machine was set to start again from an earlier step',
   copiesReviewed:   'The safety copies were reviewed for deletion',
@@ -186,21 +186,21 @@ const UX_STEP = {
   runStopped:       'An operator stopped the run',
   // DISCARD-ENGINE-1: the delete of a migration and its safety copies.
   migrationDeleting: 'An operator started to delete this migration and its safety copies',
-  copyNotDeleted:   'The engine worked on one safety copy of this migration',
+  copyNotDeleted:   'The product worked on one safety copy of this migration',
   // SKIP-ONE-1: the event carries who and why, so the detail IS the sentence.
   // This is the fallback for a record that lost its detail.
   vmLeftOut:        'An operator left this machine out of the migration',
   scheduleChanged:  'The wave schedule changed',
-  reportStep:    'The engine wrote the report of the migration',
+  reportStep:    'The product wrote the report of the migration',
   recordStep:    'The product wrote the record of the migration',
   // APPROVE-GROUP-1: the status the list of migrations reads.
-  statusStep:    'The engine wrote the status of the migration for the list of migrations',
+  statusStep:    'The product wrote the status of the migration for the list of migrations',
   quotaStep:     'A quota increase was requested',
-  quotaPreviewStep: 'The engine made a preview of the quota increase requests. It filed no request.',
+  quotaPreviewStep: 'The product made a preview of the quota increase requests. It filed no request.',
   // QUOTA-FILED-WORDS-1: the answer to Request, which the wave editor waits for.
-  quotaResultStep: 'The engine sent the quota increase requests to Azure.',
+  quotaResultStep: 'The product sent the quota increase requests to Azure.',
   // QUOTA-REQUEST-POLL-1: the answer of Azure to one filed request.
-  quotaAnswerStep: 'The engine read the answer of Azure to a quota increase request.',
+  quotaAnswerStep: 'The product read the answer of Azure to a quota increase request.',
   netFabric:     'Checking that accelerated networking is in use',
   failedNote:    'Open the machine to see why this step failed.',
   // A run-level failure has no machine to open: the timer that releases
@@ -225,7 +225,7 @@ const UX_STEP = {
   retriedNote:     'Attempt {n} of {max} failed. The product tries the step again.',
   retriedNoteBare: 'This attempt failed. The product tries the step again.',
   warnNote:      'note',
-  progressMark:  'The engine recorded that this step of the move is complete',
+  progressMark:  'The product recorded that this step of the move is complete',
   restoreDone:   'The machine was restored from the safety copy taken before it was migrated',
   restoreStart:  'Restoring the machine from the safety copy taken before it was migrated',
   restoreWarn:   'The restore did not finish. The machine was restarted and is running.',
@@ -533,6 +533,9 @@ const UX_MISC = {
   waitsAnyWaveTip: 'Nothing works on this machine now. When the running wave finishes, the service starts this machine again at its next check.',
   waitsRestore: 'Waits for a restore to finish',
   waitsRestoreTip: 'Nothing works on this machine now. When the restore finishes, the service starts this machine again at its next check.',
+  // HOLD-WAIT-JOB-WORDS-1: another job that holds the machine as a restore does, by its action.
+  waitsJob: 'Waits for the job of {action} to finish',
+  waitsJobTip: 'Nothing works on this machine now. When the job of {action} finishes, the service starts this machine again at its next check.',
   waitsGate:    'Wave {wave} cannot start yet',
   waitsGateTip: '{reason} Then the service starts this machine again at its next check.',
   // BRAKE-WAIT-WORDS-1: the same wait while the wave safety brake holds the
@@ -752,7 +755,7 @@ const UX_ACT = {
   // release operation of the engine, as the wave editor starts it.
   releaseTitle:   'Release the on-demand capacity reservation',
   releaseDesc:    'The product releases each on-demand capacity reservation of wave {wave}. Azure stops holding the capacity and stops the charge for it. Machines of the wave that wait for a decision or a retry lose the capacity it held for them. To reserve again, check the quota on the wave, then reserve.',
-  releaseStarted: 'The engine releases the on-demand capacity reservation of wave {wave}. The Quota and on-demand capacity reservations card shows the result when the engine ends.',
+  releaseStarted: 'The product releases the on-demand capacity reservation of wave {wave}. The Quota and on-demand capacity reservations card shows the result when the job ends.',
   resume:       'Resume',
   resumeDesc:   'New machines can start again where the run left off.',
   rowDecide:    'See what to do',
@@ -877,6 +880,7 @@ const UX_ACT = {
   nextWaitsWave: 'A machine waits for wave {wave} to finish. Then the service starts it again at its next check. This page updates itself, so you can keep it open.',
   nextWaitsAnyWave: 'A machine waits for a running wave to finish. Then the service starts it again at its next check. This page updates itself, so you can keep it open.',
   nextWaitsRestore: 'A machine waits for a restore to finish. Then the service starts it again at its next check. This page updates itself, so you can keep it open.',
+  nextWaitsJob: 'A machine waits for the job of {action} to finish. Then the service starts it again at its next check. This page updates itself, so you can keep it open.',
   nextWaitsGate: 'A machine waits, because wave {wave} cannot start yet. {reason}',
   nextStarting: 'A wave starts within about 5 minutes. This page updates itself, so you can keep it open.',
   // BRAKE-WAIT-WORDS-1: either of the two lines above, while the wave safety
@@ -913,8 +917,8 @@ const UX_ACT = {
   slowService:  'The service did not answer in time. The action can still be in progress. Look at the page again before you do it again.',
   discardDone:  'The migration is deleted.',
   // DISCARD-ENGINE-1: the engine deletes the safety copies, then the migration.
-  discardQueued: 'The engine is deleting the safety copies. The migration goes from the list when all copies are deleted.',
-  discardWorking: 'The engine is deleting this migration and its safety copies. The delete started {ago}.',
+  discardQueued: 'The product is deleting the safety copies. The migration goes from the list when all copies are deleted.',
+  discardWorking: 'The product is deleting this migration and its safety copies. The delete started {ago}.',
   discardUnknown: 'The service did not answer in time, and the migration is still in the list. The delete can still be in progress. Wait one minute, then look again before you delete it again.',
   // MACHINES-AT-ONCE-RANGE-1: the start takes the number of the wave, set in
   // one place. This dialog had its own number field, the same words as the
@@ -1083,6 +1087,16 @@ const UX_ACT = {
   // SCHEDULE-START-SHOWN-1: a schedule whose start is on record (state
   // starting or started). The words the page already uses after Start, doneWave.
   scheduleStarting: 'The wave is starting.',
+  // SCHEDULE-WINDOW-LATE-START-1: a pending schedule whose time window ended.
+  // The service does not start it (Test-VmfWaveWindow reads the clock).
+  // Review: Cancel the scheduled start is offered as a way to start the wave
+  // only when no signed-off plan starts the wave by itself. With such a plan,
+  // a cancel removes what the plan waits for, and the plan starts the wave in
+  // about 5 minutes with no window. A new start time keeps the plan waiting.
+  scheduleWindowEnded: 'The time window ended at {time}, so the wave does not start by itself. To start it, select Set a new start time.',
+  scheduleWindowEndedNow: 'To start it now, select Cancel the scheduled start, then select Start this wave.',
+  newStartTime: 'Set a new start time',
+  newStartTimeDesc: 'The new start time and time window replace the ones that the wave has now.',
   cancelSchedule:'Cancel the scheduled start',
   cancelDone:   'The scheduled start was cancelled.',
   // FREE-MACHINE-GONE-1: "Free this machine" is gone. It released the claim
@@ -2322,13 +2336,43 @@ function retryFacts(doc) {
   if (!stop || !stop.tsUtc) return null;
   return { when: stop.tsUtc, reason: stopReasons.get(stop.reasonCode)?.title ?? '' };
 }
+/* RETRY-STALE-FAILURE-1: where Try this machine again starts the machine
+ * again - 'VALIDATING' (Verifying only) or 'PRECHECK' (Checking). Verifying
+ * only when the stop of THIS attempt is a failed Verifying that left the
+ * machine on its new size, and no restore came after it. The attempt starts at
+ * the last history entry at PRECHECK; its stop is its newest entry with a
+ * reason code or a machine state. The newest failure of ANY attempt sent a
+ * machine that never moved to Verifying, and its rollback. The engine asks the
+ * same rule (Get-VmfRetryEntryState). PURE: held to
+ * tests/fixtures/retry-entry-state.json. */
+function retryEntryState(doc) {
+  if (doc?.state !== 'FAILED_NEEDS_ATTENTION') { return 'PRECHECK'; }
+  const history = (Array.isArray(doc.history) ? doc.history : []).filter(h => h);
+  let start = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].state === 'PRECHECK') { start = i + 1; break; }
+  }
+  let stop = null;
+  for (let i = history.length - 1; i >= start; i--) {
+    if (history[i].reasonCode || history[i].machineState) { stop = history[i]; break; }
+  }
+  if (!stop || stop.reasonCode !== 'validationFailedAfterConversion' || stop.machineState !== 'changed') { return 'PRECHECK'; }
+  // A restore after the stop put the machine back. A time that cannot be read
+  // is no proof that the restore came first.
+  const restoredUtc = doc.restore?.restoredUtc;
+  if (restoredUtc) {
+    const restoredAt = Date.parse(restoredUtc);
+    const stoppedAt = Date.parse(stop.tsUtc);
+    if (Number.isNaN(restoredAt) || Number.isNaN(stoppedAt) || restoredAt >= stoppedAt) { return 'PRECHECK'; }
+  }
+  return 'VALIDATING';
+}
 function askResolve(vmId, doc) {
   // RETRY-1: the operator used to choose between "run the safety checks again"
   // and "only repeat the final health checks". That was engine vocabulary as a
   // question, and the engine already knows the answer - so it decides, and the
   // page only SAYS which it will be. `returnTo` is deliberately not sent.
-  const revalidateOnly = doc?.state === 'FAILED_NEEDS_ATTENTION'
-    && [...(doc.history ?? [])].reverse().find(h => h.outcome === 'fail')?.reasonCode === 'validationFailedAfterConversion';
+  const revalidateOnly = retryEntryState(doc) === 'VALIDATING';
   // SAFETY-RETRY-1: the stop's own time and reason first, so a retry days
   // later reads as days later. Built from the record, escaped part by part.
   const f = retryFacts(doc);
@@ -2416,8 +2460,8 @@ function retryHeld(doc) {
   // stopped, whatever its last stop or restore record says.
   if (doc?.swapPending) { return true; }
   const history = doc?.history ?? [];
-  if (doc?.state === 'FAILED_NEEDS_ATTENTION'
-      && [...history].reverse().find(h => h && h.outcome === 'fail')?.reasonCode === 'validationFailedAfterConversion') { return false; }
+  // RETRY-STALE-FAILURE-1: the engine holds only a retry from Checking.
+  if (retryEntryState(doc) === 'VALIDATING') { return false; }
   const lastChange = [...history].reverse().find(h => h && h.machineState);
   if (!lastChange || lastChange.machineState !== 'changed') { return false; }
   // POWER-ONLY-CHANGED-1: changed only in its power state. The retry puts the
@@ -2992,6 +3036,28 @@ function askStartWave(wave) {
       // ENGINE-START-PART-1: Azure started only some of the wave's containers.
       // The wave runs, so the service says which, in its own words.
       return started?.partStart ? started.message : undefined;
+    } });
+}
+
+/* SCHEDULE-WINDOW-LATE-START-1 review: a new start time and window for a
+ * scheduled wave that the service holds. The same schedule call as Start this
+ * wave at a time; the service writes over a pending schedule, and refuses one
+ * whose start is on record. Cancel or Escape closes it and changes nothing. */
+function askNewStartTime(wave) {
+  const local = new Date(Date.now() + 3600000);
+  const asLocalInput = new Date(local.getTime() - local.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  openModal({ title: UX_ACT.newStartTime, desc: `${UX_ACT.forRun} ${currentRun}. ${UX_ACT.newStartTimeDesc}`, fields: [
+      { id: 'runAt', label: UX_ACT.whenAt, type: 'datetime-local', value: asLocalInput },
+      { id: 'windowMinutes', label: `${UX_ACT.windowLabel} - ${UX_ACT.windowHint}`, type: 'number', value: '' },
+      noteField()],
+    doneMessage: UX_ACT.doneScheduled,
+    onConfirm: async (v) => {
+      const at = new Date(v.runAt);
+      if (!(at > new Date())) throw new Error(UX_ACT.whenPast);
+      await apiFetch(`runs/${runSeg()}/waves/${encodeURIComponent(wave)}/schedule`,
+        { runAtUtc: at.toISOString(), note: v.note,
+          ...(Number(v.windowMinutes) ? { windowMinutes: Number(v.windowMinutes) } : {}) });
+      return UX_ACT.doneScheduled;
     } });
 }
 
@@ -4325,18 +4391,38 @@ function planStartsWave(signoff, signoffCurrent, approved) {
 function scheduleTimeText(sched) {
   return new Date(sched.runAtUtc).toLocaleString();
 }
-function waveScheduleHtml(wave, sched, canOp, stopped) {
+function waveScheduleHtml(wave, sched, canOp, stopped, covered = false, now = Date.now()) {
   // STOP-STATE-SHOWN-1: a stopped migration starts no wave. The stop removes
   // every schedule; one read before that is not shown.
-  if (!sched || stopped) { return { chip: '', cancel: '' }; }
+  if (!sched || stopped) { return { chip: '', cancel: '', newTime: '' }; }
   const startMade = ['starting', 'started'].includes(sched.state);
   const when = `${esc(UX_ACT.scheduledFor)} ${esc(scheduleTimeText(sched))} &middot; ${esc(UX_ACT.scheduledBy)} ${esc(sched.scheduledBy ?? '')}`;
+  /* SCHEDULE-WINDOW-LATE-START-1: a pending schedule (the chip below adds this
+   * only to a schedule that waits) whose time window ended stays scheduled and never starts by itself, so the card says so, with the
+   * buttons that start it. The page knows the start time and the window; the
+   * estimate is the service's, so a wave that does not fit the time left is
+   * said only in the activity. */
+  const windowEnd = sched.windowMinutes ? Date.parse(sched.runAtUtc) + Number(sched.windowMinutes) * 60000 : NaN;
+  /* Review: the way to start it depends on the plan. covered: a signed-off
+   * plan starts this wave by itself once it has no start time
+   * (planStartsWave), so a cancel would start it in about 5 minutes with no
+   * window - only a new start time is offered. */
+  const endedWords = covered ? UX_ACT.scheduleWindowEnded : `${UX_ACT.scheduleWindowEnded} ${UX_ACT.scheduleWindowEndedNow}`;
+  const ended = Number.isFinite(windowEnd) && now >= windowEnd
+    ? ` <span class="muted">${esc(endedWords.replace('{time}', new Date(windowEnd).toLocaleString()))}</span>` : '';
   const chip = startMade
     ? `<span class="pill quiet" title="${esc(sched.note ?? '')}">${esc(UX_ACT.scheduleStarting)} ${when}</span>`
-    : `<span class="pill warn" title="${esc(sched.note ?? '')}">${when}</span>`;
+    : `<span class="pill warn" title="${esc(sched.note ?? '')}">${when}</span>${ended}`;
   const cancel = (!startMade && canOp)
     ? `<button type="button" class="btn small ghost" data-cancelsched="${esc(wave)}">${esc(UX_ACT.cancelSchedule)}</button>` : '';
-  return { chip, cancel };
+  /* A due schedule with a window (its start time passed, and the service
+   * holds it because the window ended or the wave does not fit the time left)
+   * can get a new start time and window: the service writes over a pending
+   * schedule (Set-VmfWaveSchedule). */
+  const due = Number.isFinite(windowEnd) && now >= Date.parse(sched.runAtUtc);
+  const newTime = (!startMade && canOp && due)
+    ? `<button type="button" class="btn small ghost" data-newsched="${esc(wave)}">${esc(UX_ACT.newStartTime)}</button>` : '';
+  return { chip, cancel, newTime };
 }
 /* The wave card's start control: a start time, a Start button, the reason it
  * cannot start, or nothing. Named so a test can run it.
@@ -4459,6 +4545,13 @@ function holdWords(hold) {
     return { pill: fill(UX_MISC.waitsWave, holder), tip: fill(UX_MISC.waitsWaveTip, holder), next: fill(UX_ACT.nextWaitsWave, holder) };
   }
   if (by === 'wave') { return { pill: UX_MISC.waitsAnyWave, tip: UX_MISC.waitsAnyWaveTip, next: UX_ACT.nextWaitsAnyWave }; }
+  // HOLD-WAIT-JOB-WORDS-1: the job of the hold by its action (holdAction); a
+  // restore, and a line with no action, keep the restore words.
+  const action = String(hold.holdAction ?? '');
+  if (by === 'restore' && action && action !== 'Restore this machine') {
+    const put = (s) => s.replace('{action}', () => action);
+    return { pill: put(UX_MISC.waitsJob), tip: put(UX_MISC.waitsJobTip), next: put(UX_ACT.nextWaitsJob) };
+  }
   if (by === 'restore') { return { pill: UX_MISC.waitsRestore, tip: UX_MISC.waitsRestoreTip, next: UX_ACT.nextWaitsRestore }; }
   const reason = String(hold.reason ?? '');
   const wave = String(hold.wave ?? '');
@@ -4650,7 +4743,8 @@ function renderWaves(halted) {
     const approveBtn = (needsApproval && !appr && !planCovers && canApprove() && !isUnplannedWave(wave))
       ? `<button type="button" class="btn small" data-approve="${esc(wave)}">${esc(UX_ACT.approve)}</button>` : '';
     const sched = schedules.get(wave);
-    const { chip: schedChip, cancel: cancelSchedBtn } = waveScheduleHtml(wave, sched, canOperate(), Boolean(runStop));
+    const { chip: schedChip, cancel: cancelSchedBtn, newTime: newSchedBtn } = waveScheduleHtml(wave, sched, canOperate(), Boolean(runStop),
+      planStartsWave(planSignoff, planSignoffCurrent, appr) && !isUnplannedWave(wave));
     // EVAL-H9: this checked approval but not ACCEPTANCE - two lines below the
     // code that renders the amber "Options not yet reviewed" chip. An operator
     // saw the warning and a blue Start button side by side, pressed Start, and
@@ -4843,7 +4937,7 @@ function renderWaves(halted) {
       <div class="card wrap-head">
         <div class="ch">
           <h2>${esc(waveLabel(wave))} ${isUnplannedWave(wave) ? `<span class="muted" style="font-weight:400;font-size:13px">${esc(UX_MISC.notInAWaveWhy)}</span>`
-            : `<span class="pill ${stCls}">${esc(stLabel)}</span>`} ${accChip} ${apprChip} ${schedChip} ${acceptBtn} ${approveBtn} ${startBtn} ${cancelSchedBtn}</h2>
+            : `<span class="pill ${stCls}">${esc(stLabel)}</span>`} ${accChip} ${apprChip} ${schedChip} ${acceptBtn} ${approveBtn} ${startBtn} ${newSchedBtn} ${cancelSchedBtn}</h2>
           ${isUnplannedWave(wave) ? '' : `<span class="wave-head-right">
             <span class="wave-meter"><i style="width:${total ? Math.round(migrated / total * 100) : 0}%"></i></span>
             <span class="wave-count">${migrated} of ${total} migrated${putBackHere ? ' &middot; ' + esc(UX_MISC.putBackCount.replace('{n}', String(putBackHere))) : ''}</span>
@@ -4890,6 +4984,7 @@ function renderWaves(halted) {
     renderWaves(halted);
   }));
   el.querySelectorAll('[data-cancelsched]').forEach(b => b.addEventListener('click', () => askCancelSchedule(b.dataset.cancelsched)));
+  el.querySelectorAll('[data-newsched]').forEach(b => b.addEventListener('click', () => askNewStartTime(b.dataset.newsched)));
 }
 
 // EVAL-M9: this tested for ONE blockReason string and fell through to a green

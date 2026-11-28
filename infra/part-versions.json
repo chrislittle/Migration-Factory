@@ -540,7 +540,7 @@
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/container-registry/registry",
       "name": "Install template module avm/res/container-registry/registry",
-      "version": "0.13.2",
+      "version": "0.13.3",
       "latest": {
         "source": "mcr",
         "repository": "bicep/avm/res/container-registry/registry"
@@ -551,7 +551,7 @@
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/app/managed-environment",
       "name": "Install template module avm/res/app/managed-environment",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "latest": {
         "source": "mcr",
         "repository": "bicep/avm/res/app/managed-environment"
@@ -573,7 +573,7 @@
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/web/site",
       "name": "Install template module avm/res/web/site",
-      "version": "0.24.0",
+      "version": "0.24.1",
       "latest": {
         "source": "mcr",
         "repository": "bicep/avm/res/web/site"
@@ -718,20 +718,20 @@
     {
       "key": "action:github/codeql-action/init",
       "name": "GitHub Action github/codeql-action/init",
-      "version": "4.39.4",
-      "commit": "1bd86f2fdb4b86187fa4059f16f31a3202acc9ea",
+      "version": "4.39.5",
+      "commit": "915412ff23e8b7659517e607487dbeae018f2934",
       "latest": {
         "source": "github",
         "repository": "github/codeql-action"
       },
       "releaseNotes": "https://github.com/github/codeql-action/releases",
-      "why": "Not shipped: the public repository's code scanning (public/.github/workflows/codeql.yml, PUBLIC-PIPELINE-1) starts CodeQL with it. The commit is the one the tag v4.39.3 names (an annotated tag, read 2026-11-17). Move it with analyze, which comes from the same release."
+      "why": "Not shipped: the public repository's code scanning (public/.github/workflows/codeql.yml, PUBLIC-PIPELINE-1) starts CodeQL with it. The commit is the one the tag v4.39.5 names (an annotated tag, read 2026-11-26). Move it with analyze, which comes from the same release."
     },
     {
       "key": "action:github/codeql-action/analyze",
       "name": "GitHub Action github/codeql-action/analyze",
-      "version": "4.39.4",
-      "commit": "1bd86f2fdb4b86187fa4059f16f31a3202acc9ea",
+      "version": "4.39.5",
+      "commit": "915412ff23e8b7659517e607487dbeae018f2934",
       "latest": {
         "source": "github",
         "repository": "github/codeql-action"

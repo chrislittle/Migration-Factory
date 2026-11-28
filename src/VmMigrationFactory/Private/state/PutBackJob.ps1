@@ -33,6 +33,14 @@
 #                       asks Azure where it must (a step killed half way).
 #   made, os, dataLuns, result
 #                       what the steps found or made that later steps need.
+#   dataOriginalsRemoved
+#                       RESTORE-RESUME-SAME-COPY-1 (vm-state v52): keeping the
+#                       names, each original data disk this job deleted (LUN and
+#                       resource id), saved before the disk under its name is
+#                       made. The disk made under the name has the same resource
+#                       id, and an earlier put-back can have made the original
+#                       from the same copy: only this tells a resume which disk
+#                       this job made.
 #   resumes             how many times the service started it again. At
 #                       $script:VmfPutBackResumeLimit the service stops trying,
 #                       ends the row with the engine's fail line, and removes
@@ -115,6 +123,29 @@ function Test-VmfPutBackJobHolds {
     if (-not $job) { return $false }
     $ended = Get-VmfRecordField -Object $job -Name 'ended'
     [bool](-not $ended -or [string](Get-VmfRecordField -Object $ended -Name 'reason') -eq 'gaveUp' -or (Get-VmfRecordField -Object $job -Name 'held'))
+}
+
+function Get-VmfPutBackHeldPower {
+    <#
+    .SYNOPSIS
+        RESTORE-KEEP-NAME-MIX-1 (review): the power state a restore that did
+        not finish found when it started, when its record still holds the
+        copies (Test-VmfPutBackJobHolds); 'unknown' when that record holds the
+        copies and gives no power state the return knows; $null with no hold. Pure.
+    .DESCRIPTION
+        Such a restore stopped the machine and left it stopped, part way. A new
+        restore that read the power state again would read that stop, and
+        leave a machine that ran before the first restore deallocated after the
+        mend. So the new restore returns the machine to the first reading.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()]$Doc)
+    if (-not (Test-VmfPutBackJobHolds -Doc $Doc)) { return $null }
+    $power = [string](Get-VmfRecordField -Object (Get-VmfPutBackJob -Doc $Doc) -Name 'powerAtStart')
+    if ($power -in @('PowerState/running', 'PowerState/deallocated', 'PowerState/stopped')) { return $power }
+    # Review 2: a read now would give the stop that restore left.
+    'unknown'
 }
 
 function Get-VmfPutBackHoldDeleteWords {
@@ -430,6 +461,58 @@ function Save-VmfPutBackJobData {
     Save-VmfPutBackJobStep -Token $Token -Phase ([string]$Token.Job.phase) -Data $Data
 }
 
+function Get-VmfPutBackJobOriginalsRemoved {
+    <#
+    .SYNOPSIS
+        RESTORE-RESUME-SAME-COPY-1 (vm-state v52): LUN -> the resource id of
+        the original data disk THIS job deleted to reuse its name (step 4 of
+        keeping the names), from its own checkpoint. Pure. An empty map when
+        the job deleted none, or for no job - and for a v51 record (1.0.0,
+        1.1.0), which has no such field: a resume then treats the disk under
+        each name as the original.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter()][AllowNull()]$Job)
+    $out = @{}
+    foreach ($row in @(Get-VmfRecordField -Object $Job -Name 'dataOriginalsRemoved')) {
+        if (-not $row -or -not [string]$row.diskId) { continue }
+        $out[[int]$row.lun] = [string]$row.diskId
+    }
+    $out
+}
+
+function Add-VmfPutBackJobOriginalRemoved {
+    <#
+    .SYNOPSIS
+        RESTORE-RESUME-SAME-COPY-1 (vm-state v52): save, in this job's own
+        checkpoint, that it deleted the original data disk -DiskId of LUN -Lun
+        to reuse its name - after the delete and before the disk under the name
+        is made.
+    .DESCRIPTION
+        Keeping the names, the disk made under the name has the resource id of
+        the disk it replaces, and an earlier rollback or restore can have made
+        that disk from the same copy. So a resume tells "made by this job" only
+        by this fact: a disk at that id is this job's own only when this job
+        deleted the original first. Never throws (Save-VmfPutBackJobData): if
+        it is not written, a resume treats the disk under the name as the
+        original, does the step again or keeps the machine stopped - never
+        records a disk from before as restored.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()]$Token,
+        [Parameter(Mandatory)][int]$Lun,
+        [Parameter(Mandatory)][string]$DiskId
+    )
+    if (-not $Token) { return }
+    $have = Get-VmfPutBackJobOriginalsRemoved -Job $Token.Job
+    if ([string]$have[$Lun] -ieq $DiskId) { return }
+    $have[$Lun] = $DiskId
+    $rows = @($have.Keys | Sort-Object | ForEach-Object { [pscustomobject][ordered]@{ lun = [int]$_; diskId = [string]$have[$_] } })
+    Save-VmfPutBackJobData -Token $Token -Data @{ dataOriginalsRemoved = $rows }
+}
+
 function Remove-VmfPutBackJobOnDoc {
     <#
     .SYNOPSIS
@@ -489,9 +572,15 @@ function Close-VmfPutBackJob {
         said). Its record is marked ended, and it is never resumed. A job that
         wrote its end record removed its own record in that write, so nothing
         is left to mark. Never throws.
+
+        -Hold (RESTORE-KEEP-NAME-MIX-1): the job left the machine part way,
+        on disks from two moments, so it also carries the mark of
+        RESUME-GIVEUP-KEEP-1 (held): retention keeps the machine's safety
+        copies and the disks made for it until a restore of it finishes. A
+        mark the job already carries is kept as it is.
     #>
     [CmdletBinding()]
-    param([Parameter()][AllowNull()]$Token, [Parameter()][AllowEmptyString()][string]$Why = '')
+    param([Parameter()][AllowNull()]$Token, [Parameter()][AllowEmptyString()][string]$Why = '', [Parameter()][switch]$Hold)
     if (-not $Token) { return }
     try {
         $doc = Read-VmfStateDoc -RunPath $Token.RunPath -VmId $Token.VmId
@@ -505,8 +594,13 @@ function Close-VmfPutBackJob {
             Write-VmfStateDoc -RunPath $Token.RunPath -Document $doc
             return
         }
+        $now = (Get-Date).ToUniversalTime().ToString('o')
         $job | Add-Member -NotePropertyName ended -Force -NotePropertyValue ([pscustomobject][ordered]@{
-                utc = (Get-Date).ToUniversalTime().ToString('o'); outcome = 'fail'; why = $(if ($Why) { $Why } else { $null }) })
+                utc = $now; outcome = 'fail'; why = $(if ($Why) { $Why } else { $null }) })
+        if ($Hold -and -not (Get-VmfRecordField -Object $job -Name 'held')) {
+            $job | Add-Member -NotePropertyName held -Force -NotePropertyValue ([pscustomobject][ordered]@{
+                    operationId = [string]$job.operationId; sinceUtc = $now; why = $(if ($Why) { $Why } else { $null }) })
+        }
         Write-VmfStateDoc -RunPath $Token.RunPath -Document $doc
     }
     catch { Write-Warning "The record of the job on '$(($Token.VmId -split '/')[-1])' was not marked as ended: $($_.Exception.Message)" }

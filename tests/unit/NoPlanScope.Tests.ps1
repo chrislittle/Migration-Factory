@@ -425,8 +425,8 @@ Describe 'NO-PLAN-SCOPE-1: a rebuild sends no purchase plan, and the capture rec
     # REBUILD-REMOVE-ENGINE-1: the capture field list was the list a rebuild put back, and went with the rebuild.
     It 'the state format names no purchase plan, and the sample holds none' {
         $schema = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json -Depth 40
-        $schema.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
         $schema.properties.captured.properties.vmConfig.properties.PSObject.Properties.Name | Should -Not -Contain 'purchasePlan' -Because 'no record of this version holds one (OLD-STATE-READERS-FINISH-1)'
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw | ConvertFrom-Json -Depth 40
         $sample.captured.vmConfig.PSObject.Properties.Name | Should -Not -Contain 'purchasePlan'

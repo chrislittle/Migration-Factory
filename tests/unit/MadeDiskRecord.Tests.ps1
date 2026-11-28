@@ -151,7 +151,7 @@ Describe 'MADE-DISK-RECORD-1: Restore this machine records each disk the moment 
         ($made | Where-Object { $_.lun -eq 0 }).diskName | Should -BeLike 'vm1-d0-d0-restored-*'
         @($made | Where-Object { $_.madeUtc }) | Should -HaveCount 2
         Test-Json -Json ($doc | ConvertTo-Json -Depth 40) -SchemaFile $script:schemaFile | Should -BeTrue
-        $doc.schemaVersion | Should -Be 51
+        $doc.schemaVersion | Should -Be 52
     }
 
     It 'a restore Azure refused part way names the disks it made, and they stay on record unused' {
@@ -422,19 +422,19 @@ Describe 'MADE-DISK-RECORD-1: a disk comes off the list once it is in use' {
 Describe 'MADE-DISK-RECORD-1: the contract, vm-state v26' {
     It 'the store, the schema and the sample say 26, and the sample holds restoreDisks' {
         $schema = Get-Content $script:schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 51 }
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion | Should -Be 52 }
         $sampleText = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
         Test-Json -Json $sampleText -SchemaFile $script:schemaFile -ErrorAction Stop | Should -BeTrue
         $sample = $sampleText | ConvertFrom-Json
-        $sample.schemaVersion | Should -Be 51
+        $sample.schemaVersion | Should -Be 52
         $sample.restoreDisks | Should -Not -BeNullOrEmpty
         @($sample.restoreDisks | Where-Object { $_.usedUtc }) | Should -Not -BeNullOrEmpty
     }
 
     It 'each list takes usedUtc and deletedUtc, and stays closed' {
         foreach ($list in 'rollbackDisksDuringRollback', 'restoreDisks') {
-            $base = { param($e) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"' + $list + '":[' + $e + ']}' }
+            $base = { param($e) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"' + $list + '":[' + $e + ']}' }
             Test-Json -Json (& $base '{"diskId":"/d/1","diskName":"d1","lun":null,"madeUtc":"2026-10-20T07:00:00Z","usedUtc":"2026-10-20T07:30:00Z","deletedUtc":"2026-10-21T07:00:00Z"}') -SchemaFile $script:schemaFile -ErrorAction Stop | Should -BeTrue -Because $list
             { if (-not (Test-Json -Json (& $base '{"diskId":"/d/1","diskName":"d1","madeUtc":"2026-10-20T07:00:00Z","madeUp":1}') -SchemaFile $script:schemaFile -ErrorAction Stop)) { throw 'not valid' } } | Should -Throw -Because $list
             { if (-not (Test-Json -Json (& $base '{"diskName":"d1","madeUtc":"2026-10-20T07:00:00Z"}') -SchemaFile $script:schemaFile -ErrorAction Stop)) { throw 'not valid' } } | Should -Throw -Because $list

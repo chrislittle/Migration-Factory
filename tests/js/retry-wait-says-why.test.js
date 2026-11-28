@@ -110,6 +110,22 @@ test('RUN: a machine that does not wait for the service has no hold, whatever th
 
 // ---- The words of a hold ----
 
+// HOLD-WAIT-JOB-WORDS-1: a job that holds the machine as a restore does is
+// named by its action (holdAction); a restore, and a line with no action, keep
+// the restore words.
+test('the words of a job that holds the machine name its action', () => {
+  eq(M.waitsJob, 'Waits for the job of {action} to finish');
+  eq(M.waitsJobTip, 'Nothing works on this machine now. When the job of {action} finishes, the service starts this machine again at its next check.');
+  eq(A.nextWaitsJob, 'A machine waits for the job of {action} to finish. Then the service starts it again at its next check. This page updates itself, so you can keep it open.');
+  const w = page.holdWords(heldBy({ holdBy: 'restore', holdWave: '', holdAction: 'Delete these disks now' }));
+  eq(w.pill, 'Waits for the job of Delete these disks now to finish');
+  eq(w.tip, 'Nothing works on this machine now. When the job of Delete these disks now finishes, the service starts this machine again at its next check.');
+  eq(w.next, 'A machine waits for the job of Delete these disks now to finish. Then the service starts it again at its next check. This page updates itself, so you can keep it open.');
+  ok(!/restore/i.test(w.pill + w.tip + w.next), 'a job that is not a restore is not called one');
+  eq(page.holdWords(heldBy({ holdBy: 'restore', holdWave: '', holdAction: 'Restore this machine' })).pill, M.waitsRestore);
+  eq(page.holdWords(heldBy({ holdBy: 'restore', holdWave: '' })).pill, M.waitsRestore, 'a line with no action');
+  eq(page.holdWords(heldBy({ holdBy: 'restore', holdWave: '', holdAction: '$&' })).pill, 'Waits for the job of $& to finish', 'an action is put in as written');
+});
 test('RUN: each cause has its words, with the wave and the gate filled in', () => {
   const w = page.holdWords(heldBy({}));
   eq(w.pill, 'Waits for wave W2 to finish');

@@ -136,7 +136,7 @@ Describe 'RESTORE-EARLIER-DELETE-1: the engine deletes the earlier disks of the 
         @($r.Deleted) | Should -Be @('app-01-os', 'app-01-data0', 'app-01-data1')
         @($r.Skipped).Count | Should -Be 0
         $doc = Script:ReDoc
-        $doc.schemaVersion | Should -Be 51
+        $doc.schemaVersion | Should -Be 52
         $rows = @($doc.restore.earlierDisksDeleted)
         @($rows.diskId) | Should -Be @($script:osOld, $script:d0Old, $script:d1Old)
         foreach ($row in $rows) {
@@ -230,7 +230,7 @@ Describe 'RESTORE-EARLIER-DELETE-1: the engine deletes the earlier disks of the 
         Mock -ModuleName VmMigrationFactory Enter-VmfMachineLease { $global:reHolder = $Holder; [pscustomobject]@{ RunPath = $RunPath; VmId = $VmId; Holder = $Holder } }
         Mock -ModuleName VmMigrationFactory Exit-VmfMachineLease { }
         Script:ReDelete | Out-Null
-        $global:reHolder | Should -Be 'restore:op-del-1'
+        $global:reHolder | Should -Be 'restore:deleteearlier:op-del-1' -Because 'PUTBACK-BUSY-WORDS-1: a refusal names the job'
         Remove-Variable reHolder -Scope Global -ErrorAction SilentlyContinue
     }
 
@@ -324,7 +324,7 @@ Describe 'RESTORE-EARLIER-DELETE-1: the service starts it as it starts a restore
     It 'is refused where a restore of the machine is refused: a job of the machine runs, a hold stands, a restore has not ended' {
         $global:reAsked = $null
         Mock -ModuleName FacadeCore Test-VmfFacadeEngineRunning { $global:reAsked = @($Operation); $VmId -eq $script:vmId }
-        { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'deleteearlier' -RunId 'run-x' -VmId $script:vmId } | Should -Throw '400: The engine works on this machine now*'
+        { Invoke-VmfFacadeStartEngine -Principal $script:op -Operation 'deleteearlier' -RunId 'run-x' -VmId $script:vmId } | Should -Throw '400: The product runs * on *. Wait until that job ends, then try again.'
         @($global:reAsked) | Should -Contain 'restore'
         @($global:reAsked) | Should -Contain 'finish'
         @($global:reAsked) | Should -Contain 'deleteearlier'
@@ -376,15 +376,15 @@ Describe 'RESTORE-EARLIER-DELETE-1: the contract (rule 1)' {
     It 'vm-state v40 declares restore.earlierDisksDeleted; the sample validates; a row with another field is refused' {
         $schemaFile = Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json'
         $schema = Get-Content $schemaFile -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be 51
-        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 51
+        $schema.properties.schemaVersion.enum | Should -Be @(51, 52)
+        (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion }) | Should -Be 52
         $item = $schema.properties.restore.properties.earlierDisksDeleted.items
         @($item.required) | Should -Be @('diskId', 'deletedUtc')
         $sample = Get-Content (Join-Path $script:repoRoot 'schemas' 'samples' 'vm-state.sample.json') -Raw
-        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 51
+        ($sample | ConvertFrom-Json).schemaVersion | Should -Be 52
         @(($sample | ConvertFrom-Json).restore.earlierDisksDeleted).Count | Should -BeGreaterThan 0
         Test-Json -Json $sample -SchemaFile $schemaFile | Should -BeTrue
-        $base = { param($row) '{"schemaVersion":51,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"restore":{"earlierDisksDeleted":[' + $row + ']}}' }
+        $base = { param($row) '{"schemaVersion":52,"runId":"r","vmId":"v","state":"MIGRATED","history":[],"restore":{"earlierDisksDeleted":[' + $row + ']}}' }
         Test-Json -Json (& $base '{"diskId":"/d/x","deletedUtc":"2026-11-07T10:00:00Z","deletedBy":"operator@example.com","gone":true}') -SchemaFile $schemaFile | Should -BeTrue
         Test-Json -Json (& $base '{"diskId":"/d/x","deletedUtc":"2026-11-07T10:00:00Z","name":"x"}') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse
         Test-Json -Json (& $base '{"deletedUtc":"2026-11-07T10:00:00Z"}') -SchemaFile $schemaFile -ErrorAction SilentlyContinue | Should -BeFalse

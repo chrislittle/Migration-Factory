@@ -28,7 +28,7 @@ Describe 'TEST-BASH-WSL-1: a Windows path in the form that bash reads' {
         ConvertTo-VmfTestBashPath -Path 'C:\a\b' -Kind wsl -MountRoot '/win' | Should -BeExactly '/win/c/a/b'
     }
 
-    It 'Git''s bash reads /c/x/y, as cygpath -u gives it' {
+    It 'Git''s bash reads /c/x/y, a form that never goes through its /tmp mount' {
         ConvertTo-VmfTestBashPath -Path 'C:\Users\x\AppData\Local\Temp\vmf-1\bin' -Kind git | Should -BeExactly '/c/Users/x/AppData/Local/Temp/vmf-1/bin'
     }
 
@@ -43,6 +43,25 @@ Describe 'TEST-BASH-WSL-1: a Windows path in the form that bash reads' {
 
     It 'a UNC path is refused: no bash form reads it the same way' {
         { ConvertTo-VmfTestBashPath -Path '\\server\share\x' -Kind wsl -MountRoot '/mnt/' } | Should -Throw '*UNC*'
+    }
+}
+
+Describe 'AN-TRAFFIC-VERIFY-FLAKY-1: no unit test gives bash a path that cygpath made' {
+    # MEASURED 2026-11-28: Git's bash mounts /tmp on the temp folder of the
+    # FIRST of its processes that is alive, and every later process uses that
+    # mount while any of them lives. The suite gives each group of test files
+    # its own temp folder (SUITE-TEMP-1). So `cygpath -u` of a path under the
+    # temp folder can give /tmp/<rest> in one process, and the next bash, which
+    # started while another group's bash was alive, reads /tmp/<rest> in the
+    # temp folder of that group: the stand-ins are not found, and the script
+    # under test reads "unknown" or has no systemctl. ConvertTo-VmfTestBashPath
+    # gives /c/<rest>, which no mount changes.
+    It 'no file in tests/unit runs cygpath' {
+        . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+        $files = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File | Where-Object Name -ne 'TestBash.Tests.ps1')
+        $files.Count | Should -BeGreaterThan 100 -Because 'the check reads the unit test files, not an empty folder'
+        $users = @($files | Where-Object { (Get-VmfCodeOnly -Path $_.FullName) -match '\bcygpath\b' } | ForEach-Object Name)
+        $users | Should -BeNullOrEmpty -Because 'a path for bash goes through ConvertTo-VmfTestBashPath (tests/unit/_TestBash.ps1)'
     }
 }
 

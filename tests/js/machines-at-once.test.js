@@ -62,9 +62,9 @@ test('each choice says its number of machines at once and its engine containers'
 test('and what it means', () => {
   eq(atOnceChoice(15, T, TIERS, 15).meaning, T.atOnceMeaning.standard, 'standard');
   ok(/default/i.test(T.atOnceMeaning.standard), 'Standard says it is the default');
-  ok(/one container/.test(T.atOnceMeaning.standard), 'Standard says one container');
-  ok(/two containers/.test(T.atOnceMeaning.large), 'Large says two containers');
-  ok(/four containers/.test(T.atOnceMeaning.maximum), 'Maximum says four containers');
+  ok(/one engine container/.test(T.atOnceMeaning.standard), 'Standard says one container');
+  ok(/two engine containers/.test(T.atOnceMeaning.large), 'Large says two containers');
+  ok(/four engine containers/.test(T.atOnceMeaning.maximum), 'Maximum says four containers');
   ok(/cores/.test(T.atOnceMeaning.maximum), 'Maximum says the cores are checked');
 });
 

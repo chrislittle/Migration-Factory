@@ -174,10 +174,10 @@
     atOnceLabelOne: '{name}: {n} machines at once, {c} engine container',
     atOnceLabelMany: '{name}: {n} machines at once, {c} engine containers',
     atOnceMeaning: {
-      pilot: 'Pilot moves a small number of machines, for a first wave or a test. The engine runs one container.',
-      standard: 'Standard is the default. The engine runs 15 machines at once in one container.',
-      large: 'The engine runs two containers, with 15 machines in each. Each container uses cores in the engine environment.',
-      maximum: 'The engine runs four containers, with 15 machines in each. The wave editor checks that the engine environment has the cores.' },
+      pilot: 'Pilot moves a small number of machines, for a first wave or a test. The product runs one engine container.',
+      standard: 'Standard is the default. The product runs 15 machines at once in one engine container.',
+      large: 'The product runs two engine containers, with 15 machines in each. Each container uses cores in the engine environment.',
+      maximum: 'The product runs four engine containers, with 15 machines in each. The wave editor checks that the engine environment has the cores.' },
     // WAVE-OWN-PICTURE-1 / ACCEPT-FIRST-MACHINE-1: a machine that does not
     // follow a setting of its wave - its value, and the cause where the plan
     // records one. The wave editor, the acceptance on the Migrations page and
@@ -256,7 +256,7 @@
     cancel: 'Cancel',
     // VERSION-1
     versionBar: 'Version {v}',
-    versionTip: 'Shows which build of the dashboard, the service and the engine you use.',
+    versionTip: 'Shows which build of the dashboard, the service and the engine job you use.',
     versionTitle: 'About this dashboard',
     versionDashboard: 'Dashboard',
     versionService: 'Service',
@@ -272,7 +272,7 @@
     versionServiceSignIn: 'Sign in with a role to read the service version.',
     versionServicePending: 'Reading the service version.',
     versionServiceUnknown: 'The service did not answer.',
-    versionEngineDigest: 'The container image the engine runs. Each run records the engine version in its activity log.',
+    versionEngineDigest: 'The container image that the engine job runs. Each run records the engine version in its activity log.',
     versionEngineUnknown: 'The engine image could not be read.',
     versionSame: 'The dashboard and the service are the same build.',
     versionDiffer: 'The dashboard and the service are different builds. A deployment may be in progress, or one part did not deploy.',
@@ -3847,6 +3847,9 @@ Why:
       const now = Number.isFinite(nowMs) ? nowMs : Date.now();
       const beat = Date.parse(String(lease.heartbeatUtc ?? ''));
       const old = Number.isFinite(beat) && beat < now - LEASE_LIMIT_SECONDS * 1000;
+      /* PUTBACK-BUSY-WORDS-1, HOLD-KIND-MIXED-DEPLOY-1: every job that holds a
+       * machine as a restore does writes 'restore:' first ('restore:<kind>:<id>'),
+       * the pattern version 1.1.0 reads, so the two versions agree. */
       const putBack = /^restore:/.test(String(lease.workerId ?? ''));
       return (final && old && !putBack) ? 'endedHold' : 'working';
     }

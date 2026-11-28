@@ -77,17 +77,19 @@ Describe 'OLD-VERSION-READERS-REMOVE-7: the plan reader takes the current versio
 
 Describe 'OLD-STATE-READERS-FINISH-1: the state reader takes the current version only' {
 
-    It 'reads a document of the current version, and refuses any other' {
+    # RESTORE-RESUME-SAME-COPY-1: and v51, which 1.0.0 and 1.1.0 wrote, is read
+    # (StateContract.Tests.ps1); a version from before 1.0 is refused.
+    It 'reads a document of the current version, and refuses one from before 1.0' {
         $rp = Join-Path $script:temp "state-$([guid]::NewGuid().ToString('N').Substring(0,6))"
         InModuleScope VmMigrationFactory -Parameters @{ rp = $rp; id = $script:vmId } {
             param($rp, $id)
             Initialize-VmfRun -RunPath $rp -RunId 's' | Out-Null
             $doc = New-VmfStateDoc -RunPath $rp -RunId 's' -VmId $id
             $doc.schemaVersion | Should -Be $script:VmfStateDocSchemaVersion
-            foreach ($older in @(1, ($script:VmfStateDocSchemaVersion - 1))) {
+            foreach ($older in @(1, 50)) {
                 $doc.schemaVersion = $older
                 Write-VmfStateDoc -RunPath $rp -Document $doc
-                { Read-VmfStateDoc -RunPath $rp -VmId $id } | Should -Throw "*unsupported schemaVersion '$older'*reads only $($script:VmfStateDocSchemaVersion)*"
+                { Read-VmfStateDoc -RunPath $rp -VmId $id } | Should -Throw "*unsupported schemaVersion '$older'*reads only 51 and 52*"
             }
         }
     }
@@ -95,7 +97,14 @@ Describe 'OLD-STATE-READERS-FINISH-1: the state reader takes the current version
     It 'no writer raises a document''s version field by field' {
         $offenders = foreach ($file in Get-ChildItem (Join-Path $script:repoRoot 'src' 'VmMigrationFactory') -Recurse -Filter '*.ps1') {
             $code = Get-VmfCodeOnly -Path $file.FullName
-            if ($code -match '\.schemaVersion\s*=\s*\$script:VmfStateDocSchemaVersion') { $file.Name }
+            # RESTORE-RESUME-SAME-COPY-1: one writer may raise it - the store's
+            # own Write-VmfStateDoc, and only from a version this version
+            # reads (v51, where every field means the same in v52; the test
+            # above proves v50 is not raised). Any other writer still may not.
+            if ($file.Name -eq 'StateStore.ps1') {
+                $code = [regex]::Replace($code, '(?s)function Write-VmfStateDoc \{.*?\r?\n\}', '')
+            }
+            if ($code -match '\.schemaVersion\s*=\s*\$script:VmfStateDocSchemaVersion|\[.schemaVersion.\]\s*=\s*\$script:VmfStateDocSchemaVersion') { $file.Name }
         }
         @($offenders) | Should -BeNullOrEmpty
     }
@@ -302,7 +311,7 @@ Describe 'OLD-STATE-READERS-FINISH-1: Finish and the accelerated networking deci
 
     It 'the contract holds the shapes Finish reads' {
         $schema = Get-Content (Join-Path $script:repoRoot 'schemas' 'vm-state.schema.json') -Raw | ConvertFrom-Json
-        $schema.properties.schemaVersion.const | Should -Be (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion })
+        @($schema.properties.schemaVersion.enum)[-1] | Should -Be (InModuleScope VmMigrationFactory { $script:VmfStateDocSchemaVersion })
         @($schema.properties.swapPending.required) | Should -Contain 'kept'
         @($schema.properties.swapPending.properties.swaps.items.required) | Should -Contain 'snapshotId'
         @($schema.properties.swapPending.properties.swaps.items.required) | Should -Contain 'lunHolds'

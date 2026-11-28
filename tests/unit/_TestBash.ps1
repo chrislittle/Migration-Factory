@@ -22,6 +22,10 @@
 #
 # A path a test gives bash goes through ConvertTo-VmfTestBashPath:
 #   C:\x\y  ->  /mnt/c/x/y (WSL)  |  /c/x/y (Git's bash)  |  unchanged (Linux)
+# Never through cygpath (AN-TRAFFIC-VERIFY-FLAKY-1, measured 2026-11-28): Git's
+# bash mounts /tmp on the temp folder of the first of its processes that is
+# alive, so cygpath gives /tmp/<rest> for a path under the temp folder, and a
+# bash that starts later can read /tmp in another group's temp folder.
 # A variable a test sets for the script goes through -Environment: WSL takes
 # only the names in WSLENV across, so Invoke-VmfTestBash adds them there. The
 # values pass as they are; give a path in the bash form.

@@ -66,9 +66,9 @@ const UX = {
   scopeRemovedServiceUnread: 'The engine grant is removed. This page could not read the other grants on this place, so it did not remove the web service read access.',
   // ACCESS-SERVICE-ORPHAN-1: a web service assignment with no engine grant at
   // its place gets its own row, and its own Remove.
-  scopeServiceOnlyNote: 'The web service only. The engine has no grant on this place.',
+  scopeServiceOnlyNote: 'The web service only. This place has no engine grant.',
   // Said with its condition: a wider engine grant can still cover the place.
-  scopeServiceOnlyWhy: 'The web service can read the machines here, but the engine has no grant on this place. If no wider grant covers it, the product cannot scan or migrate them. Remove this access, or give the product access to the place again.',
+  scopeServiceOnlyWhy: 'The web service can read the machines here, but this place has no engine grant. If no wider grant covers it, the product cannot scan or migrate them. Remove this access, or give the product access to the place again.',
   scopeServiceRemoveDesc: 'The web service can no longer read the machines here. Nothing is deleted and no machine is touched.',
   scopeServiceRemoved: 'The web service read access is removed.',
   scopeServiceKeptEngine: 'The web service read access stays, because an engine grant on this place now uses it.',
@@ -92,8 +92,8 @@ const UX = {
   // ACCESS-HALF-1: the product needs two identities and only one was given
   // access. Said out loud, because the symptom is silent - every list in the
   // product stays empty and this page used to report the place as covered.
-  scopeHalfGranted: 'The engine has access to this place. The web service does not, so lists of machines here stay empty. Install the product again to give it access.',
-  scopeHalfNote: 'The engine only. The web service cannot read this place, so lists of machines here stay empty.',
+  scopeHalfGranted: 'This place has an engine grant, but the web service has no access to it, so lists of machines here stay empty. Install the product again to give it access.',
+  scopeHalfNote: 'The engine grant only. The web service cannot read this place, so lists of machines here stay empty.',
   scopeHalfFix: 'Give the web service access',
   scopeHalfFixing: 'Giving access...',
   scopeHalfFixed: 'The web service can now read this place, and the lists show its machines.',

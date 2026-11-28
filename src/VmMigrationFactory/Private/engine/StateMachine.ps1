@@ -2906,7 +2906,7 @@ function Invoke-VmfStepStopped {
                 -VmName $Context.VmName -VmId $Context.VmId -RunPath $Context.RunPath
             Save-VmfCapturedFacts -Context $Context -Facts @{ storageBefore = $before }
             Write-VmfStepLine -RunPath $Context.RunPath -Step 'STOPPED' -Outcome info -VmId $Context.VmId `
-                -Detail 'This run reached the stop step with no record of the storage volumes. The engine read them now, before the machine stopped.'
+                -Detail 'This run reached the stop step with no record of the storage volumes. The product read them now, before the machine stopped.'
         }
         elseif (Get-VmfStartOnTarget -Doc $stateDoc) {
             # ROLLBACK-NO-CAPACITY-OTHER-SERIES-1: this attempt never starts
@@ -2919,7 +2919,7 @@ function Invoke-VmfStepStopped {
             # asked about. Said HERE, where it becomes true, not discovered at
             # the end as a one-word verdict.
             Write-VmfStepLine -RunPath $Context.RunPath -Step 'STOPPED' -Outcome warn -VmId $Context.VmId `
-                -Detail 'This run resumed with the machine already stopped and no record of its storage volumes. The engine cannot read them now. The storage check after the move will report UNKNOWN.'
+                -Detail 'This run resumed with the machine already stopped and no record of its storage volumes. The product cannot read them now. The storage check after the move will report UNKNOWN.'
         }
     }
 
@@ -4285,7 +4285,7 @@ function Invoke-VmfStateMachine {
             # captured.startedTarget, and the warning is in the engine's output.
             Write-VmfStepLine -RunPath $RunPath -Step 'targetKept' -Outcome warn -VmId $ctx.VmId `
                 -Detail ("The plan for this machine changed after it started: $(@($finish.Changed) -join '; '). " +
-                         'The engine finishes the move that started, because a person accepted and approved that move. ' +
+                         'The product finishes the move that started, because a person accepted and approved that move. ' +
                          'The plan entry now differs from the machine. Plan the machine again to use the change.')
             $PlanEntry = $finish.Entry
             $ctx.Plan = $PlanEntry
@@ -4378,7 +4378,7 @@ function Invoke-VmfStateMachine {
         # deallocated now.
         if ($doc.PSObject.Properties['powerReturnPending'] -and $doc.powerReturnPending) {
             Write-VmfStepLine -RunPath $RunPath -Step 'VALIDATING' -Outcome info -VmId $ctx.VmId `
-                -Detail 'The move passed every check. The return of the machine to its power state did not finish, and the engine finishes it before anything else.'
+                -Detail 'The move passed every check. The return of the machine to its power state did not finish, and the product finishes it before anything else.'
             $doc = Complete-VmfPowerReturn -Context $ctx
             if ([string]$doc.state -eq 'MIGRATED') { & $afterMigrated }
             continue
@@ -4389,7 +4389,7 @@ function Invoke-VmfStateMachine {
         # this checkpoint before its first change.
         if ($doc.PSObject.Properties['rollbackPending'] -and $doc.rollbackPending) {
             Write-VmfStepLine -RunPath $RunPath -Step 'rollback' -Outcome info -VmId $ctx.VmId `
-                -Detail 'The rollback of this machine did not finish. The engine finishes it before anything else.'
+                -Detail 'The rollback of this machine did not finish. The product finishes it before anything else.'
             $doc = Complete-VmfRollback -Context $ctx -Resumed
             continue
         }
