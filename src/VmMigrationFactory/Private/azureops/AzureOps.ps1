@@ -390,6 +390,12 @@ function Invoke-VmfAzOperation {
         catch {
             $script:VmfCallTimingArmDepth--
             Add-VmfCallTiming -Kind arm -Operation $Name -Failed -DurationMs $sw.Elapsed.TotalMilliseconds
+            # KERNEL-UPDATE-EDGES-1 review: a lost lease thrown from INSIDE the
+            # operation (a long wait renews the lease while it polls) is fencing,
+            # as the one before the try is. It is never retried and never said
+            # as Azure's error, whatever words or status its inner errors hold:
+            # another worker has the machine now.
+            if ($_.Exception.Message -match 'abandon this VM') { throw }
             # The WHOLE error, not just its outermost sentence. See
             # Resolve-VmfOperationError: reading only .Exception.Message left
             # both the operator and this classifier with "An error occurred

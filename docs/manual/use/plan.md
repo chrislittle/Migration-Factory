@@ -218,6 +218,12 @@ A Red Hat Enterprise Linux machine can show an amber note in its choice: **This 
 
 EUS repositories hold updates for one minor release only, so **Update the kernel** finds no kernel of a later minor release there. The note names the lowest RHEL release that Microsoft lists for MANA. To use this target, move the machine to that release before the move, on EUS or non-EUS repositories. The step still offers **Update the kernel**.
 
+### The Mellanox network driver of a Linux machine
+
+The Intel v5, AMD v5, AMD v6 and Bsv2 sizes can also give the Mellanox adapter for accelerated networking. The Intel v6 sizes and the v7 sizes give MANA only. Microsoft says that a machine on these sizes must keep its Mellanox driver. Linux gets this driver from its kernel, as `mlx4_core` or `mlx5_core`.
+
+Preparing reads the kernel before any change. If accelerated networking is on after the move and the kernel has neither driver, the machine stops with **The kernel has no Mellanox driver**. If the product updated the kernel first, it rolls the machine back. If Preparing cannot read the drivers, the move goes on, and the activity log says so. Verifying then checks the accelerated networking adapter after the move. **Choose each target** does not show this, because only Preparing reads the kernel.
+
 ### A size with no temporary disk
 
 When the size you chose has no temporary disk and the machine has one now, the row shows **No temporary disk** under the size. Its **Details** button has an amber dot until you open **Details**, and the **Temporary disk** row in **Details** is amber. While a machine has a dot, an amber notice above the tables says what the dot means. The buttons of the network driver notice do not remove this dot. On Windows, the move is the in-place upgrade (Preview), and drive D: goes away. The step reads the temporary disks of each size from Azure, not from the size name. When Azure does not report them, the step shows no mark.
@@ -247,7 +253,7 @@ Accelerated networking after the move depends only on the Linux release and on t
 
 | Target size | Network adapter | Release on Microsoft's MANA list, for example Ubuntu 22.04 or Red Hat Enterprise Linux 9.6 | Release not on the list, for example Ubuntu 18.04 or Red Hat Enterprise Linux 8 | Windows |
 |---|---|---|---|---|
-| v6 | MANA | On | Not offered | On |
+| v6 | MANA, and on AMD v6 also Mellanox, by host | On | Not offered | On |
 | v7 | MANA | On | Not offered | On |
 | AMD v5 | Mellanox | On | On | On |
 | Intel v5 | MANA or Mellanox, by host | On | Not offered | On |

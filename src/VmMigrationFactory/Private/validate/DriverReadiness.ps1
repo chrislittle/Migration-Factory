@@ -133,9 +133,11 @@ function Find-VmfManaTableEntry {
         Each row names a MINIMUM release, so on a distribution named in
         coveredByEarlierRow a later minor release of the same major is covered
         by the nearest row at or below it: Red Hat 9.8 by the 9.6 row
-        (measured - it got MANA), SUSE 15 SP8 by SP7. Any other distribution
-        takes a row only for its exact release: Ubuntu 24.10 is not covered by
-        the 24.04 row (KERNEL-MINOR-ROW-1). An earlier release
+        (measured - it got MANA). Any other distribution takes a row only for
+        its exact release: Ubuntu 24.10 is not covered by the 24.04 row
+        (KERNEL-MINOR-ROW-1), and SUSE 15 SP8 is not covered by the SP7 row -
+        each SUSE service pack has its own row and kernel series, and no
+        published source gives the series of SP8 (SLES-SP-ROW-1). An earlier release
         is not covered: SUSE 15 SP4, Red Hat 8 - except an earlier minor on a
         distribution where a normal update reaches the row (Red Hat 9.4, Rocky
         and Alma 9.x: minorReachedByUpdate, AN-MANA-DRIVER-RULE-1), which is
@@ -291,6 +293,40 @@ function Get-VmfDriverJudgement {
     $entry = Find-VmfManaTableEntry -DistroId $distroId -DistroVersion $distroVersion -Kernel $kernel -Floors $f
 
     if (-not $entry) {
+        # ORACLE-UEK7-FLOOR-LINE-1 (lab 2026-12-09, Oracle Linux 9.7 on UEK
+        # R7): the line said "ol 9.7 is not listed in the published support
+        # table", but the table rows Oracle Linux by kernel line - the Red Hat
+        # Compatible Kernel by release, UEK by kernel series (UEK R8 on any
+        # release). Where the distribution has UEK rows, the line names the
+        # kernel line that has no row. Still UNKNOWN: there is no minimum to
+        # compare with, and the stop comes from the presence reading
+        # (Get-VmfManaDriverPresence), not from this verdict.
+        $uekRows = @(@($f.mana.linux.distros) | Where-Object { $_.id -eq $distroId -and [string]$_.kernelFlavor -eq 'uek' })
+        $major = ($distroVersion -split '\.')[0]
+        if ($uekRows.Count) {
+            $name = Get-VmfLinuxDistroName -DistroId $distroId
+            $release = if ($distroVersion) { "$name $distroVersion" } else { $name }
+            $noMinimum = 'The product has no minimum version to compare this kernel with.'
+            if ($kernel -match '(?i)uek') {
+                # The series of UEK R8 itself (mana.linux.uekR8), never of every
+                # UEK row: a later UEK row must not be named as UEK R8 (review).
+                $series = [string]$f.mana.linux.uekR8.kernelSeries
+                $rhck = if ($major -match '^\d+$') {
+                    @($f.mana.linux.distros) | Where-Object { $_.id -eq $distroId -and [string]$_.kernelFlavor -ne 'uek' -and [string]$_.versionId -eq $major } | Select-Object -First 1
+                }
+                $also = if ($rhck) { " Microsoft also lists $name $major on the Red Hat Compatible Kernel." } else { '' }
+                return @{
+                    Status = 'UNKNOWN'
+                    Detail = "The machine runs $release with the UEK kernel $kernel. Microsoft lists UEK R8 (kernel series $series) for MANA, not this UEK kernel.$also $noMinimum"
+                }
+            }
+            if ($major -match '^\d+$') {
+                return @{
+                    Status = 'UNKNOWN'
+                    Detail = "The machine runs $release with the Red Hat Compatible Kernel $kernel. Microsoft does not list $name $major on the Red Hat Compatible Kernel for MANA. $noMinimum"
+                }
+            }
+        }
         return @{
             Status = 'UNKNOWN'
             Detail = "$distroId $distroVersion is not listed in the published support table, so there is no floor to check this kernel ($kernel) against"
@@ -523,7 +559,10 @@ function Resolve-VmfAcceleratedNetworkingForMove {
     param(
         [Parameter(Mandatory)]$PlanEntry,
         [Parameter()][AllowNull()]$CapturedNics,
-        [Parameter()][AllowNull()][AllowEmptyString()][string]$ManaDriver
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$ManaDriver,
+        # ORACLE-UEK7-FLOOR-LINE-1: the kernel the driver reading reported, so
+        # that 'unlisted' on a UEK kernel names the kernel, not the release.
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Kernel
     )
 
     $policy = Get-VmfPolicy -PlanEntry $PlanEntry -Name 'acceleratedNetworking'
@@ -568,7 +607,13 @@ function Resolve-VmfAcceleratedNetworkingForMove {
         return $out
     }
     if ($ManaDriver -notin @('absent', 'unlisted')) { return $out }
-    $why = if ($ManaDriver -eq 'unlisted') { 'Microsoft does not list this Linux release for MANA.' } else { 'Its kernel has no MANA driver.' }
+    # ORACLE-UEK7-FLOOR-LINE-1: a UEK kernel is matched by its kernel series,
+    # not by the release (Find-VmfManaTableEntry), so 'unlisted' there is the
+    # kernel: Microsoft lists Oracle Linux 9 on the Red Hat Compatible Kernel
+    # and on UEK R8. The stop of Preparing starts with these words.
+    $why = if ($ManaDriver -eq 'unlisted' -and $Kernel -match '(?i)uek') { 'Microsoft does not list this UEK kernel for MANA.' }
+           elseif ($ManaDriver -eq 'unlisted') { 'Microsoft does not list this Linux release for MANA.' }
+           else { 'Its kernel has no MANA driver.' }
     # Every policy stops here, untouched. MANA-LINUX-KERNEL-1: GUEST_PREP
     # reads this stop under 'updateKernel' as the kernel to update; any other
     # reading - a release Microsoft does not list, no update possible - stays

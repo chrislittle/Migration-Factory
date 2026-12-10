@@ -18,12 +18,12 @@
     },
     {
       "url": "https://docs.oracle.com/en/operating-systems/uek/8/relnotes8.0/uek8.0-ObtainingPackagesforInstallation.html",
-      "retrievedUtc": "2026-11-11",
+      "retrievedUtc": "2026-12-10",
       "carries": "ORACLE-UEK7-KERNEL-STOP-1: UEK R8 is given for Oracle Linux 9 and Oracle Linux 10 only, in the ol9_UEKR8 and ol10_UEKR8 repositories, as the kernel-uek package"
     },
     {
       "url": "https://docs.oracle.com/en/operating-systems/oracle-linux/9/relnotes9.8/ol9-features-Installation.html",
-      "retrievedUtc": "2026-11-11",
+      "retrievedUtc": "2026-12-10",
       "carries": "ORACLE-UEK7-KERNEL-STOP-1: an update does not switch a machine from UEK R7 to UEK R8 ('switching to UEK R8 isn't automatic'); the steps disable ol9_UEKR7, enable ol9_UEKR8, then install kernel-uek"
     },
     {
@@ -62,8 +62,8 @@
         "note": "Microsoft, verbatim: 'For users of non endorsed Linux distributions or utilizing custom kernels, we recommend the Linux Kernel 6.14 or later'. RHEL8-MANA-1: an unlisted distribution or release counts as supported for MANA only when its kernel is at least this."
       },
       "coveredByEarlierRow": {
-        "ids": ["rhel", "almalinux", "rocky", "sles"],
-        "note": "KERNEL-MINOR-ROW-1 (2026-11-21): the distributions on which a later minor release is covered by the nearest row of its major at or below it - Red Hat 9.8 by the 9.6 row (RHEL8-MANA-1, measured: it got MANA), a later SUSE 15 service pack by the SP7 row. Every other distribution takes a row only for its exact release. Ubuntu is not here: its version is YY.MM, so 24.10 is an interim release with its own kernel series, not a later minor release of 24.04, and the table lists Ubuntu 22.04, 24.04 and 26.04 only. An Ubuntu release with no row is a release Microsoft does not list, as Ubuntu 20.04 is."
+        "ids": ["rhel", "almalinux", "rocky"],
+        "note": "KERNEL-MINOR-ROW-1 (2026-11-21): the distributions on which a later minor release is covered by the nearest row of its major at or below it - Red Hat 9.8 by the 9.6 row (RHEL8-MANA-1, measured: it got MANA). Every other distribution takes a row only for its exact release. SUSE is not here (SLES-SP-ROW-1, 2026-12-09): the table gives each SUSE service pack its own row and kernel series (SP5 5.14, SP6 and SP7 6.4), and a new service pack can have a new kernel series, as SP6 did. So a SUSE 15 service pack that the table does not name, such as SP8, is a release Microsoft does not list until the table names it. Ubuntu is not here: its version is YY.MM, so 24.10 is an interim release with its own kernel series, not a later minor release of 24.04, and the table lists Ubuntu 22.04, 24.04 and 26.04 only. An Ubuntu release with no row is a release Microsoft does not list, as Ubuntu 20.04 is."
       },
       "minorReachedByUpdate": {
         "ids": ["rhel", "almalinux", "rocky"],
@@ -80,6 +80,14 @@
           "https://docs.oracle.com/en/operating-systems/uek/8/relnotes8.0/uek8.0-ObtainingPackagesforInstallation.html",
           "https://docs.oracle.com/en/operating-systems/oracle-linux/9/relnotes9.8/ol9-features-Installation.html"
         ],
+        "releaseIndexes": {
+          "urls": [
+            "https://docs.oracle.com/en/operating-systems/uek/",
+            "https://docs.oracle.com/en/operating-systems/oracle-linux/9/",
+            "https://docs.oracle.com/en/operating-systems/oracle-linux/10/"
+          ],
+          "note": "VENDOR-PAGES-DRIFT-1 (review, 2026-12-09). Oracle writes a new set of release notes for each release (UEK 8.1 and 8.2 after 8.0, Oracle Linux 9.8 after 9.7), so the two sources above are pinned to one release, and a read of them always agrees. These are the lists of release notes: the UEK list (a UEK release after R8, or a new UEK 8 update), and the Oracle Linux 9 and 10 lists (a new minor release that says where UEK R8 comes from). Read on 2026-12-10, for release 1.2.0: UEK up to 8.2 (no UEK after R8), Oracle Linux 9 up to 9.8, Oracle Linux 10 up to 10.2; the two sources still give ol9_UEKR8 and ol10_UEKR8, kernel-uek and 6.12."
+        },
         "note": "ORACLE-UEK7-KERNEL-STOP-1. The UEK row below is UEK R8. Oracle gives UEK R8 for Oracle Linux 9 and 10 only, each release in its own repository, and an update does not switch a machine from UEK R7 to it: a person disables the UEK R7 repository and enables the UEK R8 one. kernel-update.sh never changes a repository. ORACLE-UEK-UPDATE-1 (2026-11-14; lab 2026-11-14, Oracle Linux 9.7: with ol9_UEKR8 enabled, kernel-uek is 6.12 and it starts): on a UEK kernel below UEK R8 with no row, the product runs the update only when mana-check.sh reports the repository for its release in uekRepositories. Else the machine stops untouched (uekKernelNotListedForMana), and the stop names the repository for its release, from this list, and says it is not enabled."
       },
       "updateCannotReach": {

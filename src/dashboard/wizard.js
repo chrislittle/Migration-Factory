@@ -459,10 +459,11 @@ const UX = {
   // machine could not be read while it ran, the screen says what to do.
   vStartAssess: 'Start the machine, then assess again.',
   // The rule behind every accelerated networking (?), and its table.
+  // The v6 adapter: the AMD v6 size pages say ConnectX, the Intel v6 pages MANA only (mellanoxProcessors in target-families.json).
   tAnRule: 'Accelerated networking after the move depends only on the Linux release and on the network adapter of the target size. The number of network interfaces does not change it.',
   tAnRuleHead: { size: 'Target size', adapter: 'Network adapter', listed: 'Release on the MANA list', unlisted: 'Release not on the MANA list', windows: 'Windows' },
   tAnRuleSize: { v6: 'v6', v7: 'v7', amd: 'AMD v5', intel: 'Intel v5', bsv2: 'Bsv2' },
-  tAnRuleAdapter: { v6: 'MANA', v7: 'MANA', amd: 'Mellanox', intel: 'MANA or Mellanox, by host', bsv2: 'MANA or Mellanox, by host' },
+  tAnRuleAdapter: { v6: 'MANA, and on AMD v6 also Mellanox, by host', v7: 'MANA', amd: 'Mellanox', intel: 'MANA or Mellanox, by host', bsv2: 'MANA or Mellanox, by host' },
   tAnRuleNotOffered: 'Not offered',
   tAnRuleNic: 'A size with 2 vCPUs allows accelerated networking on one network interface only. That is a different rule.',
   // AN-MANA-DRIVER-RULE-1: a Linux release with no MANA driver possible gets no

@@ -80,6 +80,8 @@ BeforeAll {
     $script:engineSrc += "`n" + (Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Private' 'engine' 'TargetFeatureGate.ps1'))
     # VOLUMES-NOT-CHECKED-WORDS-1: Check the volumes (VOLUMES-RESTORE-MIGRATED-1) records volumesNotChecked from here.
     $script:engineSrc += "`n" + (Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Public' 'Invoke-VmfVolumesCheck.ps1'))
+    # DRIVER-FLOOR-ADVICE-THIRD-PATH-1: Get-VmfDriverStopReason gives the reason of every driver stop in Preparing.
+    $script:engineSrc += "`n" + (Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Private' 'validate' 'KernelUpdate.ps1'))
     $script:usedCodes = @(
         @([regex]::Matches($script:engineSrc, "Reason\s*=\s*'([a-zA-Z]+)'") | ForEach-Object { $_.Groups[1].Value })
         @([regex]::Matches($script:engineSrc, "-ReasonCode\s+'([a-zA-Z]+)'") | ForEach-Object { $_.Groups[1].Value })

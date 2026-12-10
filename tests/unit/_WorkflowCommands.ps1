@@ -54,6 +54,7 @@ function Get-VmfWorkflowSteps {
     $stepName = ''
     $stepShell = ''
     $stepIf = ''
+    $stepAdded = $null
     $i = 0
 
     while ($i -lt $lines.Count) {
@@ -61,16 +62,23 @@ function Get-VmfWorkflowSteps {
 
         if ($line -match '^  ([A-Za-z0-9_-]+):\s*$') { $jobId = $matches[1]; $runsOn = '' }
         elseif ($line -match '^    runs-on:\s*(.+?)\s*$') { $runsOn = $matches[1] }
-        elseif ($line -match '^      - ') { $stepName = ''; $stepShell = ''; $stepIf = '' }
+        elseif ($line -match '^      - ') { $stepName = ''; $stepShell = ''; $stepIf = ''; $stepAdded = $null }
 
         # A step's name sits either on the dash line or under it.
         if ($line -match '^\s{6,8}(?:- )?name:\s*(.+?)\s*$') { $stepName = $matches[1] }
-        if ($line -match '^\s{6,8}(?:- )?shell:\s*(\S+)\s*$') { $stepShell = $matches[1] }
+        # A `shell:` key may come after the `run:` key of its step, so it also
+        # sets the shell of the step already read (CI-MOVE-TO-ON-DEMAND-1).
+        if ($line -match '^\s{6,8}(?:- )?shell:\s*(\S+)\s*$') {
+            $stepShell = $matches[1]
+            if ($stepAdded) { $stepAdded.Shell = $stepShell }
+        }
         # CI-RUNNER-SWITCH-1: a step's condition, so a step that runs only on a
         # GitHub-hosted runner is not held to what the self-hosted runner provides.
         if ($line -match '^\s{6,8}(?:- )?if:\s*(.+?)\s*$') { $stepIf = $matches[1] }
 
-        if ($line -match '^(\s+)run: \|') {
+        # A block may be literal (|) or folded (>), and a step may start with
+        # its run key (`- run: |`); review of CI-MOVE-TO-ON-DEMAND-1.
+        if ($line -match '^(\s+)(?:- )?run: [|>]') {
             $indent = $matches[1].Length + 2
             $j = $i + 1
             $buf = [System.Collections.Generic.List[string]]::new()
@@ -82,7 +90,7 @@ function Get-VmfWorkflowSteps {
                 $buf.Add($(if ($ln.Length -ge $indent) { $ln.Substring($indent) } else { '' }))
                 $j++
             }
-            $steps.Add([pscustomobject]@{
+            $stepAdded = [pscustomobject]@{
                 Job      = $jobId
                 RunsOn   = $runsOn
                 Name     = $stepName
@@ -91,9 +99,25 @@ function Get-VmfWorkflowSteps {
                 If       = $stepIf
                 Line     = $i + 1
                 Script   = ($buf -join "`n")
-            })
+            }
+            $steps.Add($stepAdded)
             $i = $j
             continue
+        }
+        # CI-MOVE-TO-ON-DEMAND-1: a one-line `run:` is a step too. Before, only
+        # a `run: |` block was read, so `run: gh issue list` on the Linux
+        # runner passed every rule of RunnerTools.Tests.ps1 (a mutation found it).
+        if ($line -match '^\s+(?:- )?run:\s+(?![|>])(.+?)\s*$') {
+            $stepAdded = [pscustomobject]@{
+                Job      = $jobId
+                RunsOn   = $runsOn
+                Name     = $stepName
+                Shell    = $(if ($stepShell) { $stepShell } else { 'default' })
+                If       = $stepIf
+                Line     = $i + 1
+                Script   = $matches[1]
+            }
+            $steps.Add($stepAdded)
         }
         $i++
     }
@@ -212,18 +236,20 @@ function Get-VmfStepCommands {
 function Get-VmfRunnerProvides {
     <#
       .SYNOPSIS
-      The commands the Linux runner build script promises a job it will find.
+      The commands the Linux runner image build script promises a job it will find.
       .DESCRIPTION
       Read from the script's own declaration, which that script then PROVES by
       running `command -v` over it at the end of a build. A list nobody proves
       is a list that goes stale, and the cost of this one going stale is a job
-      that fails after it has done its work.
+      that fails after it has done its work. CI-MOVE-TO-ON-DEMAND-1: the
+      declaration is the line provides='...' of the on-demand Linux image
+      (on-demand-runners/scripts/image/Install-LinuxTools.sh).
     #>
     param([Parameter(Mandatory)][string]$Path)
 
     $text = Get-Content -LiteralPath $Path -Raw
-    if ($text -notmatch '(?m)^VMF_RUNNER_PROVIDES="([^"]+)"') {
-        throw "No VMF_RUNNER_PROVIDES declaration in $Path"
+    if ($text -notmatch "(?m)^provides='([^']+)'") {
+        throw "No provides declaration in $Path"
     }
     @($matches[1] -split '\s+' | Where-Object { $_ })
 }

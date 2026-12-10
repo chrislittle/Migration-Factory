@@ -13,7 +13,8 @@
     machine does not, and every `br/public:` module fails with BCP192.
     Found on main CI run 39158910940, on a new on-demand pool machine.
 
-    This finds each .bicep file under infra/ and lab/ that uses a registry
+    This finds each .bicep file under infra/, lab/ and on-demand-runners/ (the
+    templates of the on-demand CI runners, ON-DEMAND-RUNNERS-1) that uses a registry
     module (`br:` or `br/` in a module or import reference) or an extension
     (bicepconfig.json maps it to a registry), and runs
     `az bicep restore --file <file>` for each. A file with none is skipped,
@@ -65,7 +66,7 @@ function Test-VmfRegistryReference {
     $false
 }
 
-$files = @(foreach ($folder in 'infra', 'lab') {
+$files = @(foreach ($folder in 'infra', 'lab', 'on-demand-runners') {
         $dir = Join-Path $Root $folder
         if (Test-Path -LiteralPath $dir) { Get-ChildItem -LiteralPath $dir -Recurse -File -Filter '*.bicep' }
     }) | Sort-Object FullName

@@ -336,7 +336,7 @@ Read more: [Microsoft: failover clustering](https://learn.microsoft.com/en-us/wi
 
 ### Workload type not checked
 
-The scan could not read all the facts that find the workload type of this machine. Unknown is not the same as a standalone machine. The machine can still move.
+The scan could not read all the facts that find the workload type of this machine. Unknown is not the same as the type Customer-managed application and infrastructure VMs. The machine can still move.
 
 **What to do:** Check how this machine is used before the move. Look for a cluster, a shared disk, SQL Server or a vendor appliance.
 
@@ -464,20 +464,20 @@ Some facts are written on the machine's record and left for the planning step, b
 
 ## Workload types
 
-Microsoft sorts workloads into patterns for the move to v6 and v7. The pattern tells you how a machine moves. The assessment gives each machine one of these types, in this order, and shows the Azure field and the value that decided it.
+Microsoft sorts workloads into patterns for the move to v6 and v7. The pattern tells you how a machine moves. The assessment gives each machine one of these types, in this order, and shows the Azure field and the value that decided it. A type that matches a pattern has the name of that pattern, from [Microsoft: workload modernization categories](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/lifecycle/sizes-v6-v7-modernization-discover).
 
 | Workload type | How it moves |
 |---|---|
-| Node pool or scale set | AKS, Azure Red Hat OpenShift or a scale set owns this machine. Add a new node pool or scale set at the new size, move the workload, then remove the old one. |
-| Pooled AVD host | This machine is a session host in a pooled Azure Virtual Desktop host pool. Make new session hosts at the new size, move the users, then remove the old hosts. |
-| Managed by a service | A service manages this machine: Azure Databricks or another service manages its resource group, or the machine is in an Azure CycleCloud cluster. Change the node type or the size in the service. |
-| Standalone machine | You manage this machine yourself, and no fact in Azure shows another workload type. The findings of the machine, not its type, decide whether it can migrate. |
-| Cluster or database | This machine holds state or is part of a cluster: SQL Server, a shared disk or SAP. Move a cluster one machine at a time, after a failover. |
-| Vendor appliance | This machine is a vendor appliance. Ask the vendor which sizes they certify. Deploy a new appliance beside the old appliance, then move the traffic. |
-| May be a cluster node | A fact in Azure shows that this machine may be a cluster node. Each of these is such a fact: a load balancer backend pool, more than one IP configuration, the SQL IaaS Agent extension. Before the move, Checking runs a check inside the machine and stops a cluster node. |
+| Customer-replaceable compute pools | AKS, Azure Red Hat OpenShift, Azure CycleCloud or a scale set owns this machine. Make a new pool at the new size, move the workload, then remove the old pool. |
+| Image-based desktop and application hosts | This machine is a session host in a pooled Azure Virtual Desktop host pool. Make new session hosts at the new size, move the users, then remove the old hosts. |
+| Service-managed compute | A service manages this machine: Azure Databricks or another service manages its resource group. Change the node type or the size in the service. If the service sets the size only when it makes the resource, Microsoft calls this pattern Cluster re-creation. Then deploy a new cluster at the new size. |
+| Customer-managed application and infrastructure VMs | You manage this machine yourself, and no fact in Azure shows another workload type. The findings of the machine, not its type, decide whether it can migrate. |
+| Stateful and clustered workloads | This machine holds state or is part of a cluster: SQL Server, a shared disk or SAP. Move a cluster one machine at a time, after a failover. |
+| Certified ISV virtual appliances | This machine is a vendor appliance. Ask the vendor which sizes they certify. Deploy a new appliance beside the old appliance, then move the traffic. |
+| Possible cluster node | A fact in Azure shows that this machine may be a cluster node. Each of these is such a fact: a load balancer backend pool, more than one IP configuration, the SQL IaaS Agent extension. Before the move, Checking runs a check inside the machine and stops a cluster node. Microsoft puts a cluster node under Stateful and clustered workloads, and an individual machine under Customer-managed application and infrastructure VMs. |
 | Type not checked | The scan could not read all the facts that find the workload type. Check how this machine is used before the move. |
 
-A value of **not read** in the facts means that the scan could not read that fact. Then the type is **Type not checked**, never **Standalone machine**.
+A value of **not read** in the facts means that the scan could not read that fact. Then the type is **Type not checked**, never **Customer-managed application and infrastructure VMs**.
 
 ## What no fact in Azure shows
 

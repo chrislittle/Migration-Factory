@@ -7,7 +7,7 @@
   "required": ["schemaVersion", "runId", "createdUtc", "generatedUtc", "generatedBy", "reason", "keepUntilUtc", "summary", "decisions", "machines", "runActivity", "assessment", "quotaRecords"],
   "additionalProperties": false,
   "properties": {
-    "schemaVersion": { "const": 5, "description": "5 (OLD-REBUILD-RESTORE-READERS-1): no reason rebuilt and no machines[].rebuilt - no flow of this version rebuilds a machine. Every earlier version is in docs/schema-migrations.md." },
+    "schemaVersion": { "const": 6, "description": "6 (KERNEL-UPDATE-EDGES-1): machines[].kernelUpdate, what happened to the kernel update of a Linux machine. Every earlier version is in docs/schema-migrations.md." },
     "runId": { "type": "string", "minLength": 1 },
     "project": { "type": ["string", "null"] },
     "fromAssessment": { "type": ["string", "null"] },
@@ -51,7 +51,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["vmId", "name", "state", "outcome", "before", "now", "steps", "guestScripts", "activity", "assessment", "sizeAlternates", "planNotes", "pathCheckpoint"],
+        "required": ["vmId", "name", "state", "outcome", "before", "now", "steps", "guestScripts", "activity", "assessment", "sizeAlternates", "planNotes", "pathCheckpoint", "kernelUpdate"],
         "additionalProperties": false,
         "properties": {
           "vmId": { "type": "string" },
@@ -112,7 +112,18 @@
           },
           "sizeAlternates": { "type": "array", "items": { "type": "string" }, "description": "v3: the other sizes the plan named for this machine" },
           "planNotes": { "type": "array", "items": { "type": "string" }, "description": "v3: the plan's notes for this machine" },
-          "pathCheckpoint": { "type": ["string", "null"], "description": "v3: the last checkpoint the move reached, from the state document" }
+          "pathCheckpoint": { "type": ["string", "null"], "description": "v3: the last checkpoint the move reached, from the state document" },
+          "kernelUpdate": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["outcome", "kernelBefore", "kernelAfter"],
+            "description": "v6 (KERNEL-UPDATE-EDGES-1): what happened to the kernel update, from captured.kernelUpdate and the last restore (Get-VmfKernelUpdateStanding). updated: the update stands. updatedRolledBack: a rollback put the disks back from the first safety copy, which has the kernel from before. updatedRestored: a person restored the copy Before the migration after the update. failed: the update failed and the rollback has not ended. failedRolledBack: it ended. Null: no update, one that runs now, or one that changed nothing.",
+            "properties": {
+              "outcome": { "enum": ["updated", "updatedRolledBack", "updatedRestored", "failed", "failedRolledBack"] },
+              "kernelBefore": { "type": "string" },
+              "kernelAfter": { "type": ["string", "null"] }
+            }
+          }
         }
       }
     },

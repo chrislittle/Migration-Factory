@@ -112,7 +112,7 @@ $script:VmfSbomNotShipped = [ordered]@{
     '.claude'           = 'The instructions and notes of the agents that develop the product.'
     'tests'             = 'The tests. They run in CI and on a developer computer.'
     'lab'               = 'The lab fleet builder. It deploys test machines into the lab only.'
-    'infra/ci-schedule' = 'The starter of the CI runners. azd up does not deploy it.'
+    'on-demand-runners' = 'The on-demand CI runners. They serve the CI of this repository, and azd up does not deploy them.'
     'public'            = 'The files of the public repository, which the public export copies over their private twins. The install does not read them.'
 }
 
@@ -187,7 +187,7 @@ function Merge-VmfSbomDuplicatePackages {
 }
 
 # The tree a path names, when it is one that does not ship: in a file name
-# ('./lab/x', '/tests/x', '.\infra\ci-schedule\x') or in syft's sourceInfo
+# ('./lab/x', '/tests/x', '.\on-demand-runners\x') or in syft's sourceInfo
 # text ('... file: /.github/workflows/ci.yml').
 function Find-VmfSbomNotShippedPath([string]$Text, [string[]]$NotShipped) {
     if (-not $Text) { return }
@@ -217,6 +217,8 @@ $script:VmfSbomPartKinds = @{
     'bundle'    = 'install'    # the Functions extension bundle of the service
     'psgallery' = 'leave'      # a test tool: runs the tests, ships nowhere
     'action'    = 'leave'      # a workflow action: runs in CI, ships nowhere
+    'vmimage'   = 'leave'      # a marketplace image of a CI runner or a lab machine (PINS-VM-IMAGES-1): ships nowhere
+    'tool'      = 'leave'      # a CI runner tool (CI-RUNNER-TOOL-PINS-1): installed on the CI runners, ships nowhere
 }
 
 function Add-VmfSbomParts {
@@ -266,6 +268,17 @@ function Add-VmfSbomParts {
         }
         $kind = $script:VmfSbomPartKinds[$prefix]
         if ($kind -eq 'leave') { continue }
+        # ON-DEMAND-RUNNERS-PINS-1: a part only a tree that does not ship uses
+        # (the on-demand CI runners' modules) is not in the release, here or in
+        # the public repository. tools/Test-VmfPartPins.ps1 fails such a part
+        # that a file outside its tree names.
+        $only = $part.PSObject.Properties['usedOnlyIn']
+        if ($only -and [string]$only.Value) {
+            if ([string]$only.Value -notin @((Get-VmfSbomNotShipped).Path)) {
+                throw "infra/part-versions.json gives $($part.key) the usedOnlyIn '$($only.Value)', which is not a tree that a release leaves out. The document must not leave out a part the install uses."
+            }
+            continue
+        }
         $name = ([string]$part.key).Substring($prefix.Length + 1)
         $id = ConvertTo-VmfSpdxId 'VmfPart' $part.key
 

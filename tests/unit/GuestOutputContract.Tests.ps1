@@ -57,7 +57,7 @@ Describe 'Guest scripts emit contract-shaped JSON (static self-description)' {
             ForEach-Object { @{ Name = $_.Name; Path = $_.FullName } }
     ) {
         $content = Get-Content $Path -Raw
-        $content | Should -Match "vmf\.guest/[234567]" -Because 'v3 (VERIFY-FP-1) adds the IMDS facts, v4 (CLUSTER-DETECT-1) the cluster facts, v5 (ORACLE-UEK-UPDATE-1) the UEK repositories, v6 (KERNEL-OFFER-EDGES-1) the releasever setting and the kernel package version, v7 (VF-UNMANAGED-CONFIG-1) the network facts; v2 is still valid'
+        $content | Should -Match "vmf\.guest/[2345678]" -Because 'v3 (VERIFY-FP-1) adds the IMDS facts, v4 (CLUSTER-DETECT-1) the cluster facts, v5 (ORACLE-UEK-UPDATE-1) the UEK repositories, v6 (KERNEL-OFFER-EDGES-1) the releasever setting and the kernel package version, v7 (VF-UNMANAGED-CONFIG-1) the network facts, v8 (MELLANOX-DRIVER-READ-1) the Mellanox drivers; v2 is still valid'
         $content | Should -Match "VERSION\s*=\s*'(\d+\.\d+\.\d+)'"
         $content | Should -Match ([regex]::Escape($Name))
     }
@@ -67,7 +67,7 @@ Describe 'Guest scripts emit contract-shaped JSON (static self-description)' {
             ForEach-Object { @{ Name = $_.Name; Path = $_.FullName } }
     ) {
         $content = Get-Content $Path -Raw
-        $content | Should -Match 'vmf\.guest/[234567]' -Because 'v3 (VERIFY-FP-1) adds the IMDS facts, v4 (CLUSTER-DETECT-1) the cluster facts, v5 (ORACLE-UEK-UPDATE-1) the UEK repositories, v6 (KERNEL-OFFER-EDGES-1) the releasever setting and the kernel package version, v7 (VF-UNMANAGED-CONFIG-1) the network facts; v2 is still valid'
+        $content | Should -Match 'vmf\.guest/[2345678]' -Because 'v3 (VERIFY-FP-1) adds the IMDS facts, v4 (CLUSTER-DETECT-1) the cluster facts, v5 (ORACLE-UEK-UPDATE-1) the UEK repositories, v6 (KERNEL-OFFER-EDGES-1) the releasever setting and the kernel package version, v7 (VF-UNMANAGED-CONFIG-1) the network facts, v8 (MELLANOX-DRIVER-READ-1) the Mellanox drivers; v2 is still valid'
         # MUST be VMF_VERSION: sourcing /etc/os-release clobbers a bare VERSION
         # variable (found by the P0-5 parity drill on real Ubuntu).
         $content | Should -Match '(?m)^VMF_VERSION="(\d+\.\d+\.\d+)"'
@@ -109,20 +109,21 @@ Describe 'GUEST-2: facts are part of the contract now' {
         $script:guestDir = Join-Path $script:root 'src' 'guest'
     }
 
-    It 'the contract accepts v2, v3 (VERIFY-FP-1), v4 (CLUSTER-DETECT-1), v5 (ORACLE-UEK-UPDATE-1), v6 (KERNEL-OFFER-EDGES-1) and v7 (VF-UNMANAGED-CONFIG-1) and declares a facts object' {
-        @($script:schema.properties.schema.enum) | Should -Be @('vmf.guest/2', 'vmf.guest/3', 'vmf.guest/4', 'vmf.guest/5', 'vmf.guest/6', 'vmf.guest/7')
+    It 'the contract accepts v2, v3 (VERIFY-FP-1), v4 (CLUSTER-DETECT-1), v5 (ORACLE-UEK-UPDATE-1), v6 (KERNEL-OFFER-EDGES-1), v7 (VF-UNMANAGED-CONFIG-1) and v8 (MELLANOX-DRIVER-READ-1) and declares a facts object' {
+        @($script:schema.properties.schema.enum) | Should -Be @('vmf.guest/2', 'vmf.guest/3', 'vmf.guest/4', 'vmf.guest/5', 'vmf.guest/6', 'vmf.guest/7', 'vmf.guest/8')
         $script:schema.properties.facts | Should -Not -BeNullOrEmpty
     }
 
     # ORACLE-UEK-UPDATE-1: mana-check.sh reports which UEK repositories are
     # enabled on Oracle Linux, so the engine can decide whether Update the
     # kernel reaches UEK R8. A fact, never a verdict.
-    It 'ORACLE-UEK-UPDATE-1: v5 declares uekRepositories, and KERNEL-OFFER-EDGES-1: mana-check.sh emits v6, which keeps it; the reader takes v5 and v6, and the migration notes say so' {
+    It 'ORACLE-UEK-UPDATE-1: v5 declares uekRepositories, and mana-check.sh emits a later version, which keeps it; the reader takes v5 and v6, and the migration notes say so' {
         $script:schema.properties.facts.properties.uekRepositories | Should -Not -BeNullOrEmpty
         $script:schema.properties.facts.properties.uekRepositories.type | Should -Be 'string'
         $mana = Get-VmfCodeOnly -Path (Join-Path $script:guestDir 'linux' 'mana-check.sh')
         $mana | Should -Match 'add_fact "uekRepositories"'
-        $mana | Should -Match '"schema":"vmf\.guest/6"'
+        # MELLANOX-DRIVER-READ-1 made it v8 (mellanoxDrivers).
+        $mana | Should -Match '"schema":"vmf\.guest/8"'
         # 1.2.0 brought v5; AN-TRAFFIC-VERIFY-1 and KERNEL-OFFER-EDGES-1 each made it 1.3.0, and both together are 1.4.0. Any later version keeps v6.
         $manaVersion = if ($mana -match '(?m)^VMF_VERSION="(\d+\.\d+\.\d+)"') { [version]$Matches[1] } else { $null }
         $manaVersion | Should -BeGreaterOrEqual ([version]'1.3.0')
@@ -132,8 +133,9 @@ Describe 'GUEST-2: facts are part of the contract now' {
         (ConvertFrom-VmfGuestOutput -RawOutput $v5).facts.uekRepositories | Should -Be 'ol9_UEKR7 ol9_UEKR8'
         (ConvertFrom-VmfGuestOutput -RawOutput ($v5 -replace 'guest/5', 'guest/6')).facts.uekRepositories | Should -Be 'ol9_UEKR7 ol9_UEKR8'
         (ConvertFrom-VmfGuestOutput -RawOutput ($v5 -replace 'guest/5', 'guest/7')).facts.uekRepositories | Should -Be 'ol9_UEKR7 ol9_UEKR8'
-        # VF-UNMANAGED-CONFIG-1 took vmf.guest/7, so the first version no reader takes is 8.
-        { ConvertFrom-VmfGuestOutput -RawOutput ($v5 -replace 'guest/5', 'guest/8') } | Should -Throw '*Unsupported*'
+        (ConvertFrom-VmfGuestOutput -RawOutput ($v5 -replace 'guest/5', 'guest/8')).facts.uekRepositories | Should -Be 'ol9_UEKR7 ol9_UEKR8'
+        # MELLANOX-DRIVER-READ-1 took vmf.guest/8, so the first version no reader takes is 9.
+        { ConvertFrom-VmfGuestOutput -RawOutput ($v5 -replace 'guest/5', 'guest/9') } | Should -Throw '*Unsupported*'
         $notes = Get-Content (Join-Path $script:root 'docs' 'schema-migrations.md') -Raw
         $notes | Should -Match 'guest-output vmf\.guest/4 -> vmf\.guest/5 \(2026-11-14, ORACLE-UEK-UPDATE-1\)'
         $notes | Should -Match 'guest-output vmf\.guest/5 -> vmf\.guest/6 \(2026-11-14, KERNEL-OFFER-EDGES-1'

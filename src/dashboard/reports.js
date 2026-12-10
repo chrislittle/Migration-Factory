@@ -513,6 +513,7 @@ function recordHtml(rec, look, theme) {
       ${list(m.sizeAlternates) || list(m.planNotes) || m.pathCheckpoint ? `<h4>${esc(UX.rPlan)}</h4>` + table([UX.rAlternates, UX.rPlanNotes, UX.rCheckpoint],
         [[list(m.sizeAlternates), list(m.planNotes), m.pathCheckpoint]]) : ''}
       ${put}
+      ${m.kernelUpdate ? `<p>${esc(VmfHelp.kernelUpdateWords(m.kernelUpdate.outcome, m.kernelUpdate.kernelBefore, m.kernelUpdate.kernelAfter))}</p>` : ''}
       ${gone}
       ${(m.steps || []).length ? `<h4>${esc(UX.rSteps)}</h4>` + table([UX.rWhen, UX.rStep, UX.rResult, UX.rSeconds, UX.rDetail],
         m.steps.map(x => [x.tsUtc, x.state, x.outcome, x.durationSec == null ? '' : String(x.durationSec), x.detail])) : ''}

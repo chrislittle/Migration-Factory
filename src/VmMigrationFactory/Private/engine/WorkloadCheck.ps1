@@ -970,6 +970,10 @@ function Get-VmfChecksAfterStartStop {
              approver accepted it.
           4. The driver check (DRIVER-1), judged against the target size. FAIL
              stops it. The reading is saved as Preparing saves it.
+          5. Linux: the Mellanox driver (MELLANOX-DRIVER-READ-1), with
+             accelerated networking as Preparing decided it. No mlx4_core and
+             no mlx5_core on a target that can give the Mellanox adapter stops
+             it; an unknown answer is a line.
         A lost lease goes up: another worker holds the machine.
     .OUTPUTS
         $null, or @{ Next; RollBack = $true; Reason; StopState; Detail }.
@@ -1059,5 +1063,13 @@ function Get-VmfChecksAfterStartStop {
         -Detail (Get-VmfDriverCheckLine -Verdict $driverVerdict -UpdateKernel $false -Os $os -Facts $driverFacts)
     Save-VmfCapturedFacts -Context $Context -Facts @{ driver = @{ status = $driverVerdict.Status; detail = $driverVerdict.Detail; facts = $driverFacts } }
     if ($driverVerdict.Status -eq 'FAIL') { return (& $back 'driverBelowFloor' ([string]$driverVerdict.Detail)) }
+    # MELLANOX-DRIVER-READ-1: the Mellanox driver, as Preparing judges it,
+    # with accelerated networking as Preparing decided it for this attempt.
+    if ($os -eq 'Linux') {
+        $mlxAn = Get-VmfAcceleratedNetworkingDecision -Doc (Read-VmfStateDoc -RunPath $Context.RunPath -VmId $Context.VmId)
+        $mlx = Get-VmfMellanoxDriverVerdict -GuestOutput $driverOut -Os $os -SizeName $size -AcceleratedNetworkingAfter ([bool]$mlxAn.ExpectFabric)
+        if ($mlx.Line) { Write-VmfStepLine -RunPath $Context.RunPath -Step 'driverCheck' -Outcome info -VmId $Context.VmId -Detail $mlx.Line }
+        if ($mlx.Stop) { return (& $back 'mellanoxDriverMissing' ([string]$mlx.Detail)) }
+    }
     $null
 }

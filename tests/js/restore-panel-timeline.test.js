@@ -69,6 +69,8 @@ globalThis.VmfHelp = { idKey: (id) => String(id == null ? '' : id).toLowerCase()
   machineAtWork: (s) => globalThis.WORKING_STATES.includes(s) };
 globalThis.VmfHelp.machineStatus = require('./_status').statusRule();
 globalThis.VmfHelp.machineOutcome = require('./_harness').liftAll('help.js', ['machineOutcome']).machineOutcome;
+// KERNEL-UPDATE-EDGES-1: the panel says what happened to the kernel update.
+Object.assign(globalThis.VmfHelp, require('./_kernel-update').kernelUpdateHelp());
 globalThis.isPutBack = (d) => VmfHelp.machineOutcome(d) === 'putBack';
 for (const n of ['askResolve', 'askDecide', 'askRestore', 'askFinish', 'askSkipVm', 'askPowerBack', 'fillRetrySeries',
   'refocusDrill', 'revealDiskDelete', 'markDialogStale', 'toggleDiskDelete', 'closeDiskDelete', 'confirmDiskDelete', 'toggleMadeHelp']) {
@@ -82,7 +84,7 @@ globalThis.$ = (sel) => (sel === '#drill-body' ? { querySelectorAll: () => [] } 
 // The helpers this item adds are lifted when the page has them, so a test
 // fails on what the page DOES before the change, not on a missing name.
 const maybe = ['activityLines', 'timelineLine', 'restoreEndAfter', 'restoreEndCard'].filter(n => { try { extract('migrations.html', n); return true; } catch { return false; } });
-const page = liftAll('migrations.html', ['openDrill', 'capacityLine', 'agoSpan', 'drillKey', 'machineTimeline',
+const page = liftAll('migrations.html', ['openDrill', 'capacityLine', 'kernelUpdateLine', 'agoSpan', 'drillKey', 'machineTimeline',
   'attemptStop', 'currentStop', 'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'lastStopEntry', 'sizeRefusedStop', 'retryEntryState', 'retryHeld', 'decisionWaiting',
   'putBackControls', 'finishOffered', 'machinePill', 'shownState', 'restoredPill', 'statePill', 'checkpointLine',
   'restoredNoteHtml', 'restoreEarlierDisks', 'recordedMachineDiskIds', 'madeDiskRows', 'madeDisksHtml', 'recordDiskIdsInUse',

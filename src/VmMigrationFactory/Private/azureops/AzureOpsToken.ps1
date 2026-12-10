@@ -19,8 +19,6 @@
 # expires_on (seconds since 1970). With no client_id, principal_id or
 # mi_res_id it is the token of the SYSTEM-assigned identity - the one identity
 # the web service has (infra/platform.bicep, managedIdentities.systemAssigned).
-# The CI starter function already takes its tokens this way
-# (infra/ci-schedule/starter-function, Get-CiIdentityToken).
 #
 # WHICH RUNTIME TAKES WHICH PATH (Test-VmfTokenFromIdentityEndpoint):
 #   - The web service (Azure Functions: FUNCTIONS_WORKER_RUNTIME, the same

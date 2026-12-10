@@ -204,10 +204,14 @@ function Set-VmfTargetChoice {
             throw "400: The machine '$($machine.name)' cannot take $sizeName on $option by the method $asked. The method of that size is $method. Choose the target again."
         }
         $started = [string]$machine.start.$Default
+        # KERNEL-UPDATE-EDGES-1: a kernel choice other than the migration's
+        # kernel default is a person's change too. It was left out, so a
+        # machine whose only change was Update the kernel read as default.
+        $kernelChanged = [bool]($kernel -and $kernel -ne $KernelDefault)
         [ordered]@{
             vmId = $vmId
             option = $option
-            source = $(if ($started -eq $option -and (-not $size -or $size -eq [string]$o.targetSize) -and $disks -eq 'keep') { 'default' } else { 'person' })
+            source = $(if ($started -eq $option -and (-not $size -or $size -eq [string]$o.targetSize) -and $disks -eq 'keep' -and -not $kernelChanged) { 'default' } else { 'person' })
             started = $(if ($started) { $started } else { $null })
             size = $(if ($size -and $size -ne [string]$o.targetSize) { $size } else { $null })
             disks = $(if ($disks -eq 'keep') { $null } else { $disks })

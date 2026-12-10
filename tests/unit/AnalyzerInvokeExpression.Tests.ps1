@@ -25,7 +25,7 @@ BeforeAll {
     # same gate (and reads only the folders that are there: lab/ does not ship).
     $ciYml = Join-Path $script:repoRoot '.github' 'workflows' 'ci.yml'
     # The public ci.yml is a different file; this repository's has its own runner set-up.
-    $m = if ((Test-Path $ciYml) -and (Test-Path (Join-Path $script:repoRoot 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+    $m = if ((Test-Path $ciYml) -and (Test-Path (Join-Path $script:repoRoot 'on-demand-runners' 'config' 'runners.json'))) {
         [regex]::Match((Get-Content $ciYml -Raw), "\`$results = (?<paths>@\([^)]*\)) \| ForEach-Object \{\s*Invoke-ScriptAnalyzer -Path")
     } else {
         [regex]::Match((Get-Content (Join-Path $script:repoRoot 'tools' 'Invoke-VmfTests.ps1') -Raw), "\`$found = (?<paths>@\([^)]*\)) \|")
@@ -76,6 +76,20 @@ Describe 'ANALYZER-IEX-1: the analyzer rule against Invoke-Expression is on' {
     It 'the gate''s paths were read from ci.yml, or the scan below checks nothing' {
         $script:gatePaths | Should -Contain 'src'
         $script:gatePaths | Should -Contain 'tools'
+    }
+
+    It 'ON-DEMAND-RUNNERS-1: both lists of the gate read the code of the on-demand CI runners' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners'))) {
+        # Their scripts and scaler run on the CI machines and in Azure, so the
+        # analyzer gate reads them as it reads src, tools and lab - in CI and
+        # in the local runner alike.
+        $script:gatePaths | Should -Contain 'on-demand-runners'
+        foreach ($pair in @(
+                @{ File = (Join-Path $script:repoRoot '.github' 'workflows' 'ci.yml'); Pattern = "\`$results = (?<paths>@\([^)]*\)) \| ForEach-Object \{\s*Invoke-ScriptAnalyzer -Path" },
+                @{ File = (Join-Path $script:repoRoot 'tools' 'Invoke-VmfTests.ps1'); Pattern = "\`$found = (?<paths>@\([^)]*\)) \|" })) {
+            $m = [regex]::Match((Get-Content -LiteralPath $pair.File -Raw), $pair.Pattern)
+            $m.Success | Should -BeTrue -Because "the gate's list is in $($pair.File)"
+            @([regex]::Matches($m.Groups['paths'].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) | Should -Contain 'on-demand-runners'
+        }
     }
 
     It 'the analyzer ran in its own process' {

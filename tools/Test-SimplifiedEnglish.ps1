@@ -98,6 +98,11 @@ $script:TechnicalNames = @(
     # drift check watches both pages (docs/upstream-docs.json, azure/quotas). First,
     # because 'quota' below is stripped in order and would split them.
     'Increase VM-family vCPU quotas', 'Increase regional vCPU quotas',
+    # WORKLOAD-NAMES-1: the name of pattern E on Microsoft's discovery page
+    # (sizes-v6-v7-modernization-discover, watched by the drift check), which
+    # the workload type of a standalone machine carries word for word. A bare
+    # VM stays 'machine' below.
+    'Customer-managed application and infrastructure VMs',
     'NVMe', 'SCSI', 'Generation 1', 'Generation 2', 'managed disk', 'managed disks',
     'accelerated networking', 'Storage Blob Data Reader', 'Storage Blob Data Contributor',
     'Storage Spaces', 'page file', 'temporary disk', 'resource group', 'subscription',

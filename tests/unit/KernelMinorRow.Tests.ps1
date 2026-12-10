@@ -14,9 +14,10 @@
 #
 # The rule now: a later minor release is covered by an earlier row only on a
 # distribution named in coveredByEarlierRow (data/driver-floors.json): Red Hat
-# and its rebuilds (Red Hat 9.8 by the 9.6 row - measured, it got MANA), and
-# SUSE service packs (the rule as it was). Any other distribution takes a row
-# only for its exact release. An Ubuntu release with no row is a release
+# and its rebuilds (Red Hat 9.8 by the 9.6 row - measured, it got MANA). SUSE
+# left that list with SLES-SP-ROW-1 (2026-12-09): each service pack has its own
+# row and kernel series. Any other distribution takes a row only for its exact
+# release. An Ubuntu release with no row is a release
 # Microsoft does not list, as Ubuntu 20.04 is.
 BeforeAll {
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
@@ -56,9 +57,28 @@ Describe 'KERNEL-MINOR-ROW-1: the MANA table row of a release' {
         }
     }
 
-    It 'a later SUSE service pack keeps the covering row, as before' {
-        InModuleScope VmMigrationFactory {
-            (Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion '15.8' -Kernel '6.4.0-150800.1').versionId | Should -Be '15.7'
+    # SLES-SP-ROW-1 (2026-12-09): a SUSE service pack takes only its own row.
+    # Microsoft's table gives each service pack its own row and kernel series
+    # (SP5 5.14, SP6 and SP7 6.4), and no published source says what kernel
+    # series a later service pack has. So SUSE 15 SP8 is a release Microsoft
+    # does not list until the table names it, not SP7 with its minimum.
+    It 'a SUSE 15 service pack the table does not name (<Version>) has no row' -ForEach @(
+        @{ Version = '15.8' }
+        @{ Version = '15.9' }
+    ) {
+        InModuleScope VmMigrationFactory -Parameters @{ v = $Version } {
+            Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion $v -Kernel '6.4.0-150800.1-default' | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'each SUSE service pack the table names keeps its own row' -ForEach @(
+        @{ Version = '15.5'; Min = '5.14.21-150500.55.121.2' }
+        @{ Version = '15.6'; Min = '6.4.0-150600.23.73.1' }
+        @{ Version = '15.7'; Min = '6.4.0-150700.53.16.1' }
+        @{ Version = '16.0'; Min = '6.12.0-160000.5.1' }
+    ) {
+        InModuleScope VmMigrationFactory -Parameters @{ v = $Version; m = $Min } {
+            (Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion $v -Kernel '6.4.0-150700.53.16-default').minKernel | Should -Be $m
         }
     }
 
@@ -74,15 +94,67 @@ Describe 'KERNEL-MINOR-ROW-1: the MANA table row of a release' {
         }
     }
 
-    It 'the data names Red Hat, its rebuilds and SUSE, and not Ubuntu' {
+    It 'the data names Red Hat and its rebuilds, and not SUSE or Ubuntu' {
         $f = Get-Content $script:floorsPath -Raw | ConvertFrom-Json
         $ids = @($f.mana.linux.coveredByEarlierRow.ids)
         $ids | Should -Contain 'rhel'
         $ids | Should -Contain 'rocky'
         $ids | Should -Contain 'almalinux'
-        $ids | Should -Contain 'sles'
+        $ids | Should -Not -Contain 'sles'
         $ids | Should -Not -Contain 'ubuntu'
         [string]$f.mana.linux.coveredByEarlierRow.note | Should -Match 'KERNEL-MINOR-ROW-1'
+        [string]$f.mana.linux.coveredByEarlierRow.note | Should -Match 'SLES-SP-ROW-1'
+    }
+}
+
+Describe 'SLES-SP-ROW-1: what the product does with SUSE 15 SP8' {
+
+    It 'the judgement is UNKNOWN (no floor to compare with), not a pass against the SP7 row' {
+        InModuleScope VmMigrationFactory {
+            $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'sles'; distroVersion = '15.8'; kernelVersion = '6.4.0-150800.1-default' }
+            $j = Get-VmfDriverJudgement -Facts $facts
+            $j.Status | Should -Be 'UNKNOWN'
+            $j.Detail | Should -Match 'not listed'
+        }
+    }
+
+    It 'SUSE 15 SP7 with a kernel above its minimum still passes by its own row' {
+        InModuleScope VmMigrationFactory {
+            $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'sles'; distroVersion = '15.7'; kernelVersion = '6.4.0-150700.53.19-default' }
+            (Get-VmfDriverJudgement -Facts $facts).Status | Should -Be 'PASS'
+        }
+    }
+
+    It 'a kernel with the module is unlisted, as on SUSE 15 SP4' {
+        InModuleScope VmMigrationFactory {
+            $out = [pscustomobject]@{ checks = @([pscustomobject]@{ name = 'mana module available'; status = 'PASS' }) }
+            Get-VmfManaDriverPresence -GuestOutput $out -Os 'Linux' -Facts ([pscustomobject]@{ distroId = 'sles'; distroVersion = '15.8'; kernelVersion = '6.4.0-150800.1-default' }) | Should -Be 'unlisted'
+        }
+    }
+
+    It 'the release the VM agent reports is unlisted, and the upgrade it names is 16' {
+        $vm = [pscustomobject]@{
+            vmId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/m'
+            name = 'm'; os = 'Linux'; osVersion = 'server'; imagePublisher = 'SUSE'; imageOffer = 'sles-15-sp7'; imageId = ''
+            runningOsName = 'sles'; runningOsVersion = '15.8'
+        }
+        InModuleScope VmMigrationFactory -Parameters @{ v = $vm } {
+            $r = Get-VmfLinuxRelease -Vm $v
+            $r.source | Should -Be 'agent'
+            $r.version | Should -Be '15.8'
+            Get-VmfManaReleaseListing -Release $r | Should -Be 'unlisted'
+            Test-VmfReleaseKnownUnlisted -Vm $v | Should -BeTrue
+            (Get-VmfManaUpgradeRelease -Release $r).version | Should -Be '16'
+            $reason = Get-VmfNoManaDriverReason -Vm $v -Size 'Standard_D4ds_v6'
+            $reason | Should -Match 'Microsoft does not list sles 15\.8 for MANA'
+            $reason | Should -Match 'to sles 16 or a later release'
+        }
+    }
+
+    It 'SUSE 15 SP7 from the agent is still listed' {
+        InModuleScope VmMigrationFactory {
+            Get-VmfManaReleaseListing -Release @{ distroId = 'sles'; version = '15.7'; source = 'agent' } | Should -Be 'listed'
+        }
     }
 }
 

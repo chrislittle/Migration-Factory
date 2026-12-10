@@ -262,8 +262,9 @@ Describe 'REPORT-AUTO-1: every fact the appendix held is in the record' {
     }
     AfterEach { if (Test-Path $script:root) { Remove-Item $script:root -Recurse -Force } }
 
-    It 'is version 4 and what the contract says' {
-        $script:rec.schemaVersion | Should -Be 5
+    # KERNEL-UPDATE-EDGES-1 made it version 6 (machines[].kernelUpdate).
+    It 'is version 6 and what the contract says' {
+        $script:rec.schemaVersion | Should -Be 6
         Get-Content (Join-Path $script:root 'vmf-records' 'mig-auto.json') -Raw | Test-Json -SchemaFile $script:schema | Should -BeTrue
     }
 

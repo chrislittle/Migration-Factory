@@ -1,12 +1,14 @@
 #!/bin/bash
 # nvme-fix.sh - Linux NVMe preparation (VmMigrationFactory). Idempotent.
-# Fixes: nvme driver into initrd/initramfs, nvme_core.io_timeout=240 in grub,
+# Fixes: nvme driver into initrd/initramfs, nvme_core.io_timeout=240 (grubby on
+# each boot entry, else /etc/default/grub; an EFI grub.cfg that only loads
+# another grub.cfg is never written - NVME-FIX-EFI-GRUB-STUB-1),
 # fstab /dev/sd* and azure-scsi paths rewritten to UUID (with backup), and,
 # where LVM uses a devices file, a one-time start task that finds each
 # physical volume on its NVMe device ID (VOLUMES-ONLINE-1).
 # Emits ONE JSON object per schemas/guest-output.schema.json.
 # result: FIXED | NO_CHANGE | BLOCKED
-VMF_VERSION="1.2.0"
+VMF_VERSION="1.3.0"
 SCRIPT_NAME="nvme-fix.sh"
 
 CHECKS="[]"
@@ -79,23 +81,120 @@ else
 fi
 
 # --- 2. nvme_core.io_timeout=240 ---
-if grep -qs "nvme_core.io_timeout=240" /etc/default/grub /etc/grub.conf /boot/grub/grub.cfg /boot/grub2/grub.cfg /proc/cmdline 2>/dev/null; then
-    add_check "nvme_core.io_timeout" "PASS" "already 240"
-elif [ -f /etc/default/grub ]; then
-    cp /etc/default/grub /etc/default/grub.vmf-bak
-    if grep -q '^GRUB_CMDLINE_LINUX=' /etc/default/grub; then
-        sed -i 's/^GRUB_CMDLINE_LINUX="/GRUB_CMDLINE_LINUX="nvme_core.io_timeout=240 /' /etc/default/grub
+# >>> vmf-grub-arg
+# NVME-FIX-EFI-GRUB-STUB-1: the same text in nvme-check.sh and nvme-fix.sh -
+# a test holds the copies equal. On Red Hat 8 and 9 and their rebuilds, each
+# kernel has its own boot entry in /boot/loader/entries (Boot Loader
+# Specification), with its own kernel arguments, and grubby reads and changes
+# them. Oracle Linux 9 (docs.oracle.com, "About the GRUB 2 Bootloader"):
+# "Persistent kernel command-line changes must be made with grubby.
+# Regenerating /boot/grub2/grub.cfg from /etc/default/grub won't apply those
+# changes." The tests run under a folder of their own; on a machine it is empty.
+GRUB_ROOT="${VMF_TEST_ROOT:-}"
+# yes when grubby is on the machine and the machine has a boot entry file.
+vmf_grub_bls() {
+    command -v grubby >/dev/null 2>&1 || { echo no; return 0; }
+    if ls "$GRUB_ROOT"/boot/loader/entries/*.conf >/dev/null 2>&1; then echo yes; else echo no; fi
+}
+# "<entries> <entries without nvme_core.io_timeout=240>", from grubby.
+vmf_grub_arg_count() {
+    local args all without
+    args=$(grubby --info=ALL 2>/dev/null | grep '^args=')
+    all=$(printf '%s\n' "$args" | grep -c '^args=')
+    without=$(printf '%s\n' "$args" | grep '^args=' | grep -E -v -c '[" ]nvme_core\.io_timeout=240([" ]|$)')
+    echo "$all $without"
+}
+# <<< vmf-grub-arg
+
+# NVME-FIX-EFI-GRUB-STUB-1, measured in the lab 2026-12-09 (Oracle Linux 9.7,
+# Generation 2): this step wrote a full configuration over
+# /boot/efi/EFI/redhat/grub.cfg. On Red Hat 9 and its rebuilds that file only
+# finds /boot/grub2/grub.cfg and loads it (Oracle Linux 9: "an initial
+# configuration file at /boot/efi/EFI/redhat/grub.cfg is used to help direct
+# GRUB 2 to the correct device and location of the main GRUB2 configuration
+# file"). With the full file there, GRUB read its environment from the EFI
+# system partition, found none, lost saved_entry, started entry 0 - an old
+# kernel that was gone - and stopped at the menu. The grub2 package of Red Hat
+# 9 refuses that write only for /boot/efi/EFI/redhat on Red Hat itself, so it
+# does not protect Oracle Linux. SUSE also writes a file that only loads
+# another grub.cfg.
+# full: the file has a menu (menuentry, submenu or blscfg). stub: no menu, and
+# it loads another grub.cfg (configfile or source). other: neither. This step
+# makes a full file again, and never changes a stub or an other.
+vmf_grub_cfg_kind() {
+    if grep -Eqs '^[[:space:]]*(menuentry|submenu|blscfg)([[:space:]]|$)' "$1"; then echo full
+    elif grep -Eqs '^[[:space:]]*(configfile|source)[[:space:]].*grub\.cfg' "$1"; then echo stub
+    else echo other; fi
+}
+vmf_sum() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+    else cksum "$1" 2>/dev/null | cut -d' ' -f1-2; fi
+}
+# The default boot kernel (grubby), else the saved_entry of the GRUB
+# environment block, else nothing: not read.
+vmf_default_kernel() {
+    if command -v grubby >/dev/null 2>&1; then grubby --default-kernel 2>/dev/null | head -n 1; return 0; fi
+    local env
+    for env in "$GRUB_ROOT/boot/grub2/grubenv" "$GRUB_ROOT/boot/grub/grubenv"; do
+        if [ -f "$env" ]; then sed -n 's/^saved_entry=//p' "$env" | head -n 1; return 0; fi
+    done
+}
+ESP_CFGS=(); ESP_KINDS=(); ESP_SUMS=()
+for efi_cfg in "$GRUB_ROOT"/boot/efi/EFI/*/grub.cfg; do
+    [ -f "$efi_cfg" ] || continue
+    ESP_CFGS+=("$efi_cfg"); ESP_KINDS+=("$(vmf_grub_cfg_kind "$efi_cfg")"); ESP_SUMS+=("$(vmf_sum "$efi_cfg")")
+done
+DEFAULT_BEFORE=$(vmf_default_kernel)
+IO_ARG="nvme_core.io_timeout=240"
+GRUB_DEFAULT_FILE="$GRUB_ROOT/etc/default/grub"
+# Adds the argument to /etc/default/grub, for the kernels installed later and
+# a later grub2-mkconfig. Prints added, there, failed or none (no file).
+vmf_grub_default_add() {
+    [ -f "$GRUB_DEFAULT_FILE" ] || { echo none; return 0; }
+    if grep -qs "$IO_ARG" "$GRUB_DEFAULT_FILE"; then echo there; return 0; fi
+    [ -e "$GRUB_DEFAULT_FILE.vmf-bak" ] || cp "$GRUB_DEFAULT_FILE" "$GRUB_DEFAULT_FILE.vmf-bak"
+    if grep -q '^GRUB_CMDLINE_LINUX=' "$GRUB_DEFAULT_FILE"; then
+        sed -i 's/^GRUB_CMDLINE_LINUX="/GRUB_CMDLINE_LINUX="nvme_core.io_timeout=240 /' "$GRUB_DEFAULT_FILE"
     else
-        sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/GRUB_CMDLINE_LINUX_DEFAULT="nvme_core.io_timeout=240 /' /etc/default/grub
+        sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="/GRUB_CMDLINE_LINUX_DEFAULT="nvme_core.io_timeout=240 /' "$GRUB_DEFAULT_FILE"
     fi
+    if grep -qs "$IO_ARG" "$GRUB_DEFAULT_FILE"; then echo added; else echo failed; fi
+}
+
+if [ "$(vmf_grub_bls)" = "yes" ]; then
+    # Boot entry files: grubby adds the argument to each entry, and no
+    # configuration file is made again.
+    read -r bls_all bls_without <<< "$(vmf_grub_arg_count)"
+    if [ "$bls_all" -eq 0 ]; then
+        add_check "nvme_core.io_timeout" "FAIL" "grubby --info=ALL shows no boot entry"
+    elif [ "$bls_without" -eq 0 ]; then
+        add_check "nvme_core.io_timeout" "PASS" "already 240 in each of the $bls_all boot entries"
+    else
+        grubby --update-kernel=ALL --args="$IO_ARG" >/dev/null 2>&1
+        read -r bls_all2 bls_without2 <<< "$(vmf_grub_arg_count)"
+        if [ "$bls_all2" -gt 0 ] && [ "$bls_without2" -eq 0 ]; then
+            default_note=""
+            case "$(vmf_grub_default_add)" in
+                added) default_note=" The product also added it to /etc/default/grub (backup: grub.vmf-bak)." ;;
+                failed) default_note=" The product could not add it to /etc/default/grub." ;;
+            esac
+            add_check "nvme_core.io_timeout" "FIXED" "grubby added $IO_ARG to $bls_without of the $bls_all boot entries.$default_note"
+        else
+            add_check "nvme_core.io_timeout" "FAIL" "grubby did not add $IO_ARG: $bls_without2 of the $bls_all2 boot entries do not have it"
+        fi
+    fi
+elif grep -qs "$IO_ARG" "$GRUB_DEFAULT_FILE" "$GRUB_ROOT/etc/grub.conf" "$GRUB_ROOT/boot/grub/grub.cfg" "$GRUB_ROOT/boot/grub2/grub.cfg" "$GRUB_ROOT/proc/cmdline" 2>/dev/null; then
+    add_check "nvme_core.io_timeout" "PASS" "already 240"
+elif [ -f "$GRUB_DEFAULT_FILE" ]; then
+    added=$(vmf_grub_default_add)
     if command -v update-grub >/dev/null 2>&1; then update-grub >/dev/null 2>&1
     elif command -v grub2-mkconfig >/dev/null 2>&1; then
-        [ -f /boot/grub2/grub.cfg ] && grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1
-        for efi_cfg in /boot/efi/EFI/*/grub.cfg; do
-            [ -f "$efi_cfg" ] && grub2-mkconfig -o "$efi_cfg" >/dev/null 2>&1
+        [ -f "$GRUB_ROOT/boot/grub2/grub.cfg" ] && grub2-mkconfig -o "$GRUB_ROOT/boot/grub2/grub.cfg" >/dev/null 2>&1
+        for i in "${!ESP_CFGS[@]}"; do
+            [ "${ESP_KINDS[$i]}" = "full" ] && grub2-mkconfig -o "${ESP_CFGS[$i]}" >/dev/null 2>&1
         done
     fi
-    if grep -qs "nvme_core.io_timeout=240" /etc/default/grub; then
+    if [ "$added" = "added" ]; then
         add_check "nvme_core.io_timeout" "FIXED" "added to grub cmdline (backup: grub.vmf-bak)"
     else
         add_check "nvme_core.io_timeout" "FAIL" "sed edit did not take"
@@ -104,9 +203,45 @@ else
     add_check "nvme_core.io_timeout" "FAIL" "no /etc/default/grub found"
 fi
 
+# Each grub.cfg on the EFI system partition that this step does not make
+# again (a stub or an other) is the same as before this step. Each file is
+# named with what it is.
+esp_kept=""; esp_changed=""
+for i in "${!ESP_CFGS[@]}"; do
+    [ "${ESP_KINDS[$i]}" = "full" ] && continue
+    shown="${ESP_CFGS[$i]#"$GRUB_ROOT"}"
+    if [ "${ESP_KINDS[$i]}" = "stub" ]; then shown="$shown, which only loads another grub.cfg"
+    else shown="$shown, which has no GRUB menu and loads no other grub.cfg"; fi
+    if [ "$(vmf_sum "${ESP_CFGS[$i]}")" = "${ESP_SUMS[$i]}" ]; then esp_kept="${esp_kept:+$esp_kept; }$shown"
+    else esp_changed="${esp_changed:+$esp_changed; }$shown"; fi
+done
+if [ -n "$esp_changed" ]; then
+    add_check "EFI grub.cfg" "FAIL" "The preparation changed $esp_changed."
+elif [ -n "$esp_kept" ]; then
+    add_check "EFI grub.cfg" "PASS" "unchanged: $esp_kept."
+fi
+
+# The default boot kernel is the same as before this step: the kernel that an
+# operator set, or that kernel-update.sh set for Update the kernel.
+DEFAULT_AFTER=$(vmf_default_kernel)
+if [ -z "$DEFAULT_BEFORE" ]; then
+    add_check "default boot kernel" "INFO" "not read"
+elif [ -z "$DEFAULT_AFTER" ]; then
+    add_check "default boot kernel" "INFO" "not read after the preparation (before: $DEFAULT_BEFORE)"
+elif [ "$DEFAULT_AFTER" = "$DEFAULT_BEFORE" ]; then
+    add_check "default boot kernel" "PASS" "$DEFAULT_BEFORE, the same as before the preparation"
+elif command -v grubby >/dev/null 2>&1 && grubby --set-default "$DEFAULT_BEFORE" >/dev/null 2>&1 && [ "$(vmf_default_kernel)" = "$DEFAULT_BEFORE" ]; then
+    add_check "default boot kernel" "FIXED" "The preparation changed the default boot kernel to $DEFAULT_AFTER. grubby set $DEFAULT_BEFORE again."
+else
+    add_check "default boot kernel" "FAIL" "The preparation changed the default boot kernel from $DEFAULT_BEFORE to $DEFAULT_AFTER."
+fi
+
 # --- 3. fstab: rewrite fragile device names to UUID ---
-if grep -Eqs '^[^#]*(/dev/sd[a-z][0-9]*|/dev/disk/azure/scsi[0-9]*/lun[0-9]*)' /etc/fstab; then
-    cp /etc/fstab /etc/fstab.vmf-bak
+# FSTAB is under the tests' own folder when they run (VMF_TEST_ROOT), so a
+# test never reads or writes the fstab of the host. On a machine it is /etc/fstab.
+FSTAB="${VMF_TEST_ROOT:-}/etc/fstab"
+if grep -Eqs '^[^#]*(/dev/sd[a-z][0-9]*|/dev/disk/azure/scsi[0-9]*/lun[0-9]*)' "$FSTAB"; then
+    cp "$FSTAB" "$FSTAB.vmf-bak"
     fixed=0; skipped=0
     tmp=$(mktemp)
     while IFS= read -r line; do
@@ -124,9 +259,9 @@ if grep -Eqs '^[^#]*(/dev/sd[a-z][0-9]*|/dev/disk/azure/scsi[0-9]*/lun[0-9]*)' /
         else
             echo "$line" >> "$tmp"
         fi
-    done < /etc/fstab
-    mv "$tmp" /etc/fstab
-    chmod 644 /etc/fstab
+    done < "$FSTAB"
+    mv "$tmp" "$FSTAB"
+    chmod 644 "$FSTAB"
     if [ "$skipped" -gt 0 ]; then
         add_check "fstab UUID rewrite" "FAIL" "$fixed rewritten, $skipped device(s) had no resolvable UUID (backup: fstab.vmf-bak)"
     else

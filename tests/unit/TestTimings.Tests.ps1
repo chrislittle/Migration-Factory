@@ -399,7 +399,18 @@ Describe 'CI-FASTER-RUNNERS-1: share 1 gets fewer tests, for the time of its gat
         $all.Count | Should -Be $script:realWeights.Count
         @($all | Sort-Object -Unique).Count | Should -Be $script:realWeights.Count
         $with = Split-VmfTestShards -Weights $script:realWeights -Count $Count -FirstShardMs $script:allowMs
-        @($shards[0]).Count | Should -BeGreaterOrEqual @($with[0]).Count
+        # TEST-TIMINGS-SHARE-COUNT-1: this compared the FILE counts of share 1.
+        # The split gives each file, the heaviest first, to the lightest share,
+        # so a smaller head start can give share 1 one heavy file in place of
+        # several light ones: one new test file made the count fall (162, not
+        # 166) while share 1 got more test time. The head start is time, so
+        # share 1 is held to time: with the smaller head start it gets at least
+        # as much test time, and it ends no later (its head start and its tests).
+        # Measured on the real suite (2026-12-06): it gets 55 to 167 s more
+        # test time at each count from 2 to 16 jobs.
+        $sum = { param($Keys) $total = [long]0; foreach ($key in @($Keys)) { $total += $script:realWeights[$key] }; $total }
+        (& $sum $shards[0]) | Should -BeGreaterOrEqual (& $sum $with[0])
+        ($noJs + (& $sum $shards[0])) | Should -BeLessOrEqual ($script:allowMs + (& $sum $with[0]))
     }
 }
 

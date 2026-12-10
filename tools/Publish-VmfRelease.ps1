@@ -33,7 +33,7 @@
     see, and stops the job with the reason.
 
     The release is created through the REST API, not the gh CLI, which the
-    runner does not have (tools/Initialize-VmfCiRunner.ps1).
+    runner does not have (the Windows image of the CI runners installs no gh).
 
 .PARAMETER Repository
     owner/name. The workflow gives GITHUB_REPOSITORY.

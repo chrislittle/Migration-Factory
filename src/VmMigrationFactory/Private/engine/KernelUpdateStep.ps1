@@ -75,6 +75,82 @@ function Save-VmfKernelUpdateRecord {
     Save-VmfCapturedFacts -Context $Context -Facts @{ kernelUpdate = $ordered }
 }
 
+function Get-VmfKernelUpdateStanding {
+    <#
+    .SYNOPSIS
+        KERNEL-UPDATE-EDGES-1: what happened to the kernel update of this
+        machine, as an operator reads it. Pure.
+    .DESCRIPTION
+        A rollback puts the disks back from the first safety copy, which
+        SAFETY_PRISTINE took before the update, and writes putBackUtc. A
+        restore from that copy (restore.fromCopy pristine) does the same and
+        writes no putBackUtc, so it counts only when it ended (restoredUtc)
+        after this update started. A restore from the copy taken after the
+        preparation keeps the new kernel. The dashboard has the twin
+        (help.js kernelUpdateOutcome); tests/fixtures/kernel-update-outcomes.json
+        holds both.
+    .OUTPUTS
+        none (no line: no update, one that runs now, or one that changed
+        nothing), updated, updatedRolledBack, updatedRestored, failed,
+        failedRolledBack.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()]$Record, [Parameter()][AllowNull()]$Restore)
+    if (-not $Record) { return 'none' }
+    $result = [string](Get-VmfRecordField -Object $Record -Name 'result')
+    $back = [bool](ConvertTo-VmfUtcText -Value (Get-VmfRecordField -Object $Record -Name 'putBackUtc'))
+    if ($result -eq 'failed') { return $(if ($back) { 'failedRolledBack' } else { 'failed' }) }
+    if ($result -ne 'updated') { return 'none' }
+    if ($back) { return 'updatedRolledBack' }
+    if ($Restore -and [string](Get-VmfRecordField -Object $Restore -Name 'fromCopy') -eq 'pristine') {
+        $read = { param($v)
+            $text = ConvertTo-VmfUtcText -Value $v
+            if (-not $text) { return $null }
+            try { ([datetimeoffset]::Parse($text, [cultureinfo]::InvariantCulture)).UtcDateTime } catch { $null } }
+        $restored = & $read (Get-VmfRecordField -Object $Restore -Name 'restoredUtc')
+        $started = & $read (Get-VmfRecordField -Object $Record -Name 'startedUtc')
+        if ($restored -and $started -and $restored -ge $started) { return 'updatedRestored' }
+    }
+    'updated'
+}
+
+# KERNEL-UPDATE-EDGES-1: the words of each outcome. The dashboard has the same
+# words (help.js TEXT), held to the same fixture.
+$script:VmfKernelUpdateWords = @{
+    updatedFrom    = 'The product updated the kernel from {before} to {after}.'
+    updatedUnread  = 'The product updated kernel {before} to a newer version.'
+    rolledBack     = 'Then the product rolled the machine back from the first safety copy. That copy has kernel {before}.'
+    restored       = 'Then a person restored the machine from the safety copy Before the migration. That copy has kernel {before}.'
+    failed         = 'The kernel update failed. The rollback to the first safety copy has not ended.'
+    failedBack     = 'The kernel update failed. The product rolled the machine back from the first safety copy. That copy has kernel {before}.'
+}
+
+function Get-VmfKernelUpdateWords {
+    <#
+    .SYNOPSIS
+        KERNEL-UPDATE-EDGES-1: the sentence of a kernel update outcome
+        (Get-VmfKernelUpdateStanding), or '' for none. Pure.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Outcome,
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$KernelBefore,
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$KernelAfter
+    )
+    $w = $script:VmfKernelUpdateWords
+    $first = if ($KernelAfter) { $w.updatedFrom } else { $w.updatedUnread }
+    $text = switch ($Outcome) {
+        'updated'           { $first }
+        'updatedRolledBack' { "$first $($w.rolledBack)" }
+        'updatedRestored'   { "$first $($w.restored)" }
+        'failed'            { $w.failed }
+        'failedRolledBack'  { $w.failedBack }
+        default             { '' }
+    }
+    $text.Replace('{before}', [string]$KernelBefore).Replace('{after}', [string]$KernelAfter)
+}
 function Complete-VmfKernelUpdatePutBack {
     <#
     .SYNOPSIS
@@ -162,7 +238,7 @@ function Invoke-VmfKernelUpdateStep {
     }
     Save-VmfKernelUpdateRecord -Context $Context -Record $record
     Write-VmfStepLine -RunPath $Context.RunPath -Step 'driverCheck' -Outcome start -VmId $Context.VmId `
-        -Detail "The kernel $($record.kernelBefore) has no MANA driver, or is below the minimum version that Microsoft lists. The product updates the kernel with the package manager of the distribution, as chosen for this machine."
+        -Detail (Get-VmfKernelUpdateStartLine -KernelBefore ([string]$record.kernelBefore) -Facts $Facts)
 
     $fail = { param([string]$Why) Set-VmfKernelUpdateFailed -Context $Context -Record $record -Why $Why }
 

@@ -468,6 +468,105 @@ $env:TEMP = $args[2]; $env:TMP = $args[2]; $env:TMPDIR = $args[2]
     }
 }
 
+# ON-DEMAND-RUNNERS-1: the tests of the on-demand CI runners sit in a folder of
+# their own under tests/unit (tests/unit/OnDemandRunners), the first test
+# folder below it. They must run in a person's run and in CI's shares as every
+# other test file does: the tool finds test files in the folders below the
+# test folder, and a file's key for the split and the timings file is its path
+# from the test folder ('OnDemandRunners/Config.Tests.ps1').
+Describe 'ON-DEMAND-RUNNERS-1: a test file in a folder below the test folder runs, once' {
+
+    BeforeAll {
+        $script:subMarks = NewSuite @{}
+        $marks = $script:subMarks -replace "'", "''"
+        $body = { param($name) ("Describe '$name' { It 'runs' { Add-Content (Join-Path '__MARKS__' '$name.ran') 'ran' } }" -creplace '__MARKS__', { $marks }) }
+        $script:subSuite = NewSuite @{ 'Top.Tests.ps1' = (& $body 'Top'); 'Other.Tests.ps1' = (& $body 'Other') }
+        $below = Join-Path $script:subSuite 'Below'
+        New-Item -ItemType Directory -Path $below | Out-Null
+        Set-Content (Join-Path $below 'Deep.Tests.ps1') (& $body 'Deep')
+        # A file that is not a test file, in the folder below, is not run.
+        Set-Content (Join-Path $below '_Helper.ps1') (& $body 'Helper')
+
+        # A person's run: no share.
+        $script:subLocal = RunTool -Dir $script:subSuite -Groups 2
+        $script:subLocalMarks = @{}
+        foreach ($name in 'Top', 'Other', 'Deep', 'Helper') {
+            $mark = Join-Path $script:subMarks "$name.ran"
+            $script:subLocalMarks[$name] = if (Test-Path $mark) { @(Get-Content $mark).Count } else { 0 }
+            Remove-Item $mark -ErrorAction SilentlyContinue
+        }
+        # CI: three shares, each in its own process.
+        $script:subShards = @(for ($i = 1; $i -le 3; $i++) {
+                & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $script:subSuite -Groups 1 -Shard $i -ShardCount 3 2>&1 | Out-String
+            })
+    }
+    AfterAll {
+        foreach ($dir in $script:subMarks, $script:subSuite) { if ($dir) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue } }
+    }
+
+    It 'a person''s run runs the file in the folder below, and the files beside it, each once' {
+        $script:subLocal.Code | Should -Be 0 -Because $script:subLocal.Text
+        $script:subLocal.Text | Should -Match '3 test files'
+        $script:subLocalMarks['Deep'] | Should -Be 1 -Because $script:subLocal.Text
+        $script:subLocalMarks['Top'] | Should -Be 1
+        $script:subLocalMarks['Other'] | Should -Be 1
+        $script:subLocalMarks['Helper'] | Should -Be 0 -Because 'only a *.Tests.ps1 file is a test file'
+    }
+
+    It 'three shares run each file once, the file in the folder below too' {
+        foreach ($run in $script:subShards) { $run | Should -Match 'passed, 0 failed' -Because $run }
+        foreach ($name in 'Top', 'Other', 'Deep') {
+            $mark = Join-Path $script:subMarks "$name.ran"
+            Test-Path $mark | Should -BeTrue -Because "$name ran in no share: $($script:subShards -join ' | ')"
+            @(Get-Content $mark).Count | Should -Be 1 -Because "$name ran in more than one share"
+        }
+        Test-Path (Join-Path $script:subMarks 'Helper.ran') | Should -BeFalse
+    }
+
+    It 'a share names the file in the folder below by its path from the test folder' {
+        $line = @($script:subShards | ForEach-Object { [regex]::Matches($_, '(?m)^vmf-test-seconds \S+ (?<key>\S+)\s*$') } | ForEach-Object { $_.Groups['key'].Value })
+        $line | Should -Contain 'Below/Deep.Tests.ps1'
+        $line | Should -Contain 'Top.Tests.ps1'
+        @($line).Count | Should -Be 3
+    }
+}
+
+Describe 'ON-DEMAND-RUNNERS-1: CI''s split of the real suite runs each test of the on-demand CI runners once' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot 'OnDemandRunners'))) {
+
+    BeforeAll {
+        $toolAst = [System.Management.Automation.Language.Parser]::ParseFile($script:tool, [ref]$null, [ref]$null)
+        foreach ($name in 'Read-VmfTestTimings', 'Get-VmfShardWeights', 'Read-VmfFirstShard', 'Split-VmfTestShards', 'Get-VmfShardWeight', 'Get-VmfShardKey') {
+            $def = $toolAst.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $name }, $true) | Select-Object -First 1
+            $def | Should -Not -BeNullOrEmpty -Because "the tool defines $name"
+            . ([scriptblock]::Create($def.Extent.Text))
+        }
+        $script:odrUnit = Join-Path $script:repoRoot 'tests' 'unit'
+        $script:odrTimings = Join-Path $script:repoRoot 'tests' 'test-timings.json'
+        # The files as the tool finds them (the parent's own Get-ChildItem).
+        $script:odrSizes = @{}
+        foreach ($file in Get-ChildItem $script:odrUnit -Filter '*.Tests.ps1' -Recurse) {
+            $script:odrSizes[(Get-VmfShardKey -Root $script:odrUnit -File $file.FullName)] = Get-VmfShardWeight -Path $file.FullName
+        }
+        $script:odrKeys = @($script:odrSizes.Keys | Where-Object { $_.StartsWith('OnDemandRunners/', [System.StringComparison]::Ordinal) } | Sort-Object)
+        $script:odrWeights = Get-VmfShardWeights -Sizes $script:odrSizes -Measured (Read-VmfTestTimings -Path $script:odrTimings)
+        $script:odrHead = (Read-VmfFirstShard -Path $script:odrTimings).HeadStartMs
+    }
+
+    It 'the suite has the test files of the on-demand CI runners, by their path from tests/unit' {
+        $expected = @(Get-ChildItem (Join-Path $PSScriptRoot 'OnDemandRunners') -Filter '*.Tests.ps1' | ForEach-Object { "OnDemandRunners/$($_.Name)" } | Sort-Object)
+        $expected.Count | Should -BeGreaterThan 10
+        ($script:odrKeys -join ',') | Should -Be ($expected -join ',')
+    }
+
+    It 'at <Count> shares, each of them is in exactly one share' -ForEach @(@{ Count = 2 }, @{ Count = 4 }, @{ Count = 9 }) {
+        $shards = Split-VmfTestShards -Weights $script:odrWeights -Count $Count -FirstShardMs $script:odrHead
+        $all = @($shards | ForEach-Object { $_ })
+        foreach ($key in $script:odrKeys) {
+            @($all | Where-Object { $_ -ceq $key }).Count | Should -Be 1 -Because "$key must run in exactly one of $Count shares"
+        }
+        $all.Count | Should -Be $script:odrSizes.Count
+    }
+}
 Describe 'CI-SHARD-1: a share that cannot run fails' {
 
     BeforeAll {
@@ -658,9 +757,9 @@ Describe 'joined' {
 Describe 'CI-SPEED-3: CI and the local runner use it' {
 
     # PUBLIC-SYNC-1: this tests this repository's own CI workflows, which run on its
-    # own runners (set up by tools/Initialize-VmfCiRunner.ps1). Neither ships;
+    # own runners (on-demand-runners/). Neither ships;
     # the public workflows are different files, so there this is skipped.
-    It 'the CI Pester step runs the suite through the tool, on the pinned version' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+    It 'the CI Pester step runs the suite through the tool, on the pinned version' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
         $ci = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'ci.yml') -Raw
         $step = [regex]::Match($ci, "(?s)- name: Pester unit tests\s*\n(.*?)(?=\n\s*- name: |\n  [a-z-]+:\s*\n|\z)").Groups[1].Value
         $step | Should -Match 'Invoke-VmfPesterParallel\.ps1'

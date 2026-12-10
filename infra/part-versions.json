@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "why": "DEPS-CURRENT-1: the one pin file for every part the product ships that does not update by itself. tools/Test-VmfPartPins.ps1 (a unit test runs it) fails when a reference in the repository differs from its pin, and when the repository gains an outside part that this file does not list. The daily upstream-drift run (tools/Test-VmfPartPinDrift.ps1) reports a newer version of each part, and a GitHub advisory that names a pinned version, in its open issue. Read the release notes, then move one pin with tools/Test-VmfPartPinDrift.ps1 -UpdateBaseline -Part <key>, in a pull request with the tests the item names for that kind of update. SBOM-1: it is also the manifest of the third-party files the release carries. Each part with files names its licence (an SPDX licence expression, read from the package) and its source (the address of the package of the pinned version), and a file names the libraries it carries inside it (contains: an npm package name, its version and licence, and the text of the file that proves the version). tools/New-VmfSbom.ps1 builds the release's bill of materials from this file.",
+  "why": "DEPS-CURRENT-1: the one pin file for every part the product ships that does not update by itself. tools/Test-VmfPartPins.ps1 (a unit test runs it) fails when a reference in the repository differs from its pin, and when the repository gains an outside part that this file does not list. The daily upstream-drift run (tools/Test-VmfPartPinDrift.ps1) reports a newer version of each part, and a GitHub advisory that names a pinned version, in its open issue. Read the release notes, then move one pin with tools/Test-VmfPartPinDrift.ps1 -UpdateBaseline -Part <key>, in a pull request with the tests the item names for that kind of update. SBOM-1: it is also the manifest of the third-party files the release carries. Each part with files names its licence (an SPDX licence expression, read from the package) and its source (the address of the package of the pinned version), and a file names the libraries it carries inside it (contains: an npm package name, its version and licence, and the text of the file that proves the version). tools/New-VmfSbom.ps1 builds the release's bill of materials from this file. ON-DEMAND-RUNNERS-PINS-1: it also pins the outside parts of the on-demand CI runners (on-demand-runners), which no release ships. A part only they use names that folder in usedOnlyIn, and the bill of materials leaves it out. knownDifferences lists a line that differs from its pin on purpose: the key, the path, the exact value, the open item that moves it, and why; the check passes that line only, and fails an entry no line has any more. -UpdateBaseline does not move such a line. CI-RUNNER-TOOL-PINS-1: it also pins the tools the CI runners install at a fixed version (key tool:, and the Az modules), which ship nowhere. hashes lists the sha256 an install script checks a download against, beside the version: the check holds each sha256 to every file named, and -UpdateBaseline refuses such a part, because it cannot take the sha256 from the publisher.",
   "parts": [
     {
       "key": "npm:@azure/msal-browser",
@@ -491,7 +491,7 @@
         "repository": "bicep/avm/res/operational-insights/workspace"
       },
       "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/operational-insights/workspace",
-      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table)."
+      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table). The on-demand CI runners' templates (on-demand-runners/infra/modules) call it too (ON-DEMAND-RUNNERS-PINS-1)."
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/insights/component",
@@ -502,7 +502,7 @@
         "repository": "bicep/avm/res/insights/component"
       },
       "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/insights/component",
-      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table)."
+      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table). The on-demand CI runners' templates (on-demand-runners/infra/modules) call it too (ON-DEMAND-RUNNERS-PINS-1)."
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/managed-identity/user-assigned-identity",
@@ -513,7 +513,7 @@
         "repository": "bicep/avm/res/managed-identity/user-assigned-identity"
       },
       "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/managed-identity/user-assigned-identity",
-      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table)."
+      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table). The on-demand CI runners' templates (on-demand-runners/infra/modules) call it too (ON-DEMAND-RUNNERS-PINS-1)."
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/storage/storage-account",
@@ -524,7 +524,7 @@
         "repository": "bicep/avm/res/storage/storage-account"
       },
       "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/storage/storage-account",
-      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table)."
+      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table). The on-demand CI runners' templates (on-demand-runners/infra/modules) call it too (ON-DEMAND-RUNNERS-PINS-1)."
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/network/network-security-perimeter",
@@ -535,7 +535,7 @@
         "repository": "bicep/avm/res/network/network-security-perimeter"
       },
       "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/network/network-security-perimeter",
-      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table)."
+      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table). The on-demand CI runners' templates (on-demand-runners/infra/modules) call it too (ON-DEMAND-RUNNERS-PINS-1)."
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/container-registry/registry",
@@ -568,7 +568,7 @@
         "repository": "bicep/avm/res/web/serverfarm"
       },
       "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/web/serverfarm",
-      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table)."
+      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table). The on-demand CI runners' templates (on-demand-runners/infra/modules) call it too (ON-DEMAND-RUNNERS-PINS-1)."
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/web/site",
@@ -579,7 +579,7 @@
         "repository": "bicep/avm/res/web/site"
       },
       "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/web/site",
-      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table)."
+      "why": "An Azure Verified Module the install templates (infra/platform.bicep) call from the public Bicep registry. A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, then build the templates and run a what-if against the lab install (the item's test table). The on-demand CI runners' scaler (on-demand-runners/infra/modules/scaler.bicep) calls it too (ON-DEMAND-RUNNERS-PINS-1), at the pin since ON-DEMAND-RUNNERS-PIN-MOVES-1: a move is proved on the next deploy of the runners."
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/app/job",
@@ -602,6 +602,114 @@
       },
       "releaseNotes": "https://github.com/microsoftgraph/msgraph-bicep-types",
       "why": "infra/identity.bicep creates the app registrations with it; bicepconfig.json names the version."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/compute/gallery",
+      "name": "On-demand CI runners template module avm/res/compute/gallery",
+      "version": "0.9.5",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/compute/gallery"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/compute/gallery",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/gallery.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/compute/virtual-machine-scale-set",
+      "name": "On-demand CI runners template module avm/res/compute/virtual-machine-scale-set",
+      "version": "0.11.2",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/compute/virtual-machine-scale-set"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/compute/virtual-machine-scale-set",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/scaleSets.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/key-vault/vault",
+      "name": "On-demand CI runners template module avm/res/key-vault/vault",
+      "version": "0.14.3",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/key-vault/vault"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/key-vault/vault",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/keyVault.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/network/nat-gateway",
+      "name": "On-demand CI runners template module avm/res/network/nat-gateway",
+      "version": "2.1.1",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/network/nat-gateway"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/network/nat-gateway",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/network.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/network/network-security-group",
+      "name": "On-demand CI runners template module avm/res/network/network-security-group",
+      "version": "0.5.4",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/network/network-security-group"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/network/network-security-group",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/network.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/network/public-ip-address",
+      "name": "On-demand CI runners template module avm/res/network/public-ip-address",
+      "version": "0.13.0",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/network/public-ip-address"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/network/public-ip-address",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/network.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/network/virtual-network",
+      "name": "On-demand CI runners template module avm/res/network/virtual-network",
+      "version": "0.10.2",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/network/virtual-network"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/network/virtual-network",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/network.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/authorization/role-assignment/rg-scope",
+      "name": "On-demand CI runners template module avm/res/authorization/role-assignment/rg-scope",
+      "version": "0.1.1",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/authorization/role-assignment/rg-scope"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/authorization/role-assignment/rg-scope",
+      "why": "ON-DEMAND-RUNNERS-AUTO-REBUILD-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/imageBuilder.bicep) call from the public Bicep registry, for the image refresh role of the scaler at the managing resource group. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
+    },
+    {
+      "key": "bicep:mcr.microsoft.com/bicep/avm/res/virtual-machine-images/image-template",
+      "name": "On-demand CI runners template module avm/res/virtual-machine-images/image-template",
+      "version": "0.6.1",
+      "usedOnlyIn": "on-demand-runners",
+      "latest": {
+        "source": "mcr",
+        "repository": "bicep/avm/res/virtual-machine-images/image-template"
+      },
+      "releaseNotes": "https://github.com/Azure/bicep-registry-modules/tree/main/avm/res/virtual-machine-images/image-template",
+      "why": "ON-DEMAND-RUNNERS-PINS-1: an Azure Verified Module that only the on-demand CI runners' templates (on-demand-runners/infra/modules/imageBuilder.bicep) call from the public Bicep registry. No release ships them and azd up does not deploy them, so the bill of materials leaves it out (usedOnlyIn). A module version never changes, so only a new version brings a fix; a new version can rename or remove a parameter or change a default. Read its changes, build the runners' templates, and prove a move on the next deploy of the runners."
     },
     {
       "key": "psgallery:Pester",
@@ -627,8 +735,16 @@
           "text": "-PesterVersion '{version}'"
         },
         {
-          "path": "tools/Initialize-VmfCiRunner.ps1",
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
           "text": "'Pester' = '{version}'"
+        },
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "Import-Module Pester -RequiredVersion {version}"
+        },
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "Get-Module -ListAvailable Pester | Where-Object Version -EQ '{version}'"
         },
         {
           "path": "tools/Invoke-VmfMutationSweep.ps1",
@@ -664,7 +780,7 @@
           "text": "Import-Module PSScriptAnalyzer -RequiredVersion {version}"
         },
         {
-          "path": "tools/Initialize-VmfCiRunner.ps1",
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
           "text": "'PSScriptAnalyzer' = '{version}'"
         },
         {
@@ -685,11 +801,233 @@
       "releaseNotes": "https://learn.microsoft.com/powershell/azure/release-notes-azureps",
       "references": [
         {
-          "path": "tools/Initialize-VmfCiRunner.ps1",
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
           "text": "'Az.Accounts' = '{version}'"
         }
       ],
       "why": "Not shipped: the CI runner installs it so the unit tests can mock the Az.Accounts commands the engine calls (Pester mocks only a command that exists, and a mock's parameter filter names the command's parameters), and the tests that run the real module (StoreAzTelemetry.Tests.ps1) use it. 5.5.5 is the version Az 17.0.0 ships, so the version in the engine image (PARTS-1120). FACADE-SIGNIN-COLD-1 and PERF-AZ-LOAD-1 (2026-11-12): the web service no longer loads it. It takes its tokens from the managed identity endpoint (IDENTITY_ENDPOINT, Microsoft's 'Managed identities - Azure App Service'), so it has no requirements.psd1, host.json turns managed dependencies off, and this was psmodule:Az.Accounts, the service's module, until then. PIN-RUNTIME-1 had pinned it there because managed dependencies took each new 5.x by themselves."
+    },
+    {
+      "key": "psgallery:Az.Compute",
+      "name": "CI runner module Az.Compute",
+      "version": "11.12.0",
+      "latest": {
+        "source": "psgallery",
+        "id": "Az.Compute"
+      },
+      "releaseNotes": "https://learn.microsoft.com/powershell/azure/release-notes-azureps",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "'Az.Compute' = '{version}'"
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The Windows image of the on-demand CI runners installs it so Pester can mock the commands the engine calls: a mock needs the command, and its parameter filter names the command's parameters, so a new major version can fail tests. The version the first Windows runner ran (CI-ONDEMAND-1)."
+    },
+    {
+      "key": "psgallery:Az.Network",
+      "name": "CI runner module Az.Network",
+      "version": "8.5.0",
+      "latest": {
+        "source": "psgallery",
+        "id": "Az.Network"
+      },
+      "releaseNotes": "https://learn.microsoft.com/powershell/azure/release-notes-azureps",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "'Az.Network' = '{version}'"
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The Windows image of the on-demand CI runners installs it so Pester can mock the commands the engine calls: a mock needs the command, and its parameter filter names the command's parameters, so a new major version can fail tests. The version the first Windows runner ran (CI-ONDEMAND-1)."
+    },
+    {
+      "key": "psgallery:Az.OperationalInsights",
+      "name": "CI runner module Az.OperationalInsights",
+      "version": "3.4.1",
+      "latest": {
+        "source": "psgallery",
+        "id": "Az.OperationalInsights"
+      },
+      "releaseNotes": "https://learn.microsoft.com/powershell/azure/release-notes-azureps",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "'Az.OperationalInsights' = '{version}'"
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The Windows image of the on-demand CI runners installs it so Pester can mock the commands the engine calls: a mock needs the command, and its parameter filter names the command's parameters, so a new major version can fail tests. The version the first Windows runner ran (CI-ONDEMAND-1)."
+    },
+    {
+      "key": "psgallery:Az.Resources",
+      "name": "CI runner module Az.Resources",
+      "version": "10.2.3",
+      "latest": {
+        "source": "psgallery",
+        "id": "Az.Resources"
+      },
+      "releaseNotes": "https://learn.microsoft.com/powershell/azure/release-notes-azureps",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "'Az.Resources' = '{version}'"
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The Windows image of the on-demand CI runners installs it so Pester can mock the commands the engine calls: a mock needs the command, and its parameter filter names the command's parameters, so a new major version can fail tests. The version the first Windows runner ran (CI-ONDEMAND-1)."
+    },
+    {
+      "key": "psgallery:Az.Storage",
+      "name": "CI runner module Az.Storage",
+      "version": "9.8.0",
+      "latest": {
+        "source": "psgallery",
+        "id": "Az.Storage"
+      },
+      "releaseNotes": "https://learn.microsoft.com/powershell/azure/release-notes-azureps",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "'Az.Storage' = '{version}'"
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The Windows image of the on-demand CI runners installs it so Pester can mock the commands the engine calls: a mock needs the command, and its parameter filter names the command's parameters, so a new major version can fail tests. The version the first Windows runner ran (CI-ONDEMAND-1)."
+    },
+    {
+      "key": "tool:actions/runner",
+      "name": "CI runner tool GitHub Actions runner",
+      "version": "2.338.2",
+      "latest": {
+        "source": "github",
+        "repository": "actions/runner"
+      },
+      "releaseNotes": "https://github.com/actions/runner/releases",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "$runnerVersion = '{version}'"
+        },
+        {
+          "path": "on-demand-runners/scripts/image/Install-LinuxTools.sh",
+          "text": "runner_version={version}"
+        }
+      ],
+      "hashes": [
+        {
+          "asset": "actions-runner-win-x64-{version}.zip",
+          "version": "2.338.2",
+          "sha256": "a1f17aa987fc8158bc7521d284912267a0d01b7c2c4684b33c86783b5e8221cc",
+          "paths": [
+            "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
+          ]
+        },
+        {
+          "asset": "actions-runner-linux-x64-{version}.tar.gz",
+          "version": "2.338.2",
+          "sha256": "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40",
+          "paths": [
+            "on-demand-runners/scripts/image/Install-LinuxTools.sh"
+          ]
+        }
+      ],
+      "newestAtBuild": {
+        "paths": [
+          "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "on-demand-runners/scripts/image/Install-LinuxTools.sh"
+        ],
+        "why": "ON-DEMAND-RUNNERS-AUTO-REBUILD-1: the on-demand runner images take the newest actions/runner release at each build, checked against the sha256 digest GitHub publishes for the asset, and the scaler rebuilds them when GitHub has a newer runner. The pin here is their fallback build: the scaler builds with it when the newest runner cannot be checked."
+      },
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. Every CI runner runs the jobs with it. The on-demand images take the newest release at each build and use this pin as their fallback (newestAtBuild), and refuse a download whose sha256 is not the one its release notes give (CI-MOVE-TO-ON-DEMAND-1 removed the fixed CI runners, which took only the pin). -UpdateBaseline refuses to move it (hashes): read the sha256 of each file from the release notes, and move the version and both sha256 values in every file named here."
+    },
+    {
+      "key": "tool:PowerShell",
+      "name": "CI runner tool PowerShell",
+      "version": "7.7.0",
+      "latest": {
+        "source": "github",
+        "repository": "PowerShell/PowerShell"
+      },
+      "releaseNotes": "https://github.com/PowerShell/PowerShell/releases",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "$pwshVersion = '{version}'"
+        }
+      ],
+      "hashes": [
+        {
+          "asset": "PowerShell-{version}-win-x64.zip",
+          "version": "7.7.0",
+          "sha256": "7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f",
+          "paths": [
+            "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
+          ]
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The Windows image of the on-demand CI runners runs the tests on it, from the ZIP package whose sha256 the release gives (CI-RUNNER-TOOL-LINE-MOVES-1: PowerShell 7.7 has no MSI). The Linux image takes the newest stable PowerShell from Microsoft's package repository, with no version. -UpdateBaseline refuses to move it (hashes): take the sha256 of the ZIP package from the release, and move the version and the sha256 in the file named here."
+    },
+    {
+      "key": "tool:node",
+      "name": "CI runner tool Node.js",
+      "version": "26.14.0",
+      "latest": {
+        "source": "github",
+        "repository": "nodejs/node"
+      },
+      "releaseNotes": "https://github.com/nodejs/node/releases",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
+          "text": "$nodeVersion = '{version}'"
+        },
+        {
+          "path": "on-demand-runners/scripts/image/Install-LinuxTools.sh",
+          "text": "node_version={version}"
+        },
+        {
+          "path": "on-demand-runners/scripts/image/Install-LinuxTools.sh",
+          "text": "node-v{version}-linux-x64.tar.xz; the"
+        }
+      ],
+      "hashes": [
+        {
+          "asset": "node-v{version}-x64.msi",
+          "version": "26.14.0",
+          "sha256": "15733229f9d24a1f152926ec7fe0ecde91060df53f260eef24ddcb24767237c5",
+          "paths": [
+            "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
+          ]
+        },
+        {
+          "asset": "node-v{version}-linux-x64.tar.xz",
+          "version": "26.14.0",
+          "sha256": "9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1",
+          "paths": [
+            "on-demand-runners/scripts/image/Install-LinuxTools.sh"
+          ]
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The on-demand CI runners run the dashboard's JavaScript tests on it, one version in the Windows and the Linux image (CI-FASTER-RUNNERS-1, CI-MOVE-TO-ON-DEMAND-1). The image build refuses a download whose sha256 is not the one in Node.js SHASUMS256.txt for that version. -UpdateBaseline refuses to move it (hashes): take each sha256 from SHASUMS256.txt of the new version, and move the version and both sha256 values in every file named here."
+    },
+    {
+      "key": "tool:check-jsonschema",
+      "name": "CI runner tool check-jsonschema",
+      "version": "0.40.0",
+      "latest": {
+        "source": "pypi",
+        "package": "check-jsonschema"
+      },
+      "releaseNotes": "https://pypi.org/project/check-jsonschema/#history",
+      "references": [
+        {
+          "path": "on-demand-runners/scripts/image/Install-LinuxTools.sh",
+          "text": "'check-jsonschema=={version}'"
+        },
+        {
+          "path": "on-demand-runners/scripts/image/Install-LinuxTools.sh",
+          "text": "'check-jsonschema, version {version}'"
+        }
+      ],
+      "why": "CI-RUNNER-TOOL-PINS-1: not shipped. The Linux CI runners check the JSON schemas and their samples with it, installed by pip at this version (the version on the Linux runner of 2026-10-17). pip takes it by version, with no sha256 beside it, so -UpdateBaseline moves it in every file named here."
     },
     {
       "key": "bundle:Microsoft.Azure.Functions.ExtensionBundle",
@@ -701,7 +1039,7 @@
         "id": "Microsoft.Azure.Functions.ExtensionBundle"
       },
       "releaseNotes": "https://github.com/Azure/azure-functions-extension-bundles/releases",
-      "why": "PIN-RUNTIME-1: the extension bundle the service (src/facade/app/host.json) and the CI starter function (infra/ci-schedule/starter-function/host.json) name. With the range [4.*, 5.0.0) the Functions host took the newest 4.x it could find (Microsoft's extension bundles page: the runtime always chooses the maximum version the range allows). [4.41.2] is NuGet's exact version (Microsoft's NuGet version reference: [1.0] is x == 1.0). 4.41.2 is the newest bundle on the Functions bundle index (cdn.functions.azure.com, read 2026-11-20, which lists 4.39.1, 4.40.0 and 4.41.2) and the last release on GitHub not marked in progress or abandoned (4.41.0 and 4.41.1 are marked abandoned, 4.42.0 in progress; PARTS-1120). Both apps use only HTTP and timer triggers, which the Functions host carries itself: the lab service process loaded no file from a bundle. A move is a service update: read the bundle's release notes, run the full suite, then the install test."
+      "why": "PIN-RUNTIME-1: the extension bundle the service (src/facade/app/host.json) names. With the range [4.*, 5.0.0) the Functions host took the newest 4.x it could find (Microsoft's extension bundles page: the runtime always chooses the maximum version the range allows). [4.41.2] is NuGet's exact version (Microsoft's NuGet version reference: [1.0] is x == 1.0). 4.41.2 is the newest bundle on the Functions bundle index (cdn.functions.azure.com, read 2026-11-20, which lists 4.39.1, 4.40.0 and 4.41.2) and the last release on GitHub not marked in progress or abandoned (4.41.0 and 4.41.1 are marked abandoned, 4.42.0 in progress; PARTS-1120). The service uses only HTTP and timer triggers, which the Functions host carries itself: the lab service process loaded no file from a bundle. A move is a service update: read the bundle's release notes, run the full suite, then the install test. The on-demand CI runners' scaler (on-demand-runners/src/scaler/host.json) uses it too (ON-DEMAND-RUNNERS-PINS-1), at the pin since ON-DEMAND-RUNNERS-PIN-MOVES-1: a move is proved on the next deploy of the runners."
     },
     {
       "key": "action:actions/checkout",
@@ -757,8 +1095,59 @@
       "key": "image:mcr.microsoft.com/k8se/quickstart-jobs",
       "ref": "latest",
       "why": "PINS-COVER-2: a placeholder. The engine job and the publish job (infra/platform.bicep, infra/main.bicep) must name an image that exists when the install creates them, before the registry holds the real images. Neither job runs it: the first code publish points each job at the image it built, by digest, and infra/deploy.ps1 keeps that image on a redeploy."
+    },
+    {
+      "key": "vmimage:MicrosoftWindowsServer/WindowsServer/2022-datacenter-azure-edition-smalldisk",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of the on-demand CI runners. They follow the newest image of the publisher on purpose (decided 2026-12-04): the scaler builds the runner image again each week from it, so each build has the security fixes of that week."
+    },
+    {
+      "key": "vmimage:Canonical/ubuntu-24_04-lts/server",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of the on-demand CI runners. They follow the newest image of the publisher on purpose (decided 2026-12-04): the scaler builds the runner image again each week from it, so each build has the security fixes of that week."
+    },
+    {
+      "key": "vmimage:Canonical/0001-com-ubuntu-server-jammy/22_04-lts",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
+    },
+    {
+      "key": "vmimage:Canonical/0001-com-ubuntu-server-jammy/22_04-lts-gen2",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
+    },
+    {
+      "key": "vmimage:Canonical/UbuntuServer/18_04-lts-gen2",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
+    },
+    {
+      "key": "vmimage:MicrosoftWindowsServer/WindowsServer/2016-datacenter-smalldisk",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
+    },
+    {
+      "key": "vmimage:MicrosoftWindowsServer/WindowsServer/2019-datacenter-smalldisk",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
+    },
+    {
+      "key": "vmimage:MicrosoftWindowsServer/WindowsServer/2022-datacenter-smalldisk",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
+    },
+    {
+      "key": "vmimage:MicrosoftWindowsServer/WindowsServer/2022-datacenter-smalldisk-g2",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
+    },
+    {
+      "key": "vmimage:RedHat/RHEL/9-lvm-gen2",
+      "ref": "latest",
+      "why": "PINS-VM-IMAGES-1: a marketplace image of a lab test machine. A lab test proves the product on the image a customer gets today, so the machine takes the newest image when the lab builds it."
     }
   ],
+  "knownDifferences": [],
   "ownFiles": {
     "why": "PINS-COVER-2: the files in src/dashboard and docs/manual that the repository wrote, of each kind the browser loads as code, a style, a font or a vector picture (.js, .mjs, .cjs, .css, .map, .wasm, .svg, .woff, .woff2, .ttf, .otf, .eot - SBOM-1 added every kind but .js, .mjs and .css). The check reads every such file, and any file that is not on this list, or in a pinned part's files, is an outside part. A saved library is found this way even when its name and its first line say nothing. Add a file here in the pull request that writes it.",
     "paths": [

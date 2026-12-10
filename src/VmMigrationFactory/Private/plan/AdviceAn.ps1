@@ -4,7 +4,7 @@
 # The target advice picked v6 by default whatever its facts said. A Linux
 # machine whose release Microsoft does not list for MANA (Ubuntu 18.04, Red Hat
 # 8) then started on a v6 size, where accelerated networking uses MANA and the
-# kernel has no driver for it: the move stops at GUEST_PREP (driverBelowFloor),
+# kernel has no driver for it: the move stops at GUEST_PREP (releaseNotListedForMana),
 # or an approver lets it go on and the accelerated path is gone.
 #
 # What the advice can know, and from where. It reads Azure, never the guest:

@@ -27,8 +27,12 @@ Describe 'PANEL-TRUTH-1: the stop says what it left behind' {
         $script:code | Should -Match "Reason = 'acceleratedNetworkingRequired'; Detail = \`$an\.Detail; MachineState = 'untouched'"
     }
 
+    # DRIVER-FLOOR-ADVICE-THIRD-PATH-1: the driver stop's reason comes from
+    # Get-VmfDriverStopReason now (driverBelowFloor, or the reason that says
+    # why Update the kernel cannot help); it is untouched on every reason.
+    # KernelUpdate.Tests.ps1 runs the step for each reason.
     It 'and so does the driver stop beside it, which runs before the preparation too' {
-        $script:code | Should -Match "Reason = 'driverBelowFloor'; Detail = \`$an\.Detail; MachineState = 'untouched'"
+        $script:code | Should -Match "Reason = \`$anStop\.Reason; Detail = \`$anStop\.Detail; MachineState = 'untouched'"
     }
 
     It 'the engine writes what a step says it left behind, before its own guess' {

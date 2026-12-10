@@ -629,9 +629,9 @@ Describe 'STE-1: one vocabulary, not eight copies' {
     }
 
     # PUBLIC-SYNC-1: this tests this repository's own CI workflows, which run on its own
-# runners (tools/Initialize-VmfCiRunner.ps1). Neither ships, and the public workflows are
+# runners (on-demand-runners/). Neither ships, and the public workflows are
 # different files, so there this is skipped.
-    It 'and CI runs the sweep' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+    It 'and CI runs the sweep' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
         $ci = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'ci.yml') -Raw
         $ci | Should -Match 'Test-SimplifiedEnglish' -Because 'wording drifts back the moment nothing checks it'
     }

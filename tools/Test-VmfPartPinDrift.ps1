@@ -14,8 +14,10 @@
       - mcr (the engine base image, the template modules): the registry's
         list of tags. For an image, only tags of the pinned shape count
         ({version}-ubuntu-24.04);
-      - psgallery (the test tools): the
-        gallery's list of versions;
+      - psgallery (the test tools, and the Az modules the CI runners install):
+        the gallery's list of versions;
+      - pypi (check-jsonschema on the Linux CI runners, CI-RUNNER-TOOL-PINS-1):
+        the releases PyPI lists, leaving out one whose every file is yanked;
       - functions-cdn (the service's extension bundle, PIN-RUNTIME-1): the
         bundle index on cdn.functions.azure.com, the place Microsoft's
         extension bundles page says the Functions host downloads bundles from;
@@ -100,7 +102,11 @@
     to the new release's tag and its sha256 read again; a new lock file that
     does not name a row it proves is refused, and the rows to read again are
     said: a library the new lock file names at more than one version, and a
-    row whose text the new file no longer has. One kind of
+    row whose text the new file no longer has. A part whose pin records
+    hashes (CI-RUNNER-TOOL-PINS-1: the CI runners' tools, which an install
+    script checks against a sha256 beside the version) is refused: this tool
+    cannot take that sha256 from the publisher, so a person moves the version
+    and each sha256 in every file the pin names. One kind of
     update per pull request, with the tests the item names for it.
     For the SBOM generator (-Part generator:anchore/syft), the version, the
     release notes link, the address and the sha256 move together. The sha256
@@ -212,6 +218,16 @@ if (-not $VersionProvider) {
                 $url = 'https://cdn.functions.azure.com/public/ExtensionBundles/' + $source.id + '/index.json'
                 @(Invoke-RestMethod -Uri $url -TimeoutSec 60) | ForEach-Object { $_ }
             }
+            'pypi' {
+                # CI-RUNNER-TOOL-PINS-1 (check-jsonschema): PyPI's JSON page of
+                # the project lists each release with its files. A release
+                # whose every file is yanked, or that has none, is not one pip
+                # installs by default.
+                $doc = Invoke-RestMethod -Uri ('https://pypi.org/pypi/' + $source.package + '/json') -TimeoutSec 60
+                foreach ($rel in @($doc.releases.PSObject.Properties)) {
+                    if (@(@($rel.Value) | Where-Object { $_ -and -not $_.yanked }).Count) { [string]$rel.Name }
+                }
+            }
             'github' {
                 # PIN-ACTIONS-1: the releases, newest first, in one page of
                 # 100. A tag v7.0.1 is the version 7.0.1.
@@ -276,13 +292,21 @@ if (-not $PackageProvider) {
         $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('vmf-part-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         $null = New-Item -ItemType Directory -Path $dir
         $tgz = Join-Path $dir 'package.tgz'
-        Invoke-WebRequest -Uri $meta.dist.tarball -OutFile $tgz -TimeoutSec 120
+        # PART-PINS-REFUSAL-TEMP-LEFT-1: a download that fails gives the caller
+        # no path, so the folder is removed here.
+        try { Invoke-WebRequest -Uri $meta.dist.tarball -OutFile $tgz -TimeoutSec 120 }
+        catch { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue; throw }
         [pscustomobject]@{ Path = $tgz; Integrity = [string]$meta.dist.integrity }
     }
 }
 
 # Where a part is used: the pin file, and every file that names it.
 $refs = Find-VmfOutsidePartReferences -Root $Root
+# ON-DEMAND-RUNNERS-PINS-1: a line that differs from its pin on purpose
+# (knownDifferences) is moved by its own item, never with the pin.
+$knownLines = [System.Collections.Generic.HashSet[string]]::new()
+foreach ($d in @($pin.knownDifferences)) { if ($d) { $null = $knownLines.Add("$($d.key)|$($d.path)|$($d.value)") } }
+$movable = @($refs | Where-Object { -not $knownLines.Contains("$($_.key)|$($_.path)|$($_.value)") })
 function Get-VmfPartUses($p) {
     $paths = [System.Collections.Generic.List[string]]::new()
     $paths.Add($pinFile)
@@ -389,151 +413,184 @@ elseif ($UpdateBaseline) {
     if ($new -eq $target.version) {
         Write-Host "$Part is already at its latest release, $new."
     }
+    elseif (@($target.hashes | Where-Object { $_ }).Count) {
+        # CI-RUNNER-TOOL-PINS-1: an install script checks the download of this
+        # part against a sha256 beside its version. This tool cannot take that
+        # sha256 from the publisher, and a version moved without it stops the
+        # install, so the move is made by hand.
+        $assets = (@($target.hashes) | ForEach-Object { ([string]$_.asset).Replace('{version}', $new) }) -join ', '
+        throw "$Part $new is released, and its pin records the sha256 of a download beside its version ($assets). This tool cannot take a sha256 from the publisher. Read the release notes, move the version and each sha256 by hand in every file the pin names, from the publisher's own checksums, then run ./tools/Test-VmfPartPins.ps1. Nothing was changed."
+    }
     else {
         # Everything is prepared first, and written only when all of it is
         # ready, so a refusal (a package that fails its integrity) leaves the
         # repository as it was.
         $writes = [System.Collections.Generic.List[object]]::new()
-        $unpack = $null; $pkg = $null
-        if ($target.files) {
-            $pkg = & $PackageProvider $target $new
-            $bytes = [System.IO.File]::ReadAllBytes($pkg.Path)
-            $got = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData($bytes))
-            if ($got -ne [string]$pkg.Integrity) {
-                throw "The package for $Part $new does not match its integrity (the registry says $($pkg.Integrity), the download is $got). Nothing was changed."
-            }
-            $unpack = Join-Path ([System.IO.Path]::GetTempPath()) ('vmf-part-x-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-            $null = New-Item -ItemType Directory -Path $unpack
-            & tar -xzf $pkg.Path -C $unpack
-            if ($LASTEXITCODE -ne 0) { throw "tar could not unpack the package for $Part $new (exit code $LASTEXITCODE). Nothing was changed." }
-            foreach ($f in @($target.files)) {
-                $from = Join-Path $unpack 'package' $f.from
-                if (-not (Test-Path -LiteralPath $from)) { throw "The package for $Part $new has no $($f.from). Nothing was changed." }
-                # MANUAL-FONTS-1: text the pin removes goes from the new file
-                # too, before anything is written. A release that no longer has
-                # the text is refused: read it, then change or drop the remove.
-                if ($f.PSObject.Properties['remove']) {
-                    $content = [System.IO.File]::ReadAllText($from)
-                    foreach ($text in @($f.remove)) {
-                        if (-not $content.Contains([string]$text)) {
-                            throw "The package for $Part $new has no '$text' in $($f.from), which the pin removes ($($f.removeWhy)). Read the new file, then change or drop the remove for $($f.path). Nothing was changed."
+        $unpack = $null; $pkgPath = $null
+        # PART-PINS-REFUSAL-TEMP-LEFT-1 (2026-12-05): the download folder and
+        # the unpack folder go on every exit, a refusal included, not only
+        # after the pin is written (TEMP-LITTER-1).
+        try {
+            if ($target.files) {
+                $pkg = & $PackageProvider $target $new
+                $pkgPath = [string]$pkg.Path
+                # The bytes hashed here are the bytes unpacked below: the file is
+                # read once.
+                $bytes = [System.IO.File]::ReadAllBytes($pkgPath)
+                $got = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData($bytes))
+                if ($got -ne [string]$pkg.Integrity) {
+                    throw "The package for $Part $new does not match its integrity (the registry says $($pkg.Integrity), the download is $got). Nothing was changed."
+                }
+                $unpack = Join-Path ([System.IO.Path]::GetTempPath()) ('vmf-part-x-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+                $null = New-Item -ItemType Directory -Path $unpack
+                # PART-PINS-TEST-PACKAGE-MISSING-1: .NET unpacks it, so the result
+                # does not depend on which tar program is first on the PATH.
+                try { Expand-VmfNpmPackage -Bytes $bytes -Destination $unpack }
+                catch { throw "The package for $Part $new could not be unpacked: $($_.Exception.Message) Nothing was changed." }
+                foreach ($f in @($target.files)) {
+                    $from = Join-Path $unpack 'package' $f.from
+                    if (-not (Test-Path -LiteralPath $from)) { throw "The package for $Part $new has no $($f.from). Nothing was changed." }
+                    # MANUAL-FONTS-1: text the pin removes goes from the new file
+                    # too, before anything is written. A release that no longer has
+                    # the text is refused: read it, then change or drop the remove.
+                    if ($f.PSObject.Properties['remove']) {
+                        $content = [System.IO.File]::ReadAllText($from)
+                        foreach ($text in @($f.remove)) {
+                            if (-not $content.Contains([string]$text)) {
+                                throw "The package for $Part $new has no '$text' in $($f.from), which the pin removes ($($f.removeWhy)). Read the new file, then change or drop the remove for $($f.path). Nothing was changed."
+                            }
+                            $content = $content.Replace([string]$text, '')
                         }
-                        $content = $content.Replace([string]$text, '')
+                        $writes.Add([pscustomobject]@{ Kind = 'write'; Content = $content; To = (Join-Path $Root $f.path); File = $f })
+                        continue
                     }
-                    $writes.Add([pscustomobject]@{ Kind = 'write'; Content = $content; To = (Join-Path $Root $f.path); File = $f })
-                    continue
-                }
-                $writes.Add([pscustomobject]@{ Kind = 'copy'; From = $from; To = (Join-Path $Root $f.path); File = $f })
-            }
-        }
-        # MERMAID-CONTENTS-1 (2026-11-08): the lock file that proves the
-        # libraries a file carries inside it moves to the new release's tag,
-        # and its sha256 is read again. A new lock file that does not name a
-        # row it proves is refused before anything is written: read the row
-        # in it, change the row, then run this again. A row whose library the
-        # new lock file names at another version as well, and a row whose
-        # text the new file no longer has, are said: read each again.
-        $lockMoves = [System.Collections.Generic.List[object]]::new()
-        $readAgain = [System.Collections.Generic.List[string]]::new()
-        foreach ($f in @($target.files)) {
-            if (-not $f -or -not $f.PSObject.Properties['lockFile']) { continue }
-            $oldUrl = [string]$f.lockFile.url
-            $versionPattern = Get-VmfLockFileVersionPattern ([string]$target.version)
-            if ([regex]::Matches($oldUrl, $versionPattern).Count -ne 1) {
-                throw "The lock file address of $($f.path), '$oldUrl', does not name the release $($target.version) once, so the address for $new cannot be made from it. Correct it, then run this again. Nothing was changed."
-            }
-            $newUrl = [regex]::Replace($oldUrl, $versionPattern, $new)
-            $lock = Get-VmfLockFileText $newUrl
-            $byLock = @(Get-VmfLockProvedRows $f)
-            $gone = @($byLock | Where-Object { -not (Test-VmfLockFileNames $lock.Text ([string]$_.name) ([string]$_.version)) })
-            if ($gone.Count) {
-                throw "The lock file of $Part $new ($newUrl) does not name $(($gone | ForEach-Object { "$($_.name) $($_.version)" }) -join ', '), which $($f.path) carries by its row. Read each in that lock file, change or remove the row, then run this again. Nothing was changed."
-            }
-            foreach ($row in $byLock) {
-                $listed = @(Get-VmfLockFileVersions $lock.Text ([string]$row.name))
-                if ($listed.Count -gt 1) { $readAgain.Add("$($row.name) $($row.version) (the new lock file names $($row.name) at $($listed -join ', '))") }
-            }
-            $write = @($writes | Where-Object { $_.File -eq $f })[0]
-            if ($write) {
-                $content = if ($write.Kind -eq 'write') { $write.Content } else { [System.IO.File]::ReadAllText($write.From) }
-                foreach ($row in @(@($f.contains) | Where-Object { $_ -and [string]$_.evidence })) {
-                    if (-not $content.Contains([string]$row.evidence)) { $readAgain.Add("$($row.name) $($row.version) (the new file does not have the text '$($row.evidence)')") }
+                    $writes.Add([pscustomobject]@{ Kind = 'copy'; From = $from; To = (Join-Path $Root $f.path); File = $f })
                 }
             }
-            $lockMoves.Add([pscustomobject]@{ File = $f; Url = $newUrl; Sha256 = $lock.Sha256 })
-        }
-        # PIN-ACTIONS-1: an action moves to the commit GitHub's tag of the new
-        # version names, and every uses: line takes the commit and the comment.
-        $isAction = $Part -like 'action:*'
-        if ($isAction) {
-            $newCommit = [string](& $CommitProvider $target $new)
-            if ($newCommit -cnotmatch '^[0-9a-f]{40}$') {
-                throw "GitHub answered '$newCommit' for the commit of $Part $new, which is not a full commit id. Nothing was changed."
+            # MERMAID-CONTENTS-1 (2026-11-08): the lock file that proves the
+            # libraries a file carries inside it moves to the new release's tag,
+            # and its sha256 is read again. A new lock file that does not name a
+            # row it proves is refused before anything is written: read the row
+            # in it, change the row, then run this again. A row whose library the
+            # new lock file names at another version as well, and a row whose
+            # text the new file no longer has, are said: read each again.
+            $lockMoves = [System.Collections.Generic.List[object]]::new()
+            $readAgain = [System.Collections.Generic.List[string]]::new()
+            foreach ($f in @($target.files)) {
+                if (-not $f -or -not $f.PSObject.Properties['lockFile']) { continue }
+                $oldUrl = [string]$f.lockFile.url
+                $versionPattern = Get-VmfLockFileVersionPattern ([string]$target.version)
+                if ([regex]::Matches($oldUrl, $versionPattern).Count -ne 1) {
+                    throw "The lock file address of $($f.path), '$oldUrl', does not name the release $($target.version) once, so the address for $new cannot be made from it. Correct it, then run this again. Nothing was changed."
+                }
+                $newUrl = [regex]::Replace($oldUrl, $versionPattern, $new)
+                $lock = Get-VmfLockFileText $newUrl
+                $byLock = @(Get-VmfLockProvedRows $f)
+                $gone = @($byLock | Where-Object { -not (Test-VmfLockFileNames $lock.Text ([string]$_.name) ([string]$_.version)) })
+                if ($gone.Count) {
+                    throw "The lock file of $Part $new ($newUrl) does not name $(($gone | ForEach-Object { "$($_.name) $($_.version)" }) -join ', '), which $($f.path) carries by its row. Read each in that lock file, change or remove the row, then run this again. Nothing was changed."
+                }
+                foreach ($row in $byLock) {
+                    $listed = @(Get-VmfLockFileVersions $lock.Text ([string]$row.name))
+                    if ($listed.Count -gt 1) { $readAgain.Add("$($row.name) $($row.version) (the new lock file names $($row.name) at $($listed -join ', '))") }
+                }
+                $write = @($writes | Where-Object { $_.File -eq $f })[0]
+                if ($write) {
+                    $content = if ($write.Kind -eq 'write') { $write.Content } else { [System.IO.File]::ReadAllText($write.From) }
+                    foreach ($row in @(@($f.contains) | Where-Object { $_ -and [string]$_.evidence })) {
+                        if (-not $content.Contains([string]$row.evidence)) { $readAgain.Add("$($row.name) $($row.version) (the new file does not have the text '$($row.evidence)')") }
+                    }
+                }
+                $lockMoves.Add([pscustomobject]@{ File = $f; Url = $newUrl; Sha256 = $lock.Sha256 })
             }
-            foreach ($r in @($refs | Where-Object { $_.key -eq $Part })) {
-                if ($r.value -ne $target.commit) {
-                    throw "$($r.path) line $($r.line) names $($r.text), and the pin is the commit $($target.commit). Run ./tools/Test-VmfPartPins.ps1 and correct the line first. Nothing was changed."
+            # PIN-ACTIONS-1: an action moves to the commit GitHub's tag of the new
+            # version names, and every uses: line takes the commit and the comment.
+            $isAction = $Part -like 'action:*'
+            if ($isAction) {
+                $newCommit = [string](& $CommitProvider $target $new)
+                if ($newCommit -cnotmatch '^[0-9a-f]{40}$') {
+                    throw "GitHub answered '$newCommit' for the commit of $Part $new, which is not a full commit id. Nothing was changed."
                 }
-                $lines = [System.IO.File]::ReadAllLines((Join-Path $Root $r.path))
-                $oldLine = $lines[$r.line - 1]
-                $newLine = [regex]::Replace($oldLine, '@' + $target.commit + '(?:\s*#.*)?$', { param($m) '@' + $newCommit + ' # v' + $new })
-                $writes.Add([pscustomobject]@{ Kind = 'text'; Path = (Join-Path $Root $r.path); Old = $oldLine; New = $newLine })
-            }
-        }
-        $oldValue = Get-VmfPartExpectedValue $target
-        $newValue = Get-VmfPartExpectedValue $target $new
-        foreach ($r in @($refs | Where-Object { $_.key -eq $Part -and -not $isAction })) {
-            # PINS-COVER-2: the version is the end of the text. An image named
-            # by tag AND digest ends with the digest, which only a person can
-            # move with the tag.
-            if (-not $r.text.EndsWith($oldValue)) {
-                throw "$($r.path) line $($r.line) names $($r.text), which does not end with $($oldValue): an image named by a tag and a digest. Move it by hand with its new digest, then run this again. Nothing was changed."
-            }
-            $writes.Add([pscustomobject]@{ Kind = 'text'; Path = (Join-Path $Root $r.path); Old = $r.text; New = ($r.text.Substring(0, $r.text.Length - $oldValue.Length) + $newValue) })
-        }
-        foreach ($t in @($target.references)) {
-            if (-not $t) { continue }
-            $writes.Add([pscustomobject]@{ Kind = 'pattern'; Path = (Join-Path $Root $t.path); Pattern = (ConvertTo-VmfPartTextPattern $t.text); Text = $t.text })
-        }
-        foreach ($w in $writes) {
-            switch ($w.Kind) {
-                'copy' {
-                    Copy-Item -LiteralPath $w.From -Destination $w.To -Force
-                    $w.File.sha256 = (Get-FileHash -LiteralPath $w.To -Algorithm SHA256).Hash.ToLowerInvariant()
-                }
-                'write' {
-                    [System.IO.File]::WriteAllText($w.To, $w.Content, [System.Text.UTF8Encoding]::new($false))
-                    $w.File.sha256 = (Get-FileHash -LiteralPath $w.To -Algorithm SHA256).Hash.ToLowerInvariant()
-                }
-                'text' {
-                    $content = [System.IO.File]::ReadAllText($w.Path)
-                    [System.IO.File]::WriteAllText($w.Path, $content.Replace($w.Old, $w.New))
-                }
-                'pattern' {
-                    $content = [System.IO.File]::ReadAllText($w.Path)
-                    $replacement = $w.Text.Replace('{version}', $new)
-                    [System.IO.File]::WriteAllText($w.Path, [regex]::Replace($content, $w.Pattern, { param($m) $replacement }))
+                foreach ($r in @($movable | Where-Object { $_.key -eq $Part })) {
+                    if ($r.value -ne $target.commit) {
+                        throw "$($r.path) line $($r.line) names $($r.text), and the pin is the commit $($target.commit). Run ./tools/Test-VmfPartPins.ps1 and correct the line first. Nothing was changed."
+                    }
+                    $lines = [System.IO.File]::ReadAllLines((Join-Path $Root $r.path))
+                    $oldLine = $lines[$r.line - 1]
+                    $newLine = [regex]::Replace($oldLine, '@' + $target.commit + '(?:\s*#.*)?$', { param($m) '@' + $newCommit + ' # v' + $new })
+                    $writes.Add([pscustomobject]@{ Kind = 'text'; Path = (Join-Path $Root $r.path); Old = $oldLine; New = $newLine })
                 }
             }
+            $oldValue = Get-VmfPartExpectedValue $target
+            $newValue = Get-VmfPartExpectedValue $target $new
+            foreach ($r in @($movable | Where-Object { $_.key -eq $Part -and -not $isAction })) {
+                # PINS-COVER-2: the version is the end of the text. An image named
+                # by tag AND digest ends with the digest, which only a person can
+                # move with the tag.
+                if (-not $r.text.EndsWith($oldValue)) {
+                    throw "$($r.path) line $($r.line) names $($r.text), which does not end with $($oldValue): an image named by a tag and a digest. Move it by hand with its new digest, then run this again. Nothing was changed."
+                }
+                $writes.Add([pscustomobject]@{ Kind = 'text'; Path = (Join-Path $Root $r.path); Old = $r.text; New = ($r.text.Substring(0, $r.text.Length - $oldValue.Length) + $newValue) })
+            }
+            foreach ($t in @($target.references)) {
+                if (-not $t) { continue }
+                $writes.Add([pscustomobject]@{ Kind = 'pattern'; Path = (Join-Path $Root $t.path); Pattern = (ConvertTo-VmfPartTextPattern $t.text); Text = $t.text })
+            }
+            foreach ($w in $writes) {
+                switch ($w.Kind) {
+                    'copy' {
+                        Copy-Item -LiteralPath $w.From -Destination $w.To -Force
+                        $w.File.sha256 = (Get-FileHash -LiteralPath $w.To -Algorithm SHA256).Hash.ToLowerInvariant()
+                    }
+                    'write' {
+                        [System.IO.File]::WriteAllText($w.To, $w.Content, [System.Text.UTF8Encoding]::new($false))
+                        $w.File.sha256 = (Get-FileHash -LiteralPath $w.To -Algorithm SHA256).Hash.ToLowerInvariant()
+                    }
+                    'text' {
+                        $content = [System.IO.File]::ReadAllText($w.Path)
+                        [System.IO.File]::WriteAllText($w.Path, $content.Replace($w.Old, $w.New))
+                    }
+                    'pattern' {
+                        $content = [System.IO.File]::ReadAllText($w.Path)
+                        $replacement = $w.Text.Replace('{version}', $new)
+                        [System.IO.File]::WriteAllText($w.Path, [regex]::Replace($content, $w.Pattern, { param($m) $replacement }))
+                    }
+                }
+            }
+            $target.version = $new
+            if ($isAction) { $target.commit = $newCommit }
+            # SBOM-1: the package address the bill of materials states moves with
+            # the version. The licence stays: read the new release's, and change it
+            # in the same pull request when it changed.
+            if ($target.PSObject.Properties['source']) { $target.source = Get-VmfPartSourceUrl $target $new }
+            foreach ($m in $lockMoves) { $m.File.lockFile.url = $m.Url; $m.File.lockFile.sha256 = $m.Sha256 }
+            $pin | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $PinPath -Encoding utf8NoBOM
+            Write-Host "$Part pinned at $new in $PinPath, with its references. Run ./tools/Test-VmfPartPins.ps1, then the tests the item names for this kind of update."
+            foreach ($m in $lockMoves) {
+                Write-Host "The lock file of $($m.File.path) is now $($m.Url), sha256 $($m.Sha256). It names each row it proves."
+            }
+            if ($readAgain.Count) {
+                Write-Host "Read these rows of contains again before you merge: $($readAgain -join '; ')."
+            }
         }
-        # TEMP-LITTER-1: the unpacked package is not kept. A download made by
-        # the default provider is in a vmf-part- folder of its own.
-        if ($unpack) { Remove-Item -LiteralPath $unpack -Recurse -Force }
-        if ($pkg -and (Split-Path -Leaf (Split-Path -Parent $pkg.Path)) -like 'vmf-part-*') { Remove-Item -LiteralPath (Split-Path -Parent $pkg.Path) -Recurse -Force }
-        $target.version = $new
-        if ($isAction) { $target.commit = $newCommit }
-        # SBOM-1: the package address the bill of materials states moves with
-        # the version. The licence stays: read the new release's, and change it
-        # in the same pull request when it changed.
-        if ($target.PSObject.Properties['source']) { $target.source = Get-VmfPartSourceUrl $target $new }
-        foreach ($m in $lockMoves) { $m.File.lockFile.url = $m.Url; $m.File.lockFile.sha256 = $m.Sha256 }
-        $pin | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $PinPath -Encoding utf8NoBOM
-        Write-Host "$Part pinned at $new in $PinPath, with its references. Run ./tools/Test-VmfPartPins.ps1, then the tests the item names for this kind of update."
-        foreach ($m in $lockMoves) {
-            Write-Host "The lock file of $($m.File.path) is now $($m.Url), sha256 $($m.Sha256). It names each row it proves."
-        }
-        if ($readAgain.Count) {
-            Write-Host "Read these rows of contains again before you merge: $($readAgain -join '; ')."
+        finally {
+            # TEMP-LITTER-1: the unpacked package is not kept. A download made
+            # by the default provider is in a vmf-part- folder of its own; a
+            # package a stand-in gives from elsewhere is not removed. A removal
+            # that fails says so, and does not hide the refusal that came first.
+            $leave = @()
+            if ($unpack) { $leave += $unpack }
+            if ($pkgPath) {
+                # A bare file name has no folder: Split-Path -Leaf of the empty
+                # parent would throw here and hide the refusal before it.
+                $pkgFolder = Split-Path -Parent $pkgPath
+                if ($pkgFolder -and (Split-Path -Leaf $pkgFolder) -like 'vmf-part-*') { $leave += $pkgFolder }
+            }
+            foreach ($folder in $leave) {
+                if (-not (Test-Path -LiteralPath $folder)) { continue }
+                try { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
+                catch { Write-Warning "The temporary folder $folder was not removed: $($_.Exception.Message) Remove it yourself." }
+            }
         }
     }
 }
@@ -546,7 +603,12 @@ else {
                 $drifted.Add((New-VmfPartEntry $p 'unreachable' "$($p.key): $($latest.Why)" $notes))
             }
             elseif ([version]$latest.Version -gt [version]$p.version) {
-                $drifted.Add((New-VmfPartEntry $p 'changed' "$($p.key -replace '^\w+:', '') $($latest.Version) is released, and the pin is $($p.version). Read the release notes, then move the pin." $notes))
+                # ON-DEMAND-RUNNERS-AUTO-REBUILD-1: files that take the newest
+                # release at each build have it already; the pin is their
+                # fallback, so the change says so.
+                $newest = $p.PSObject.Properties['newestAtBuild']
+                $fallback = if ($newest) { " $(@($newest.Value.paths) -join ' and ') take the newest release at each build, checked against its published sha256; for them the pin is the fallback build." } else { '' }
+                $drifted.Add((New-VmfPartEntry $p 'changed' "$($p.key -replace '^\w+:', '') $($latest.Version) is released, and the pin is $($p.version). Read the release notes, then move the pin.$fallback" $notes))
             }
             elseif ([version]$latest.Version -lt [version]$p.version) {
                 $drifted.Add((New-VmfPartEntry $p 'changed' "The pin is $($p.version), which is newer than the latest release, $($latest.Version). It was not released, or it was withdrawn." $notes))

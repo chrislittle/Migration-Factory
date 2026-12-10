@@ -1,5 +1,49 @@
 # Schema migration notes
 
+## migration-record v5 -> v6 (2026-12-09, KERNEL-UPDATE-EDGES-1)
+
+**Change.** Each machine has `kernelUpdate`: what happened to the kernel
+update of a Linux machine, or null when there is nothing to say (no update,
+one that runs now, or one that changed nothing). It holds `outcome`
+(`updated`, `updatedRolledBack`, `updatedRestored`, `failed` or
+`failedRolledBack`), `kernelBefore` and `kernelAfter`, read from
+`captured.kernelUpdate` of the state document and its last `restore` by
+`Get-VmfKernelUpdateStanding`. The report (section Machines) says it in one
+sentence.
+
+**Why.** A rollback puts the disks back from the first safety copy, which has
+the kernel from before the update, and writes `captured.kernelUpdate.putBackUtc`.
+A restore from the copy Before the migration does the same. No report and no
+page read either, so a machine that went back read as if its update stood.
+
+**Migrating.** Nothing is converted. A kept v5 record stays what it is until
+the next write replaces it; the Reports page draws it with no kernel line. The
+tests are `tests/unit/KernelUpdate.Tests.ps1` ("KERNEL-UPDATE-EDGES-1: what
+happened to the kernel update") and `tests/js/kernel-update-outcome.test.js`,
+both held to `tests/fixtures/kernel-update-outcomes.json`.
+
+## guest-output vmf.guest/7 -> vmf.guest/8 (2026-12-09, MELLANOX-DRIVER-READ-1)
+
+**Change.** The `schema` field accepts `vmf.guest/8`, and the facts object
+declares one optional fact: `mellanoxDrivers`, the Mellanox drivers the
+running kernel has, of `mlx4_core` and `mlx5_core`, separated by one space,
+`none`, or `unknown`. `mana-check.sh` (1.5.0) emits v8 and reads each driver
+with `modinfo` against the running kernel, then `modules.builtin`.
+
+**Why.** Microsoft's MANA overview says that hardware with both Mellanox and
+MANA adapters runs these sizes, so existing mlx4 and mlx5 support must be
+present. Before the move the product read only the MANA driver, so a kernel
+with MANA and no Mellanox driver could land on a Mellanox host, get no
+virtual function and roll back after the wait at Verifying. Now Preparing,
+and Starting after a start on the new size, stop such a machine with
+`mellanoxDriverMissing` when the target can give the Mellanox adapter.
+
+**Migrating.** Nothing to rewrite. A v2 to v7 output is a valid v8 output
+without the fact, and the engine reads no fact as unknown, which never stops
+a move. The tests are `tests/unit/MellanoxDriverRead.Tests.ps1`,
+`tests/unit/GuestOutputContract.Tests.ps1` and
+`tests/linux/mana-check.test.sh`.
+
 ## wave-schedule v1, description only (2026-11-26, SCHEDULE-WINDOW-LATE-START-1)
 
 **Change.** The `runAtUtc` and `windowMinutes` descriptions now say that the

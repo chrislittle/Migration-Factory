@@ -418,7 +418,7 @@
     },
     "workload-type-not-checked": {
       "title": "Workload type not checked",
-      "meaning": "The scan could not read all the facts that find the workload type of this machine. Unknown is not the same as a standalone machine. The machine can still move.",
+      "meaning": "The scan could not read all the facts that find the workload type of this machine. Unknown is not the same as the type Customer-managed application and infrastructure VMs. The machine can still move.",
       "whatToDo": "Check how this machine is used before the move. Look for a cluster, a shared disk, SQL Server or a vendor appliance.",
       "docs": { "url": "https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/lifecycle/sizes-v6-v7-modernization-discover", "label": "Microsoft: workload modernization categories" },
       "appliesTo": [ "v5", "v6", "v7" ]
@@ -461,32 +461,32 @@
   },
   "workloadTypes": {
     "node-pool-or-scale-set": {
-      "title": "Node pool or scale set",
-      "meaning": "AKS, Azure Red Hat OpenShift or a scale set owns this machine. Add a new node pool or scale set at the new size, move the workload, then remove the old one."
+      "title": "Customer-replaceable compute pools",
+      "meaning": "AKS, Azure Red Hat OpenShift, Azure CycleCloud or a scale set owns this machine. Make a new pool at the new size, move the workload, then remove the old pool."
     },
     "pooled-avd-host": {
-      "title": "Pooled AVD host",
+      "title": "Image-based desktop and application hosts",
       "meaning": "This machine is a session host in a pooled Azure Virtual Desktop host pool. Make new session hosts at the new size, move the users, then remove the old hosts."
     },
     "managed-by-a-service": {
-      "title": "Managed by a service",
-      "meaning": "A service manages this machine: Azure Databricks or another service manages its resource group, or the machine is in an Azure CycleCloud cluster. Change the node type or the size in the service."
+      "title": "Service-managed compute",
+      "meaning": "A service manages this machine: Azure Databricks or another service manages its resource group. Change the node type or the size in the service. If the service sets the size only when it makes the resource, Microsoft calls this pattern Cluster re-creation. Then deploy a new cluster at the new size."
     },
     "standalone-vm": {
-      "title": "Standalone machine",
+      "title": "Customer-managed application and infrastructure VMs",
       "meaning": "You manage this machine yourself, and no fact in Azure shows another workload type. The findings of the machine, not its type, decide whether it can migrate."
     },
     "cluster-or-database": {
-      "title": "Cluster or database",
+      "title": "Stateful and clustered workloads",
       "meaning": "This machine holds state or is part of a cluster: SQL Server, a shared disk or SAP. Move a cluster one machine at a time, after a failover."
     },
     "vendor-appliance": {
-      "title": "Vendor appliance",
+      "title": "Certified ISV virtual appliances",
       "meaning": "This machine is a vendor appliance. Ask the vendor which sizes they certify. Deploy a new appliance beside the old appliance, then move the traffic."
     },
     "may-be-cluster-node": {
-      "title": "May be a cluster node",
-      "meaning": "A fact in Azure shows that this machine may be a cluster node. Each of these is such a fact: a load balancer backend pool, more than one IP configuration, the SQL IaaS Agent extension. Before the move, Checking runs a check inside the machine and stops a cluster node."
+      "title": "Possible cluster node",
+      "meaning": "A fact in Azure shows that this machine may be a cluster node. Each of these is such a fact: a load balancer backend pool, more than one IP configuration, the SQL IaaS Agent extension. Before the move, Checking runs a check inside the machine and stops a cluster node. Microsoft puts a cluster node under Stateful and clustered workloads, and an individual machine under Customer-managed application and infrastructure VMs."
     },
     "not-checked": {
       "title": "Type not checked",

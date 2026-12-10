@@ -38,7 +38,16 @@ Every reason is listed with its meaning and its fix in [Why a machine stopped](.
 - Files were found on the temporary disk, and the wave setting says stop and ask.
 - The target size requires accelerated networking, the machine has it off, and the plan does not turn it on. Microsoft requires it on every v6 size and on the Intel D-family and E-family v5 sizes. The product also keeps it on for every v7, Intel v5 and Bsv2 size.
 
-When the operating system is older than the network driver needs, the machine stops too, and nobody can accept that stop. Without the MANA driver, accelerated networking does not work after the move. Choose **Update the kernel** for the machine on the **Choose each target** step and plan again, or patch the kernel, or leave the machine out. A Linux machine for which a person chose **Update the kernel** stops here too when Microsoft does not list its release for MANA. A kernel update does not change the release. It also stops here when its repositories have no newer kernel, or when the product has no rule for its kernel. It also stops on a UEK kernel that Microsoft does not list, such as UEK R7, when the UEK R8 repository is not enabled. The panel says which. Upgrade the release, install a kernel with a MANA driver or UEK R8, choose AMD v5 for an AMD machine, or leave the machine out.
+When the operating system is older than the network driver needs, the machine stops too, and nobody can accept that stop. Without the MANA driver, accelerated networking does not work after the move. If a kernel update can give the machine a MANA driver, the panel says so. Choose **Update the kernel** for the machine on the **Choose each target** step and plan again. Or patch the kernel, or leave the machine out.
+
+If a kernel update cannot give the machine a MANA driver, the stop has a different reason, with or without **Update the kernel**. These are the causes:
+
+- Microsoft does not list the Linux release for MANA. A kernel update does not change the release.
+- The machine runs a UEK kernel that Microsoft does not list, such as UEK R7, and the UEK R8 repository is not enabled.
+- The product has no rule for the kernel, or an update cannot reach the minimum version.
+- After **Update the kernel**, the repositories of the machine have no newer kernel.
+
+The panel says which. Upgrade the release, install a kernel with a MANA driver or UEK R8, choose AMD v5 for an AMD machine, or leave the machine out.
 
 For files on the temporary disk, correct the cause and try the machine again, or let an approver accept the loss. Correcting the cause loses nothing, so try that first. For accelerated networking, an approver accepts it, and the move turns it on before the resize.
 
@@ -48,7 +57,7 @@ For files on the temporary disk, correct the cause and try the machine again, or
 
 A machine whose accelerated networking adapter did not arrive also ends here. The stop says **The accelerated networking adapter did not become ready in 15 minutes**, and how many times the product checked. The machine ran on the synthetic network interface for all of that time. The rollback returned the machine to its original size, where it ran before. Try the machine again. A machine whose adapter was present, but whose packet counters showed no traffic for 15 minutes, ends here too. The stop says **The accelerated networking adapter is present, but its packet counters showed no traffic in 15 minutes**. Inside the machine, look at the state of the adapter and at its packet counters. Then try the machine again.
 
-A failed kernel update on a Linux machine ends here too, with the reason **The kernel update did not give the machine a MANA driver**. The machine runs on its old kernel, from the first safety copy. The panel says what failed, for example the error of the package manager, or the kernel the machine started on. Update the kernel inside the machine yourself, make sure that it starts on the new kernel, then try the machine again.
+A failed kernel update on a Linux machine ends here too, with the reason **The kernel update did not give the machine a MANA driver**. The machine runs on its old kernel, from the first safety copy. The panel says what failed, for example the error of the package manager, or the kernel the machine started on. Update the kernel inside the machine yourself, make sure that it starts on the new kernel, then try the machine again. A later step can also fail after a kernel update that worked. Then the rollback also gives the machine its old kernel again. The panel says **Then the product rolled the machine back from the first safety copy**, and it names the kernel of that copy.
 
 ## Try the machine again
 

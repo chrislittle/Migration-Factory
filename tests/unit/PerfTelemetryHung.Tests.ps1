@@ -44,7 +44,17 @@ BeforeAll {
     }
     # A job that never ends, as a request that gets no answer. Thread.Sleep in
     # short steps, so a stop ends it between two of them.
-    function Global:New-HungJob { Start-ThreadJob -ScriptBlock { while ($true) { [System.Threading.Thread]::Sleep(20) } } }
+    # PERF-TELEMETRY-HUNG-TEST-FLAKE-1: Start-ThreadJob gives every job back as
+    # NotStarted, and a job that is stopped before it starts ends Failed, not
+    # Stopped (measured 2026-12-06). On a busy runner the job had not started
+    # within the 300 ms limit, and main's CI failed on that once. So the
+    # stand-in gives the job back only when it runs.
+    function Global:New-HungJob {
+        $j = Start-ThreadJob -ScriptBlock { while ($true) { [System.Threading.Thread]::Sleep(20) } }
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($j.State -eq 'NotStarted' -and $clock.ElapsedMilliseconds -lt 30000) { Start-Sleep -Milliseconds 10 }
+        $j
+    }
     $script:sub = 'aaaa0a0a-bb1b-cc2c-dd3d-eeeeee4e4e4e'
     # The values the module loads with, before any test changes them.
     $script:armLimitAtLoad = InModuleScope VmMigrationFactory { $script:VmfArmAnswerLimitMs }
@@ -107,6 +117,14 @@ Describe 'PERF-TELEMETRY-HUNG-1: an ARM request has a time limit' {
         $global:VmfHungLines[0] | Should -Not -Match 'aaaa0a0a'
         $global:VmfHungJobs[0].State | Should -Be 'Stopped'
         @(Get-Job -Id $global:VmfHungJobs[0].Id -ErrorAction SilentlyContinue).Count | Should -Be 0 -Because 'the stopped job is removed'
+    }
+
+    It 'the hung-job stand-in gives back a job that has started' {
+        # PERF-TELEMETRY-HUNG-TEST-FLAKE-1: Start-ThreadJob gives back NotStarted
+        # every time, so this fails at once without the wait in New-HungJob.
+        $j = New-HungJob
+        $global:VmfHungJobs.Add($j)
+        $j.State | Should -Not -Be 'NotStarted'
     }
 
     It 'the error is a timeout to the retry rule, and names no subscription or resource' {

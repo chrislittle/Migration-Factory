@@ -160,6 +160,12 @@
       "readUtc": "2026-10-09"
     },
     {
+      "url": "https://learn.microsoft.com/azure/virtual-network/accelerated-networking-mana-overview",
+      "section": "compatibility",
+      "says": "MELLANOX-DRIVER-READ-1: MANA maintains feature parity with previous Azure networking features. VMs run on hardware with both Mellanox and MANA NICs, so existing mlx4 and mlx5 support still needs to be present. The size pages say which target series can give the Mellanox adapter: the network row of the Intel v5 pages (Dv5, Dsv5, Ddv5, Ddsv5, Dlsv5, Dldsv5, Ev5, Esv5, Edv5, Edsv5) and of the Bsv2 page says Interfaces NetVSC, ConnectX and MANA; the AMD v5 pages (Dasv5, Dadsv5, Easv5, Eadsv5) and the AMD v6 pages (Dasv6, Dadsv6, Dalsv6, Daldsv6, Easv6, Eadsv6) say NetVSC and ConnectX; the Intel v6 pages and every v7 page say NetVSC and MANA, with no ConnectX. That is mellanoxProcessors: v5 Intel and AMD, v6 AMD, v7 none, Bsv2 Intel. The accelerated networking overview (configure drivers to be unmanaged) names the Linux drivers of the NVIDIA/Mellanox adapters: mlx4_core and mlx5_core. Its device and driver support section lists ConnectX-3, ConnectX-4 Lx and ConnectX-5.",
+      "readUtc": "2026-12-09"
+    },
+    {
       "url": "https://learn.microsoft.com/azure/virtual-machines/sizes/memory-optimized/esv5-series",
       "section": "sizes-in-series",
       "says": "SIZE-LISTING-V5-1: the Esv5 sizes are E2s_v5 to E96s_v5 and the isolated E104is_v5. No 80-vCPU size.",
@@ -432,7 +438,8 @@
           "controller": "SCSI",
           "hyperVGenerations": ["V1", "V2"],
           "acceleratedNetworkingRequired": [],
-          "manaProcessors": ["Intel"]
+          "manaProcessors": ["Intel"],
+          "mellanoxProcessors": ["Intel"]
         },
         "temporaryDisk": false,
         "source": "bsv2-series",
@@ -762,6 +769,10 @@
       "manaProcessors": [
         "Intel"
       ],
+      "mellanoxProcessors": [
+        "Intel",
+        "AMD"
+      ],
       "note": "MANA reaches Intel v5 hosts from 2026-05-26 (the MANA overview). An AMD v5 size never gives MANA. A machine whose operating system has no MANA driver gets its network through the virtual switch."
     },
     "v6": {
@@ -790,6 +801,9 @@
       "manaProcessors": [
         "Intel",
         "AMD"
+      ],
+      "mellanoxProcessors": [
+        "AMD"
       ]
     },
     "v7": {
@@ -801,7 +815,8 @@
       "manaProcessors": [
         "Intel",
         "AMD"
-      ]
+      ],
+      "mellanoxProcessors": []
     }
   },
   "lifecycle": {

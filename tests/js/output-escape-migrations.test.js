@@ -39,7 +39,7 @@ globalThis.stopReasons = new Map([['permissionsMissing', { code: 'permissionsMis
 globalThis.retryLines = {};
 
 // The page's own small helpers.
-const page = liftAll('migrations.html', ['openDrill', 'capacityLine', 'agoSpan', 'drillKey', 'machineTimeline', 'attemptStop', 'currentStop',
+const page = liftAll('migrations.html', ['openDrill', 'capacityLine', 'kernelUpdateLine', 'agoSpan', 'drillKey', 'machineTimeline', 'attemptStop', 'currentStop',
   'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'retryEntryState', 'retryHeld', 'decisionWaiting', 'putBackControls', 'finishOffered', 'machinePill',
   'shownState', 'restoredPill', 'statePill', 'checkpointLine', 'restoredNoteHtml', 'restoreEarlierDisks', 'recordedMachineDiskIds', 'madeDiskRows', 'madeDisksHtml', 'recordDiskIdsInUse', 'rollbackOriginalDisks', 'rollbackOriginalsHtml', 'diskDeleteHtml', 'machineStatusOf', 'statusWord', 'statusPill', 'timelineDuration', 'activityLines', 'timelineLine', 'restoreEndAfter', 'restoreEndCard', 'guestRunPill', 'stepText',
   'renderEvents', 'feedFailNote', 'foldedCallLines', 'rollbackFollows', 'stepRetried', 'retriedText', 'retryFacts', 'askResolve', 'awaitsServiceCheck', 'awaitsSince', 'serviceHoldLine', 'retryHoldOf', 'waitingHold', 'holdWords']);
@@ -72,6 +72,8 @@ globalThis.isPutBack = (d) => VmfHelp.machineOutcome(d) === 'putBack';
 globalThis.VmfHelp.machineStatus = require('./_status').statusRule();
 // RESTORE-EARLIER-DELETE-1: Delete these disks asks help.js whether a job works on the machine.
 globalThis.VmfHelp.machineAtWork = liftAll('help.js', ['machineHold', 'machineAtWork']).machineAtWork;
+// KERNEL-UPDATE-EDGES-1: the panel says what happened to the kernel update.
+Object.assign(globalThis.VmfHelp, require('./_kernel-update').kernelUpdateHelp());
 globalThis.UX_RAN = liftConst('migrations.html', 'UX_RAN');
 // MADE-DISK-DELETE-1: the slide-out delete of disks on the panel, closed.
 globalThis.DISK_DELETE = liftConst('migrations.html', 'DISK_DELETE');

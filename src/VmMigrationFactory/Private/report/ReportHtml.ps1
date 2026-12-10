@@ -285,6 +285,14 @@ function ConvertTo-VmfReportHtml {
             $s = & $spanOf $m
             $when = if ($s) { if ($s[0] -eq $s[1]) { & $hm $s[0] } else { "$(& $hm $s[0])&ndash;$(& $hm $s[1])" } } else { '&mdash;' }
             $null = $sb.AppendLine("<tr><td><div class=`"nm`">$(& $enc $m.name)</div><div class=`"os`">$(& $enc $os)</div></td><td class=`"mono`">$size</td><td>$(& $enc $method)</td><td>$when</td><td>$(& $pill $out)</td></tr>")
+            # KERNEL-UPDATE-EDGES-1: what happened to the kernel update, so a
+            # machine that went back to its first safety copy does not read as
+            # if its update stands.
+            $ku = if ($m.PSObject.Properties['kernelUpdate']) { $m.kernelUpdate } else { $null }
+            if ($ku -and [string]$ku.outcome) {
+                $kuWords = Get-VmfKernelUpdateWords -Outcome ([string]$ku.outcome) -KernelBefore ([string]$ku.kernelBefore) -KernelAfter ([string]$ku.kernelAfter)
+                $null = $sb.AppendLine("<tr class=`"evrow`"><td colspan=`"5`"><div class=`"os`">$(& $enc $kuWords)</div></td></tr>")
+            }
             $ev = if ($m.PSObject.Properties['evidence']) { $m.evidence } else { $null }
             $rows = @(if ($ev) { @($ev.rows) | Where-Object { $_ } })
             if ($rows.Count) {

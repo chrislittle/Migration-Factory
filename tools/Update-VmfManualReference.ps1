@@ -124,7 +124,7 @@ Some facts are written on the machine's record and left for the planning step, b
 
 ## Workload types
 
-Microsoft sorts workloads into patterns for the move to v6 and v7. The pattern tells you how a machine moves. The assessment gives each machine one of these types, in this order, and shows the Azure field and the value that decided it.
+Microsoft sorts workloads into patterns for the move to v6 and v7. The pattern tells you how a machine moves. The assessment gives each machine one of these types, in this order, and shows the Azure field and the value that decided it. A type that matches a pattern has the name of that pattern, from [Microsoft: workload modernization categories](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/lifecycle/sizes-v6-v7-modernization-discover).
 
 | Workload type | How it moves |
 |---|---|
@@ -138,7 +138,7 @@ foreach ($entry in $reasons.workloadTypes.PSObject.Properties) {
 }
 $null = $sb.Append(@"
 
-A value of **not read** in the facts means that the scan could not read that fact. Then the type is **Type not checked**, never **Standalone machine**.
+A value of **not read** in the facts means that the scan could not read that fact. Then the type is **Type not checked**, never **Customer-managed application and infrastructure VMs**.
 
 ## What no fact in Azure shows
 
@@ -805,6 +805,8 @@ A move to v6 or v7 attaches the disks over NVMe. A move to v5, or to $($burstRow
 ## Linux kernel for MANA
 
 Azure does not update the network drivers inside a machine. A Linux machine needs a kernel with the MANA driver to use accelerated networking on a size that gives MANA. The product checks the kernel before the move. These are the minimum kernels Microsoft lists. A release that Microsoft does not list for MANA, such as Ubuntu 20.04, gets no v6, v7, Bsv2 or Intel v5 size. An AMD machine on it gets AMD v5. For a distribution that is not in this table, the kernel must be $fallbackKernel or later. A distribution must also be on the list of Linux images.
+
+The Intel v5, AMD v5, AMD v6 and Bsv2 sizes can also give the Mellanox adapter. On these sizes, the kernel must also have the mlx4_core or mlx5_core driver. Preparing reads it before the move.
 
 | Distribution | Version | Minimum kernel |
 |---|---|---|

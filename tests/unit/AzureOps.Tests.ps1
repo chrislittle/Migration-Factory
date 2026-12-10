@@ -17,6 +17,15 @@ BeforeAll {
     function Global:Invoke-AzRestMethod { param($Method, $Path, $Payload) throw 'stub' }
     function Global:Remove-AzCapacityReservation { param($ResourceGroupName, $ReservationGroupName, $Name) throw 'stub' }
     function Global:Remove-AzCapacityReservationGroup { param($ResourceGroupName, $Name) throw 'stub' }
+    # KERNEL-UPDATE-EDGES-1: Run Command takes -AsJob, as the real cmdlet does.
+    # A stand-in only where there is no Az.Compute cmdlet (CI) or an earlier
+    # file left a stand-in without -AsJob; that one is put back after.
+    $script:runCommandBefore = Get-Command Invoke-AzVMRunCommand -ErrorAction SilentlyContinue
+    $script:addedRunCommandStub = -not $script:runCommandBefore -or
+        ($script:runCommandBefore.CommandType -eq 'Function' -and -not $script:runCommandBefore.Parameters.ContainsKey('AsJob'))
+    if ($script:addedRunCommandStub) {
+        function Global:Invoke-AzVMRunCommand { param($ResourceGroupName, $VMName, $CommandId, $ScriptString, $Parameter, [switch]$AsJob) throw 'stub' }
+    }
     # TEST-AZURE-GUARD-1: the guard comes AFTER the stand-ins above, so its mocks and this file's own take the same shape.
     Block-VmfAzureCalls -TestFile $PSCommandPath
     # ODCR-SUB-1: capacity calls pin themselves to a subscription context.
@@ -29,6 +38,12 @@ AfterAll {
         'function:\Get-AzCapacityReservation', 'function:\Remove-AzCapacityReservation',
         'function:\Remove-AzCapacityReservationGroup', 'function:\Update-AzVM',
         'function:\Invoke-AzRestMethod' -ErrorAction SilentlyContinue
+    if ($script:addedRunCommandStub) {
+        Remove-Item -Path 'function:\Invoke-AzVMRunCommand' -ErrorAction SilentlyContinue
+        if ($script:runCommandBefore -and $script:runCommandBefore.CommandType -eq 'Function') {
+            Set-Item -Path 'function:\global:Invoke-AzVMRunCommand' -Value $script:runCommandBefore.ScriptBlock
+        }
+    }
 }
 
 Describe 'azureops Az-cmdlet parameter contract' {
@@ -610,5 +625,382 @@ Describe 'ConvertTo-VmfTagTable (P1-6 regression)' {
             (ConvertTo-VmfTagTable -Tags @{ a = 'b' })['a'] | Should -Be 'b'
             (ConvertTo-VmfTagTable -Tags $null).Count | Should -Be 0
         }
+    }
+}
+
+# KERNEL-UPDATE-EDGES-1, edge 2: a Run Command is ONE Azure call, and the
+# kernel update script can run for as long as Run Command allows: Microsoft's
+# Run Command page, Restrictions: "The maximum time a script can run is 90
+# minutes." The wave watchdog takes a machine whose lease heartbeat is older
+# than 900 seconds (Start-VmfWave -LeaseTimeoutSeconds), so a long script
+# with no heartbeat gave the machine to a second worker while the first still
+# waited - and the page also says "You can run one script at a time." The
+# call now runs as Az's own background job, and the heartbeat ticks while it
+# waits, as it does in every other long wait (EVAL-H1).
+Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs' {
+    BeforeAll {
+        # A job that ends after $Ms with a Run Command answer, or throws.
+        function Global:New-RcJob([int]$Ms, [string]$Message = '{"result":"PASS"}', [string]$Throw) {
+            $j = Start-ThreadJob -ArgumentList $Ms, $Message, $Throw -ScriptBlock {
+                param($ms, $msg, $err)
+                # Short steps, so a stop ends it between two of them.
+                $until = [datetime]::UtcNow.AddMilliseconds($ms)
+                while ([datetime]::UtcNow -lt $until) { [System.Threading.Thread]::Sleep(20) }
+                if ($err) { throw $err }
+                [pscustomobject]@{ Value = @([pscustomobject]@{ Message = $msg }) }
+            }
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            while ($j.State -eq 'NotStarted' -and $clock.ElapsedMilliseconds -lt 30000) { [System.Threading.Thread]::Sleep(10) }
+            $global:RcJobs.Add($j)
+            $j
+        }
+        $script:rcLimitAtLoad = InModuleScope VmMigrationFactory { $script:VmfRunCommandAnswerLimitMs }
+        $script:rcPollAtLoad = InModuleScope VmMigrationFactory { $script:VmfRunCommandPollMs }
+    }
+    AfterAll { Remove-Item 'function:\New-RcJob' -ErrorAction SilentlyContinue }
+    BeforeEach {
+        $global:RcJobs = [System.Collections.Generic.List[object]]::new()
+        InModuleScope VmMigrationFactory { $script:VmfRunCommandPollMs = 40; $script:VmfRunCommandAnswerLimitMs = 20000; $script:rcBeats = 0 }
+    }
+    AfterEach {
+        InModuleScope VmMigrationFactory {
+            $script:VmfRunCommandPollMs = 15000; $script:VmfRunCommandAnswerLimitMs = 5700000; $script:VmfOpHeartbeat = $null
+        }
+        foreach ($j in $global:RcJobs) { Remove-Job -Job $j -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'the wait outlasts the 90 minutes of Run Command, and the heartbeat ticks well inside the 900-second lease' {
+        $script:rcLimitAtLoad | Should -Be 5700000 -Because '95 minutes: Azure ends the script after 90'
+        $script:rcPollAtLoad | Should -Be 15000
+        $lease = InModuleScope VmMigrationFactory { $script:VmfMachineLeaseTimeoutSeconds }
+        ($script:rcPollAtLoad / 1000) | Should -BeLessThan ($lease / 10)
+    }
+
+    It 'sends the call as a job and renews the lease while the script runs, then gives the answer' {
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 600 -Message '{"result":"FIXED"}' }
+        InModuleScope VmMigrationFactory {
+            $script:VmfOpHeartbeat = { $script:rcBeats++ }
+            $out = Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo'
+            $out | Should -Be '{"result":"FIXED"}'
+            $script:rcBeats | Should -BeGreaterOrEqual 3 -Because 'a 600 ms script with a 40 ms poll ticks many times'
+        }
+        Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter { $AsJob }
+        @(Get-Job -Id $global:RcJobs[0].Id -ErrorAction SilentlyContinue).Count | Should -Be 0 -Because 'the job is removed'
+    }
+
+    It 'a lost lease while the script runs stops the wait at once, and the job is removed' {
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 20000 }
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        InModuleScope VmMigrationFactory {
+            $script:VmfOpHeartbeat = { throw "Lease for 'vm-a' is held by 'worker-2', not 'worker-1' - abandon this VM." }
+            { Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' } |
+                Should -Throw '*abandon this VM*'
+        }
+        $clock.ElapsedMilliseconds | Should -BeLessThan 10000
+        @(Get-Job -Id $global:RcJobs[0].Id -ErrorAction SilentlyContinue).Count | Should -Be 0
+    }
+
+    It 'a script with no answer at the limit is stopped, and the error is not read as temporary (no second run)' {
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 20000 }
+        Mock -ModuleName VmMigrationFactory Stop-Job { Microsoft.PowerShell.Core\Stop-Job -Job $Job }
+        InModuleScope VmMigrationFactory {
+            $script:VmfRunCommandAnswerLimitMs = 300
+            $err = $null
+            try { Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' } catch { $err = $_ }
+            $err | Should -Not -BeNullOrEmpty
+            $err.Exception.Message | Should -Match "Run Command on 'vm-a' gave no answer"
+            (Get-VmfTransientVerdict -ErrorInfo (Resolve-VmfOperationError -ErrorRecord $err)).Transient | Should -BeFalse
+        }
+        Should -Invoke -ModuleName VmMigrationFactory Stop-Job -Times 1 -Exactly
+        @(Get-Job -Id $global:RcJobs[0].Id -ErrorAction SilentlyContinue).Count | Should -Be 0
+    }
+
+    It 'an error of the call reaches the caller as it was' {
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 50 -Throw 'Conflict: Run command extension execution is in progress.' }
+        InModuleScope VmMigrationFactory {
+            { Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' } |
+                Should -Throw '*Run command extension execution is in progress*'
+        }
+    }
+
+    # KERNEL-UPDATE-EDGES-1 review: the heartbeat runs INSIDE the operation of
+    # Invoke-VmfAzOperation. A store error from it (a 503) was read as an Azure
+    # fault, and Run Command was sent AGAIN while the first script still ran in
+    # the machine; a lost lease was retried too. These go through the runner
+    # the engine uses, not Invoke-VmfRunCommand alone.
+    Context 'through Invoke-VmfGuestScriptOnVm and Invoke-VmfAzOperation' {
+        BeforeEach {
+            $script:grp = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-rcl-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+            $script:gvm = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm-a'
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                Initialize-VmfRun -RunPath $rp -RunId 'rcl' | Out-Null
+                New-VmfStateDoc -RunPath $rp -RunId 'rcl' -VmId $id | Out-Null
+            }
+            Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand {
+                New-RcJob -Ms 400 -Message '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'
+            }
+        }
+        AfterEach { if ($script:grp -and (Test-Path $script:grp)) { [System.IO.Directory]::Delete($script:grp, $true) } }
+
+        It 'a store error from the heartbeat does not end the wait, and Run Command is sent once' {
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                # The first renewal in the wait meets a store that does not answer.
+                $script:VmfOpHeartbeat = {
+                    $script:rcBeats++
+                    if ($script:rcBeats -eq 2) { throw 'Response status code does not indicate success: 503 (Service Unavailable). The operation timed out.' }
+                }
+                $doc = Invoke-VmfGuestScriptOnVm -ScriptName 'mana-check.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
+                $doc.result | Should -Be 'READY'
+                $script:rcBeats | Should -BeGreaterOrEqual 3 -Because 'the wait went on renewing after the store error'
+            }
+            Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly
+        }
+
+        It 'a lost lease while a changing script runs: no second Run Command and no neutral script' {
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                $script:VmfOpHeartbeat = {
+                    $script:rcBeats++
+                    # The retry reads the whole error, inner errors too, and a
+                    # lost lease found after a store fault can carry the
+                    # fault's 503: the lost lease must win over it. It throws once:
+                    # the wrapper must not count on the next renewal to stop a retry.
+                    if ($script:rcBeats -eq 2) {
+                        throw [System.Exception]::new("Lease for 'vm-a' is held by 'worker-2', not 'worker-1' - abandon this VM.",
+                            [System.Net.Http.HttpRequestException]::new('Status: 503 (Service Unavailable)'))
+                    }
+                }
+                { Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp } |
+                    Should -Throw '*abandon this VM*'
+            }
+            Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly
+        }
+    }
+    # RUNCOMMAND-PROGRESS-LINE-1: a kernel update ran 26 min 47 s in the lab,
+    # and the machine row and the activity said "Preparing 25m ago" and nothing
+    # else, which reads as a machine that is stuck. Run Command gives its
+    # output only at the end, so the line says only what the product knows:
+    # which script it sent and how long ago. One line every 5 minutes, the
+    # first at 5. The clock is Get-VmfRunCommandElapsedMs, mocked here: each
+    # read is one minute later, up to a cap.
+    Context 'a line in the activity every 5 minutes while the script runs' {
+        BeforeEach {
+            # One count of minutes for each stopwatch: each wait has its own
+            # clock. $global:RcTick is the most reads of any one clock.
+            $global:RcTick = 0
+            $global:RcTicks = @{}
+            $global:RcClockCap = 630000
+            # The limit at its real value: the mocked clock counts minutes.
+            InModuleScope VmMigrationFactory { $script:VmfRunCommandAnswerLimitMs = 5700000 }
+            Mock -ModuleName VmMigrationFactory Get-VmfRunCommandElapsedMs {
+                $k = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($Clock)
+                $global:RcTicks[$k] = 1 + [int]$global:RcTicks[$k]
+                $global:RcTick = [math]::Max($global:RcTick, $global:RcTicks[$k])
+                [math]::Min($global:RcTicks[$k] * 60000, $global:RcClockCap)
+            }
+            $script:grp = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-rcp-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+            $script:gvm = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm-a'
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                Initialize-VmfRun -RunPath $rp -RunId 'rcp' | Out-Null
+                New-VmfStateDoc -RunPath $rp -RunId 'rcp' -VmId $id | Out-Null
+            }
+            # The neutral script after a changing script (RUNCMD-REPLAY-1)
+            # answers at once, so its wait writes no line.
+            Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand {
+                $ms = if ($ScriptString -match 'neutral-mark') { 0 } else { 2500 }
+                New-RcJob -Ms $ms -Message '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'
+            }
+            function Global:Get-RcWaitLines([string]$RunPath) {
+                @(InModuleScope VmMigrationFactory -Parameters @{ rp = $RunPath } { param($rp) Read-VmfEvents -RunPath $rp -Step 'guestWait' })
+            }
+        }
+        AfterEach {
+            if ($script:grp -and (Test-Path $script:grp)) { [System.IO.Directory]::Delete($script:grp, $true) }
+            Remove-Item 'function:\Get-RcWaitLines' -ErrorAction SilentlyContinue
+        }
+
+        It 'the line comes every 5 minutes: 300000 ms' {
+            InModuleScope VmMigrationFactory { $script:VmfRunCommandProgressMs } | Should -Be 300000
+        }
+
+        It 'a kernel update past 10 minutes gives exactly 2 lines, at 5 and 10 minutes, that name the kernel update' {
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                $doc = Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
+                $doc.result | Should -Be 'READY'
+            }
+            $lines = Get-RcWaitLines $script:grp
+            $lines.Count | Should -Be 2
+            $lines[0].detail | Should -BeExactly 'The product sent the kernel update to the machine 5 minutes ago. It waits for the result from Run Command.'
+            $lines[1].detail | Should -BeExactly 'The product sent the kernel update to the machine 10 minutes ago. It waits for the result from Run Command.'
+            foreach ($l in $lines) {
+                $l.outcome | Should -Be 'info'
+                $l.vmId | Should -Be $script:gvm
+            }
+            $global:RcTick | Should -BeGreaterThan 11 -Because 'the clock went past 10.5 minutes and stayed there, so no third line came'
+            Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter { $ScriptString -match 'kernel' -and $ScriptString -notmatch 'neutral-mark' }
+        }
+
+        # Review: a poll that comes late (the clock jumps from 4 to 16 minutes)
+        # writes one line with the real minutes, and the next line is at the
+        # next 5-minute mark after it (20), not one line for each mark missed.
+        It 'a clock that jumps from 4 to 16 minutes gives one line at 16, and the next at 20' {
+            Mock -ModuleName VmMigrationFactory Get-VmfRunCommandElapsedMs {
+                $k = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($Clock)
+                $global:RcTicks[$k] = 1 + [int]$global:RcTicks[$k]
+                $global:RcTick = [math]::Max($global:RcTick, $global:RcTicks[$k])
+                $n = $global:RcTicks[$k]
+                if ($n -le 2) { 240000 } elseif ($n -le 6) { 960000 } else { 1200000 }
+            }
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                $null = Invoke-VmfGuestScriptOnVm -ScriptName 'mana-check.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
+            }
+            $lines = Get-RcWaitLines $script:grp
+            $global:RcTick | Should -BeGreaterThan 8 -Because 'the wait read the clock past the jump to 20 minutes'
+            @($lines | ForEach-Object { $_.detail }) | Should -Be @(
+                'The product sent a script to the machine 16 minutes ago. It waits for the result from Run Command.',
+                'The product sent a script to the machine 20 minutes ago. It waits for the result from Run Command.')
+        }
+
+        It 'each script with an operator name gets its own words' {
+            InModuleScope VmMigrationFactory {
+                $named = @{
+                    'kernel-update.sh'  = 'the kernel update'
+                    'Set-NvmeReady.ps1' = 'the NVMe preparation of the operating system'
+                    'nvme-fix.sh'       = 'the NVMe preparation of the operating system'
+                }
+                @($script:VmfGuestScriptPurpose.Keys).Count | Should -Be $named.Count
+                foreach ($s in $named.Keys) {
+                    (Get-VmfGuestWaitLine -ScriptName $s -Kind elapsed -Value 5).Detail |
+                        Should -BeExactly "The product sent $($named[$s]) to the machine 5 minutes ago. It waits for the result from Run Command." -Because $s
+                    (Get-VmfGuestWaitLine -ScriptName $s -Kind renewFailed -Value 'x').Detail |
+                        Should -BeExactly "The product could not renew the hold of the worker on this machine. It tries again while it waits for the result of $($named[$s]). The run store said: x" -Because $s
+                }
+                # Each name is a script the manifest lists, so a renamed script cannot lose its words.
+                foreach ($s in $named.Keys) { (Get-VmfGuestScript -Name $s).Name | Should -Be $s }
+            }
+        }
+
+        It 'a script with no operator name gets the fixed sentence' {
+            $global:RcClockCap = 330000
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                $null = Invoke-VmfGuestScriptOnVm -ScriptName 'mana-check.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
+            }
+            $lines = Get-RcWaitLines $script:grp
+            $lines.Count | Should -Be 1
+            $lines[0].detail | Should -BeExactly 'The product sent a script to the machine 5 minutes ago. It waits for the result from Run Command.'
+        }
+
+        It 'no line before 5 minutes' {
+            $global:RcClockCap = 299999
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                $null = Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
+            }
+            (Get-RcWaitLines $script:grp).Count | Should -Be 0
+            $global:RcTick | Should -BeGreaterThan 5 -Because 'the wait read the clock several times'
+        }
+
+        It 'the clock that writes the lines is the clock of the 95-minute limit' {
+            $global:RcClockCap = 5700000
+            Mock -ModuleName VmMigrationFactory Get-VmfRunCommandElapsedMs { 5700000 }
+            Mock -ModuleName VmMigrationFactory Stop-Job { Microsoft.PowerShell.Core\Stop-Job -Job $Job }
+            InModuleScope VmMigrationFactory {
+                { Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' } |
+                    Should -Throw "*Run Command on 'vm-a' gave no answer*"
+            }
+        }
+
+        # KERNEL-UPDATE-EDGES-1 review note: a renewal error that is not a lost
+        # lease did not end the wait, and was written nowhere. Now one line
+        # says so when a streak of failures starts, and one when the renewal
+        # works again - never one for each 15-second poll.
+        It 'a renewal that fails gives one line for each streak of failures, and one line when it works again' {
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                $script:VmfOpHeartbeat = {
+                    $script:rcBeats++
+                    if ($script:rcBeats -in 2, 3, 4, 7) { throw 'Response status code does not indicate success: 503 (Service Unavailable).' }
+                }
+                $doc = Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
+                $doc.result | Should -Be 'READY'
+                $script:rcBeats | Should -BeGreaterThan 8
+            }
+            $all = Get-RcWaitLines $script:grp
+            $failed = @($all | Where-Object { $_.outcome -eq 'warn' })
+            $back = @($all | Where-Object { $_.outcome -eq 'info' -and $_.detail -match 'renewed' })
+            $failed.Count | Should -Be 2 -Because 'two streaks: polls 2 to 4, and poll 7'
+            $failed[0].detail | Should -BeExactly ('The product could not renew the hold of the worker on this machine. ' +
+                'It tries again while it waits for the result of the kernel update. The run store said: Response status code does not indicate success: 503 (Service Unavailable).')
+            $back.Count | Should -Be 2
+            $back[0].detail | Should -BeExactly 'The product renewed the hold of the worker on this machine again, after 3 renewals that failed.'
+            $back[1].detail | Should -BeExactly 'The product renewed the hold of the worker on this machine again, after 1 renewal that failed.'
+            Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter { $ScriptString -match 'kernel' -and $ScriptString -notmatch 'neutral-mark' }
+        }
+
+        It 'a lost lease still ends the wait at once, with no line about a renewal' {
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                # The renewal before the call works; the first one in the wait finds the lease lost.
+                $script:VmfOpHeartbeat = {
+                    $script:rcBeats++
+                    if ($script:rcBeats -ge 2) { throw "Lease for 'vm-a' is held by 'worker-2', not 'worker-1' - abandon this VM." }
+                }
+                { Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp } |
+                    Should -Throw '*abandon this VM*'
+            }
+            @(Get-RcWaitLines $script:grp | Where-Object { $_.outcome -eq 'warn' }).Count | Should -Be 0
+            Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly
+        }
+
+        It 'an error of the caller''s line does not end the wait, and a lost lease from it does' {
+            InModuleScope VmMigrationFactory {
+                $script:rcCalls = 0
+                $out = Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' `
+                    -OnWait { param($Kind, $Value) $script:rcCalls++; throw 'Response status code does not indicate success: 503 (Service Unavailable).' }
+                $out | Should -Match '"READY"'
+                $script:rcCalls | Should -Be 2 -Because 'the lines at 5 and 10 minutes were both asked for'
+                # Review: output of the caller never becomes the answer.
+                $out = Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' `
+                    -OnWait { param($Kind, $Value) 'output of the caller' }
+                $out | Should -BeExactly '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'                # The wait itself gives one object, the answer: Invoke-VmfRunCommand
+                # above reads .Value through member enumeration, which hides an
+                # extra object.
+                $got = @(Wait-VmfRunCommandAnswer -Answer (New-RcJob -Ms 2500 -Message 'the answer') -Name 'vm-a' `
+                    -OnWait { param($Kind, $Value) 'output of the caller' })
+                $got.Count | Should -Be 1
+                $got[0].Value[0].Message | Should -BeExactly 'the answer'
+
+                { Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' `
+                    -OnWait { param($Kind, $Value) throw "Lease for 'vm-a' is held by 'worker-2', not 'worker-1' - abandon this VM." } } |
+                    Should -Throw '*abandon this VM*'
+            }
+            Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 3 -Exactly
+        }
+
+        It 'a line that cannot be written does not end the wait, and Run Command is sent once' {
+            Mock -ModuleName VmMigrationFactory Write-VmfEvent { throw 'Response status code does not indicate success: 503 (Service Unavailable).' } -ParameterFilter { $Step -eq 'guestWait' }
+            InModuleScope VmMigrationFactory -Parameters @{ rp = $script:grp; id = $script:gvm } {
+                param($rp, $id)
+                $doc = Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp -WarningAction SilentlyContinue
+                $doc.result | Should -Be 'READY'
+            }
+            Should -Invoke -ModuleName VmMigrationFactory Write-VmfEvent -Times 2 -Exactly -ParameterFilter { $Step -eq 'guestWait' }
+            Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter { $ScriptString -match 'kernel' -and $ScriptString -notmatch 'neutral-mark' }
+        }
+    }
+
+    It 'a command with no -AsJob is called as it is' {
+        Mock -ModuleName VmMigrationFactory Test-VmfCommandCanRunAsJob { $false }
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { [pscustomobject]@{ Value = @([pscustomobject]@{ Message = 'direct' }) } }
+        InModuleScope VmMigrationFactory {
+            Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' | Should -Be 'direct'
+        }
+        Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter { -not $AsJob }
     }
 }

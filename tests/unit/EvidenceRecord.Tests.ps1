@@ -242,13 +242,14 @@ Describe 'VERIFY-FP-1 part 3: the migration record carries the evidence' {
         (@($rows | Where-Object key -eq 'guest.bootBus'))[0].result | Should -Be 'notRead'
     }
 
-    # REPORT-AUTO-1 made it version 3; the evidence rows are unchanged.
+    # REPORT-AUTO-1 made it version 3; the evidence rows are unchanged. KERNEL-UPDATE-EDGES-1
+    # made it version 6 (machines[].kernelUpdate).
     It 'the record is valid against its contract, version 3' {
         Export-VmfMigrationRecord -RunPath $script:rp -GeneratedBy 'admin@example.com' | Out-Null
         $file = Join-Path $script:root 'vmf-records' 'mig-ev.json'
         $schema = Join-Path $script:repoRoot 'schemas' 'migration-record.schema.json'
         Get-Content $file -Raw | Test-Json -SchemaFile $schema | Should -BeTrue
-        (Get-Content $file -Raw | ConvertFrom-Json).schemaVersion | Should -Be 5
+        (Get-Content $file -Raw | ConvertFrom-Json).schemaVersion | Should -Be 6
     }
 }
 

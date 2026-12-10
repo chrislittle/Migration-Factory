@@ -44,7 +44,7 @@ function ConvertTo-VmfNotReadReportHtml {
             }
             # CLUSTER-DETECT-1: the hints that a machine may be a cluster node.
             'clusterHints' {
-                'Cluster hints. This report does not say whether a machine may be a cluster node, so no machine is called standalone.'
+                'Cluster hints. This report does not say whether a machine may be a cluster node, so no machine gets the type Customer-managed application and infrastructure VMs.'
             }
             # SCAN-PARTIAL-SUBS-1: which subscription, why, and how to fix it.
             'sizes' {

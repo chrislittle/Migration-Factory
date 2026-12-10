@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "runId": "estate-scan-2026-08-migration-20260923-140000",
   "project": "contoso-estate",
   "fromAssessment": "estate-scan-2026-08",
@@ -137,7 +137,8 @@
       },
       "sizeAlternates": ["Standard_D2as_v6"],
       "planNotes": [],
-      "pathCheckpoint": "A:resized"
+      "pathCheckpoint": "A:resized",
+      "kernelUpdate": null
     }
   ],
   "runActivity": [

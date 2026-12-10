@@ -143,8 +143,8 @@
     {
       "name": "mana-check.sh",
       "os": "linux",
-      "version": "1.4.0",
-      "sha256": "7c50b16c1b3d235559e989beb03153d6087775d553f2fe168b58205c5ee2840c"
+      "version": "1.5.0",
+      "sha256": "56b09c17355a994582442e5294b3f9ac140f2c213603f4ed253fc0c6b8887822"
     },
     {
       "name": "neutral-mark.sh",
@@ -155,14 +155,14 @@
     {
       "name": "nvme-check.sh",
       "os": "linux",
-      "version": "1.0.0",
-      "sha256": "7940d40ba936c7a84b4747cd32c097eac3eeec1848a5e31c2c5f041199e96226"
+      "version": "1.1.0",
+      "sha256": "6a4908ba1ab815fe099ac641ce6be06f6379dc25facdb893e4b5f46b0150680c"
     },
     {
       "name": "nvme-fix.sh",
       "os": "linux",
-      "version": "1.2.0",
-      "sha256": "63b4cd23235a35dd44bb400249d85f64cbab7ee95eb39edb2b3ab1ee2c22cab2"
+      "version": "1.3.0",
+      "sha256": "2e5be8184eae79614cac9b336f6b460717247e0c859ce3d9e2922a5a3e1c7eb7"
     },
     {
       "name": "sriov-unmanaged-check.sh",

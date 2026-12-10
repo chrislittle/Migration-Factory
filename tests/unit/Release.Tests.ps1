@@ -22,7 +22,7 @@ BeforeAll {
     $script:repoRoot  = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
     # PUBLIC-SYNC-1: this repository's workflows do not ship to the public one, and the
     # public release.yml is a different file. The Describes that read this one skip where
-    # this repository's own CI runner set-up (tools/Initialize-VmfCiRunner.ps1) is absent.
+    # this repository's own CI runners (on-demand-runners/) are absent.
     $releaseYml = Join-Path $script:repoRoot '.github' 'workflows' 'release.yml'
     $script:release   = if (Test-Path $releaseYml) { Get-Content $releaseYml -Raw } else { $null }
     $script:newRelease = Get-Content (Join-Path $script:repoRoot 'tools' 'New-VmfRelease.ps1') -Raw
@@ -30,7 +30,7 @@ BeforeAll {
     $script:manifest  = Import-PowerShellDataFile $script:manifestPath
 }
 
-Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
     BeforeAll {
         . (Join-Path $PSScriptRoot '_WorkflowCommands.ps1')
@@ -77,7 +77,7 @@ Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Te
         # take the runner CI needs.
         foreach ($wf in @(Get-ChildItem (Join-Path $script:repoRoot '.github' 'workflows') -Filter '*.yml')) {
             $code = (@(Get-VmfWorkflowSteps -Path $wf.FullName | ForEach-Object { Get-VmfCodeOnly -Language PowerShell -Text $_.Script })) -join "`n"
-            $code | Should -Not -Match 'Wait-VmfCiResult' -Because "$($wf.Name) must not wait for CI on a pool runner; release.yml checks CI through its tool, with no wait"
+            $code | Should -Not -Match 'Wait-VmfCiResult' -Because "$($wf.Name) must not wait for CI on a CI runner; release.yml checks CI through its tool, with no wait"
         }
         $tool = Get-VmfCodeOnly -Language PowerShell -Text (Get-Content (Join-Path $script:repoRoot 'tools' 'New-VmfReleaseTag.ps1') -Raw)
         $tool | Should -Match ([regex]::Escape('TimeoutMinutes = 0; PollSeconds = 0 }'))
@@ -149,10 +149,9 @@ Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Te
     It 'uses the same runner as CI, so a release costs no billed minutes' {
         # CI-RUNNER-1. A Windows GitHub-hosted runner bills at 2x against an
         # allowance that ran out once already.
-        # CI-RUNNER-LABELS-VARIABLES-1: the same form as ci.yml, so the
-        # repository variable that moves CI moves the release too; the default
-        # is the runner it always used.
-        $script:release | Should -Match ('(?m)^    runs-on: ' + [regex]::Escape('${{ fromJSON(vars.VMF_CI_WINDOWS_RUNS_ON || ''["self-hosted", "Windows", "vmf-ci"]'') }}') + '\s*$')
+        # CI-MOVE-TO-ON-DEMAND-1: the labels of CI's Windows jobs, the
+        # on-demand CI runners.
+        $script:release | Should -Match ('(?m)^    runs-on: ' + [regex]::Escape('[self-hosted, Windows, vmf-ondemand]') + '\s*$')
         $script:release | Should -Not -Match 'runs-on: (ubuntu|windows|macos)-'
     }
 
@@ -171,11 +170,12 @@ Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Te
     }
 
     It 'creates the release without a tool the runner does not have' {
-        # tools/Initialize-VmfCiRunner.ps1 installs pwsh, Git, az, Node, Pester,
-        # PSScriptAnalyzer and the Az modules. NOT the gh CLI. A workflow that
-        # needs one more thing on the machine fails on the machine, at the one
-        # moment nobody is watching a release.
-        $runnerInit = Get-Content (Join-Path $script:repoRoot 'tools' 'Initialize-VmfCiRunner.ps1') -Raw
+        # The Windows image of the on-demand CI runners
+        # (on-demand-runners/scripts/image/Install-WindowsTools.ps1) installs
+        # pwsh, Git, az, Node, Pester, PSScriptAnalyzer and the Az modules. NOT
+        # the gh CLI. A workflow that needs one more thing on the machine fails
+        # on the machine, at the one moment nobody is watching a release.
+        $runnerInit = Get-Content (Join-Path $script:repoRoot 'on-demand-runners' 'scripts' 'image' 'Install-WindowsTools.ps1') -Raw
         $runnerInit | Should -Not -Match '(?m)gh\.exe|GitHub CLI'
         $script:release | Should -Not -Match '(?m)^\s+run: gh |gh release '
         $script:release | Should -Match 'tools/Publish-VmfRelease\.ps1'
@@ -189,7 +189,7 @@ Describe 'DIST-1a: the release workflow refuses a tag that lies' -Skip:(-not (Te
     }
 }
 
-Describe 'DIST-1a: the button releases without anybody running a script' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+Describe 'DIST-1a: the button releases without anybody running a script' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
     BeforeAll {
         . (Join-Path $PSScriptRoot '_WorkflowCommands.ps1')
@@ -244,7 +244,7 @@ Describe 'DIST-1a: the button releases without anybody running a script' -Skip:(
     }
 }
 
-Describe 'RELEASE-FLOW-RESTORE-1: a merge to main starts CI only, and Public release follows Release only' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+Describe 'RELEASE-FLOW-RESTORE-1: a merge to main starts CI only, and Public release follows Release only' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
     BeforeAll {
         $script:wfDir = Join-Path $script:repoRoot '.github' 'workflows'
@@ -287,7 +287,7 @@ Describe 'RELEASE-FLOW-RESTORE-1: a merge to main starts CI only, and Public rel
         [IO.File]::ReadAllText((Join-Path $script:wfDir 'release.yml')) | Should -Match '(?m)^name: Release\s*$' -Because 'workflow_run names the workflow, not the file'
     }
 }
-Describe 'DIST-1a: git can read a directory an earlier service account created' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+Describe 'DIST-1a: git can read a directory an earlier service account created' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
     # FOUND BY THE FIRST PRESS OF THE BUTTON, which is what the first press was
     # for. The runner's work directory is owned by NETWORK SERVICE - what the
@@ -336,7 +336,7 @@ Describe 'DIST-1a: git can read a directory an earlier service account created' 
 # by `azd up`. WorkflowsUnused.Tests.ps1 holds that the release starts nothing.
 Describe 'DIST-1a: the version has one source' {
 
-    It 'the manifest states a version this workflow can tag' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+    It 'the manifest states a version this workflow can tag' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
         # v-prefixed tag, plain number in the manifest. If the manifest ever
         # carried the v, the workflow comparison would be wrong in a way that
         # only shows on release day.
