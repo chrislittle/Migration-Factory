@@ -764,6 +764,26 @@
   ],
   "notWatched": [
     {
+      "url": "https://docs.oracle.com/en/operating-systems/uek/8/relnotes8.0/uek8.0-ObtainingPackagesforInstallation.html",
+      "reason": "Oracle UEK R8 packages (ORACLE-UEK7-KERNEL-STOP-1). A rule rests on it: mana.linux.uekR8 in driver-floors.json takes from it the Oracle Linux releases that have UEK R8 (9 and 10), their repositories (ol9_UEKR8, ol10_UEKR8) and the package kernel-uek, and the stop uekKernelNotListedForMana names that repository. Oracle answers the page as HTML even when asked for markdown (measured 2026-12-09), so this check cannot compare it. It is read by hand before each release, and its retrievedUtc in driver-floors.json records the date (VENDOR-PAGES-DRIFT-1)."
+    },
+    {
+      "url": "https://docs.oracle.com/en/operating-systems/oracle-linux/9/relnotes9.8/ol9-features-Installation.html",
+      "reason": "Oracle Linux 9 installation features (ORACLE-UEK7-KERNEL-STOP-1). A rule rests on it: mana.linux.uekR8 in driver-floors.json takes from it that an update does not switch a machine from UEK R7 to UEK R8, so kernel-update.sh never changes a repository and the stop uekKernelNotListedForMana asks a person to. Oracle answers the page as HTML even when asked for markdown (measured 2026-12-09), so this check cannot compare it. It is read by hand before each release, and its retrievedUtc in driver-floors.json records the date (VENDOR-PAGES-DRIFT-1)."
+    },
+    {
+      "url": "https://docs.oracle.com/en/operating-systems/uek/",
+      "reason": "The list of UEK release notes (VENDOR-PAGES-DRIFT-1). The two Oracle pages above are pinned to one release (UEK 8.0, Oracle Linux 9.8), and Oracle writes a new set for each release, so a read of them cannot see a newer one. mana.linux.uekR8.releaseIndexes in driver-floors.json names this list; a UEK release after R8 or a new UEK 8 update shows here first. Oracle answers it as HTML, so this check cannot compare it. It is read by hand before each release, and uekR8 is read again against the newest release notes it lists."
+    },
+    {
+      "url": "https://docs.oracle.com/en/operating-systems/oracle-linux/9/",
+      "reason": "The list of Oracle Linux 9 release notes (VENDOR-PAGES-DRIFT-1). mana.linux.uekR8.releaseIndexes in driver-floors.json names it; a new Oracle Linux 9 minor release, and what it says about UEK R8 and its repository, shows here first. Oracle answers it as HTML, so this check cannot compare it. It is read by hand before each release, and uekR8 is read again against the newest release notes it lists."
+    },
+    {
+      "url": "https://docs.oracle.com/en/operating-systems/oracle-linux/10/",
+      "reason": "The list of Oracle Linux 10 release notes (VENDOR-PAGES-DRIFT-1). mana.linux.uekR8.releaseIndexes in driver-floors.json names it; a new Oracle Linux 10 minor release, and what it says about UEK R8 and its repository, shows here first. Oracle answers it as HTML, so this check cannot compare it. It is read by hand before each release, and uekR8 is read again against the newest release notes it lists."
+    },
+    {
       "url": "https://learn.microsoft.com/troubleshoot/azure/virtual-machines/linux/troubleshoot-linux-rhui-certificate-issues",
       "reason": "RHUI certificate issues (RHUI-REFRESH-1, KERNEL-OFFER-EDGES-1). A rule rests on it: kernel-update.sh runs its command for an expired RHUI client certificate, limited to the installed RHUI client packages, and the EUS, SAP and HA clients lock releasever. The page is in the Microsoft troubleshooting set, which no watched folder reads yet; read by hand on 2026-11-14 (page updated 2026-06-11). Watching it is RHUI-PAGE-WATCH-1."
     },

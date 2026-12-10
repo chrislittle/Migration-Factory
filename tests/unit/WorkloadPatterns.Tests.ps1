@@ -663,15 +663,85 @@ Describe 'DETECT-PATTERNS-1: the data, the words and the permission' {
         $script:reasons.warnings.'sql-server-agree-downtime'.whatToDo | Should -Match 'database owner'
     }
 
-    # The planner names the sixth type 'Standalone VM'. This product says machine,
-    # never VM (CLAUDE.md rule 10, the Simplified English gate), so it is 'Standalone machine'.
-    It 'every workload type has a name and how it moves, in the planner order' {
+    # WORKLOAD-NAMES-1, 2026-12-09: each type is named as the pattern of
+    # Microsoft's discovery page (sizes-v6-v7-modernization-discover), so an
+    # operator who reads that page maps nothing. WORKLOAD-NAMES-NO-LETTERS-1,
+    # the same day: the type shows the NAME only, never the pattern letter of
+    # the page - a letter means nothing to the operator. The keys stay:
+    # reports and stored assessments read them.
+    It 'every workload type has a name and how it moves, in the planner order, with the pattern names of the discovery page and no letter' {
         $names = @($script:reasons.workloadTypes.PSObject.Properties | ForEach-Object { $_.Value.title })
-        $names | Should -Be @('Node pool or scale set', 'Pooled AVD host', 'Managed by a service',
-            'Standalone machine', 'Cluster or database', 'Vendor appliance', 'May be a cluster node', 'Type not checked')
+        $names | Should -Be @('Customer-replaceable compute pools', 'Image-based desktop and application hosts',
+            'Service-managed compute', 'Customer-managed application and infrastructure VMs',
+            'Stateful and clustered workloads', 'Certified ISV virtual appliances',
+            'Possible cluster node', 'Type not checked')
+        @($script:reasons.workloadTypes.PSObject.Properties.Name) | Should -Be @('node-pool-or-scale-set', 'pooled-avd-host',
+            'managed-by-a-service', 'standalone-vm', 'cluster-or-database', 'vendor-appliance', 'may-be-cluster-node', 'not-checked')
         foreach ($t in $script:reasons.workloadTypes.PSObject.Properties) { $t.Value.meaning | Should -Not -BeNullOrEmpty -Because $t.Name }
     }
 
+    It 'WORKLOAD-NAMES-1: each pattern name is the heading of its pattern on the pinned discovery page, word for word, without the letter' {
+        $page = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'docs' 'upstream-docs' 'azure' 'virtual-machines' 'sizes' 'lifecycle' 'sizes-v6-v7-modernization-discover.md'))
+        $headings = @([regex]::Matches($page, '(?m)^## [A-G]\. (.+?)\r?$') | ForEach-Object { $_.Groups[1].Value })
+        $headings.Count | Should -Be 7 -Because 'the page has the seven patterns A to G'
+        $checked = 0
+        foreach ($t in $script:reasons.workloadTypes.PSObject.Properties) {
+            $title = [string]$t.Value.title
+            if ($headings -notcontains $title) { continue }
+            $checked++
+        }
+        $checked | Should -Be 6 -Because 'six types carry the name of one pattern of the page'
+    }
+
+    # WORKLOAD-NAMES-NO-LETTERS-1: no title starts with a pattern letter ("A. ",
+    # "E or F. "), and no operator sentence names a pattern by its letter.
+    It 'WORKLOAD-NAMES-NO-LETTERS-1: no workload type title starts with a pattern letter' {
+        foreach ($t in $script:reasons.workloadTypes.PSObject.Properties) {
+            [string]$t.Value.title | Should -Not -Match '^[A-G](\.| or [A-G]\.)' -Because $t.Name
+        }
+    }
+
+    It 'WORKLOAD-NAMES-NO-LETTERS-1: no sentence an operator reads names a workload pattern by its letter' {
+        $letter = '(?<![A-Za-z])[Pp]attern [A-G](?![A-Za-z])|(?m)^\| ?[A-G](\.| or [A-G]\.) |(?i)lettered pattern|the letter and the name'
+        $files = [System.Collections.Generic.List[string]]::new()
+        foreach ($json in Get-ChildItem (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'data') -Filter '*.json') { $files.Add($json.FullName) }
+        foreach ($html in Get-ChildItem (Join-Path $script:repoRoot 'src' 'dashboard') -Filter '*.html') { $files.Add($html.FullName) }
+        foreach ($json in Get-ChildItem (Join-Path $script:repoRoot 'src' 'facade') -Recurse -Filter '*.json') { $files.Add($json.FullName) }
+        foreach ($md in Get-ChildItem (Join-Path $script:repoRoot 'docs' 'manual') -Recurse -Filter '*.md') { $files.Add($md.FullName) }
+        $files.Add((Join-Path $script:repoRoot 'tools' 'Update-VmfManualReference.ps1'))
+        $code = [System.Collections.Generic.List[string]]::new()
+        foreach ($js in Get-ChildItem (Join-Path $script:repoRoot 'src' 'dashboard') -Filter '*.js') { $code.Add($js.FullName) }
+        foreach ($ps in Get-ChildItem (Join-Path $script:repoRoot 'src' 'VmMigrationFactory'), (Join-Path $script:repoRoot 'src' 'facade') -Recurse -Include '*.ps1', '*.psm1') { $code.Add($ps.FullName) }
+        $read = 0
+        foreach ($file in $files) {
+            [System.IO.File]::ReadAllText($file) | Should -Not -Match $letter -Because $file
+            $read++
+        }
+        foreach ($file in $code) {
+            Get-VmfCodeOnly -Path $file | Should -Not -Match $letter -Because $file
+            $read++
+        }
+        $read | Should -BeGreaterThan 100 -Because 'the manual, the data, the pages, the module and the service were read'
+    }
+
+    It 'WORKLOAD-NAMES-1: the cluster hint type names both of its patterns, and the service type names the pattern of a cluster a service makes' {
+        $meaning = [string]$script:reasons.workloadTypes.'may-be-cluster-node'.meaning
+        $meaning | Should -Match ([regex]::Escape('Stateful and clustered workloads'))
+        $meaning | Should -Match ([regex]::Escape('Customer-managed application and infrastructure VMs'))
+        # Review: no code gives a confirmed cluster node the type Stateful and
+        # clustered workloads (Checking stops it; it stays Possible cluster
+        # node), so the sentence says how MICROSOFT sorts it, not a type the
+        # product gives.
+        $meaning | Should -Match ([regex]::Escape('Microsoft puts a cluster node under Stateful and clustered workloads'))
+        $meaning | Should -Not -Match '(?i)the type of (a cluster node|any other machine) is'
+        # Pattern D is a cluster that a service makes at a fixed size; the
+        # machines of such a service are not in the customer's subscription,
+        # so no type is D alone (WORKLOAD-TYPE-D-1). The service type names it,
+        # by the heading of its pattern on the page.
+        $script:reasons.workloadTypes.'managed-by-a-service'.meaning | Should -Match ([regex]::Escape('Microsoft calls this pattern Cluster re-creation'))
+        # Not checked has no pattern: the scan could not read the facts.
+        $script:reasons.workloadTypes.'not-checked'.title | Should -Be 'Type not checked'
+    }
     It 'review: every type the operator is shown is one the rules can give - none is listed that no machine can have' {
         $code = Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Private' 'assess' 'WorkloadType.ps1')
         $given = @([regex]::Matches($code, "& \`$result '([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
@@ -688,7 +758,19 @@ Describe 'DETECT-PATTERNS-1: the data, the words and the permission' {
             $t.Value.meaning | Should -Not -Match '(?i)this tool (can|will|does) (move|migrate)|can move it|moves it' -Because $t.Name
         }
         $page = Get-Content (Join-Path $script:repoRoot 'docs' 'manual' 'use' 'read-an-assessment.md') -Raw
-        $page | Should -Not -Match '(?i)\| Standalone machine \| Moves it'
+        $page | Should -Not -Match '(?i)\| Customer-managed application and infrastructure VMs \| Moves it'
+    }
+
+    It 'WORKLOAD-NAMES-1: the manual page on reading an assessment names each type with the title the report shows' {
+        $page = (Get-Content (Join-Path $script:repoRoot 'docs' 'manual' 'use' 'read-an-assessment.md') -Raw) -replace "`r`n", "`n"
+        $at = $page.IndexOf("| Workload type | What the assessment does |`n")
+        $at | Should -BeGreaterThan 0
+        $end = $page.IndexOf("`n`n", $at)
+        $rows = @($page.Substring($at, $end - $at) -split "`n" | Select-Object -Skip 2 | ForEach-Object { ($_ -split '\|')[1].Trim() })
+        $titles = @($script:reasons.workloadTypes.PSObject.Properties | ForEach-Object { [string]$_.Value.title })
+        $rows.Count | Should -BeGreaterThan 0
+        foreach ($r in $rows) { $titles | Should -Contain $r -Because "the manual row '$r' is a title the report shows" }
+        foreach ($t in $titles) { $rows | Should -Contain $t -Because "the type '$t' has a row in the manual" }
     }
 
     It 'review: the generated reference page draws the workload types as a real table, one row per type' {

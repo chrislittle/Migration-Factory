@@ -56,9 +56,20 @@ Describe 'AN-TRAFFIC-VERIFY-FLAKY-1: no unit test gives bash a path that cygpath
     # temp folder of that group: the stand-ins are not found, and the script
     # under test reads "unknown" or has no systemctl. ConvertTo-VmfTestBashPath
     # gives /c/<rest>, which no mount changes.
+    BeforeAll {
+        # ON-DEMAND-RUNNERS-1: the files in the folders below tests/unit too
+        # (tests/unit/OnDemandRunners was the first).
+        $script:cygpathFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File -Recurse | Where-Object Name -ne 'TestBash.Tests.ps1')
+    }
+
+    It 'ON-DEMAND-RUNNERS-1: it reads the files in the folders below tests/unit' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot 'OnDemandRunners'))) {
+        $below = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'OnDemandRunners')) + [System.IO.Path]::DirectorySeparatorChar
+        @($script:cygpathFiles | Where-Object { $_.FullName.StartsWith($below, [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -BeGreaterThan 10
+    }
+
     It 'no file in tests/unit runs cygpath' {
         . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
-        $files = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File | Where-Object Name -ne 'TestBash.Tests.ps1')
+        $files = $script:cygpathFiles
         $files.Count | Should -BeGreaterThan 100 -Because 'the check reads the unit test files, not an empty folder'
         $users = @($files | Where-Object { (Get-VmfCodeOnly -Path $_.FullName) -match '\bcygpath\b' } | ForEach-Object Name)
         $users | Should -BeNullOrEmpty -Because 'a path for bash goes through ConvertTo-VmfTestBashPath (tests/unit/_TestBash.ps1)'

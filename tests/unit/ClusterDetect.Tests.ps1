@@ -898,6 +898,35 @@ Describe 'CLUSTER-DETECT-1: the words an operator reads' {
         $script:stops = Get-Content (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'data' 'stop-reasons.json') -Raw | ConvertFrom-Json
     }
 
+    # WORKLOAD-NAMES-1 (review): a cluster hint that was not read keeps every
+    # machine out of the type of a machine the customer manages. Four places
+    # say so - the report page, the module's not-read card and two scan log
+    # lines - and all four use the same words: the TITLE of that type, as the
+    # report shows it (WORKLOAD-NAMES-NO-LETTERS-1: the name, never the
+    # pattern letter of Microsoft's page).
+    It 'every copy of the not-read sentence for cluster hints says that no machine gets the type of a machine the customer manages, by its title' {
+        $title = [string]$script:reasons.workloadTypes.'standalone-vm'.title
+        $title | Should -Be 'Customer-managed application and infrastructure VMs'
+        $phrase = "no machine gets the type $title"
+        $copies = @(
+            @{ Rel = @('src', 'dashboard', 'assessment-report.js'); Count = 1 }
+            @{ Rel = @('src', 'VmMigrationFactory', 'Private', 'report', 'NotReadReport.ps1'); Count = 1 }
+            @{ Rel = @('src', 'VmMigrationFactory', 'Public', 'Invoke-VmfAssessment.ps1'); Count = 2 }
+        )
+        foreach ($c in $copies) {
+            $file = Join-Path $script:repoRoot ($c.Rel -join [IO.Path]::DirectorySeparatorChar)
+            $code = Get-VmfCodeOnly -Path $file
+            ([regex]::Matches($code, [regex]::Escape($phrase))).Count | Should -Be $c.Count -Because ($c.Rel[-1])
+            $code | Should -Not -Match '(?<![A-Za-z])pattern [A-G](?![A-Za-z])' -Because ($c.Rel[-1])
+            $code | Should -Not -Match '(?i)called standalone' -Because ($c.Rel[-1])
+        }
+        $js = Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'dashboard' 'assessment-report.js')
+        $ps = Get-VmfCodeOnly -Path (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'Private' 'report' 'NotReadReport.ps1')
+        $card = [regex]::Match($js, "clusterHints: '([^']+)'").Groups[1].Value
+        $card | Should -Not -BeNullOrEmpty
+        $ps.Contains("'$card'") | Should -BeTrue -Because 'the page and the module show the same card'
+    }
+
     It 'the hint is a warning, never a blocker, and says a person confirms' {
         $w = $script:reasons.warnings.'cluster-node-confirm'
         $w | Should -Not -BeNullOrEmpty
@@ -905,7 +934,7 @@ Describe 'CLUSTER-DETECT-1: the words an operator reads' {
         $w.meaning | Should -Match 'may be'
         $w.meaning | Should -Match 'can still move'
         @($w.appliesTo) | Should -Be @('v5', 'v6', 'v7')
-        $script:reasons.workloadTypes.'may-be-cluster-node'.title | Should -Be 'May be a cluster node'
+        $script:reasons.workloadTypes.'may-be-cluster-node'.title | Should -Be 'Possible cluster node'
     }
 
     It 'a cluster node at Checking is outside the scope of this tool, and the machine is untouched' {

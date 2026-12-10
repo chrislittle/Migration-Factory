@@ -56,6 +56,8 @@ The progress bar shows how far the move got, only while the machine moves. It is
 
 A machine that has been in one step for more than 15 minutes shows an hourglass in its status. That is a hint, not an error. Point to the status to see when the step started.
 
+A script inside the machine can take many minutes, for example a kernel update. Run Command gives the result of a script only at the end. While the product waits for that result, the activity shows a line every 5 minutes. The line says how many minutes ago the product sent the script. If the product cannot renew the hold of its worker on the machine during this wait, it writes a line about it. The product writes this line to the run store, which can also fail, so the line can be missing. When a renewal works again, another line says so.
+
 Filters above the tables show all machines, only those needing attention, only those in progress, waiting to start, or finished. A search field finds a machine by name. A wave with more than five machines has **Hide machines**. Its machines hide only when you select **Hide machines**. **Show machines** shows them again.
 
 ## Not moved

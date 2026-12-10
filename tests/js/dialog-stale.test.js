@@ -71,6 +71,8 @@ globalThis.isPutBack = (d) => VmfHelp.machineOutcome(d) === 'putBack';
 globalThis.VmfHelp.machineStatus = require('./_status').statusRule();
 // NOT-IN-WAVE-QUEUED-1: refreshDrill closes the panel of a machine that left the run.
 globalThis.VmfHelp.outsideRun = require('./_harness').lift('help.js', 'outsideRun');
+// KERNEL-UPDATE-EDGES-1: the panel says what happened to the kernel update.
+Object.assign(globalThis.VmfHelp, require('./_kernel-update').kernelUpdateHelp());
 globalThis.UX_RAN = liftConst('migrations.html', 'UX_RAN');
 globalThis.apiFetch = async () => ({ Options: [] });
 globalThis.runSeg = () => 'run-1';
@@ -145,7 +147,7 @@ globalThis.document = { activeElement: null, getElementById: (id) => globalThis.
 // eslint-disable-next-line no-eval
 globalThis.noteField = eval(PAGE.match(/const noteField = (\(required = true\) =>\s*\(\{[^}]*\}\));/)[1]);
 const page = liftAll('migrations.html', ['openModal', 'modalFieldHtml', 'modalHelpHtml', 'modalHelpText', 'closeModal', 'askResolve', 'askHalt', 'retryFacts', 'panelDialog', 'markDialogStale',
-  'openDrill', 'capacityLine', 'drawDrill', 'refreshDrill', 'closeDrill', 'refocusDrill', 'revealDiskDelete', 'awaitsServiceCheck', 'awaitsSince', 'serviceHoldLine', 'retryHoldOf', 'waitingHold', 'holdWords',
+  'openDrill', 'capacityLine', 'kernelUpdateLine', 'drawDrill', 'refreshDrill', 'closeDrill', 'refocusDrill', 'revealDiskDelete', 'awaitsServiceCheck', 'awaitsSince', 'serviceHoldLine', 'retryHoldOf', 'waitingHold', 'holdWords',
   'agoSpan', 'drillKey', 'fillRetrySeries', 'retrySeriesOptions', 'lastStopEntry', 'sizeRefusedStop', 'restoreOntoTarget',
   'machineTimeline', 'attemptStop', 'currentStop', 'whyStoppedCard', 'stopControls', 'powerOwed', 'volumesCheckOffer', 'volumesCheckStarted', 'volumesStartedLine', 'powerName', 'retryEntryState', 'retryHeld', 'decisionWaiting',
   'putBackControls', 'finishOffered', 'machinePill', 'shownState', 'restoredPill', 'statePill', 'checkpointLine',

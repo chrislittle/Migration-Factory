@@ -150,7 +150,7 @@ function Invoke-VmfAssessment {
                 detail  = [string]$_.Exception.Message
             })
         Write-VmfStepLine -RunPath $OutPath -Step 'assessment' -Outcome warn `
-            -Detail "could not read the network interfaces ($($_.Exception.Message)) - the report does not say if accelerated networking is on, and no machine is called standalone"
+            -Detail "could not read the network interfaces ($($_.Exception.Message)) - the report does not say if accelerated networking is on, and no machine gets the type Customer-managed application and infrastructure VMs"
     }
 
     # WORKLOAD-1 (AVD): ask the DesktopVirtualization provider which machines
@@ -297,7 +297,7 @@ function Invoke-VmfAssessment {
                 $notRead.Add([ordered]@{ subject = 'clusterHints'; detail = [string]$agentResult.Detail })
             }
             Write-VmfStepLine -RunPath $OutPath -Step 'assessment' -Outcome warn `
-                -Detail "could not read the SQL IaaS Agent extensions ($($agentResult.Detail)) - no machine is called standalone"
+                -Detail "could not read the SQL IaaS Agent extensions ($($agentResult.Detail)) - no machine gets the type Customer-managed application and infrastructure VMs"
         }
     }
     else { $sqlAgentVms = @{} }

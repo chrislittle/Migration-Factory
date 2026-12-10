@@ -107,7 +107,9 @@ try {
         Write-Host 'PSScriptAnalyzer...' -ForegroundColor Cyan
         # PUBLIC-SYNC-1: lab/ does not ship to the public repository, so the
         # analyzer reads each folder that is there. src and tools always are.
-        $found = @('src', 'tools', 'lab') | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object {
+        # ON-DEMAND-RUNNERS-1: on-demand-runners/ (the code of the on-demand CI
+        # runners) does not ship either.
+        $found = @('src', 'tools', 'lab', 'on-demand-runners') | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object {
             Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
         }
         $analyzerErrors = @($found | Where-Object Severity -eq 'Error')

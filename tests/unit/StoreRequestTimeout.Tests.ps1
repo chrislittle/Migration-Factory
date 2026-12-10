@@ -178,9 +178,26 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         Restore-StoreTimeoutLimits -Values $script:atLoad
     }
 
-    It 'in the service, a store that never answers ends the request at its limit, after two attempts' {
+    # STORE-REQUEST-TIMEOUT-TEST-FLAKY-3: a test here that counts attempts
+    # against the limit on the whole request does not use the real clock for
+    # that count. A loaded computer adds time to each attempt, and a count that
+    # depends on that time failed main three times (FLAKY-1, FLAKY-2, FLAKY-3)
+    # while the code did what it should. The counts and the limit of each
+    # attempt are in 'the wait between attempts' below, with a stand-in that
+    # reports a set time. A test here on the real clock asserts only what load
+    # cannot change: an error, a lower bound, or an upper bound far below the
+    # store's 20 s wait. The tests here count attempts from what the code
+    # decided (its error text, or the calls of Send-VmfStorageHttpRequest), not
+    # from the stand-in store: an attempt ended in 250 ms can end before the
+    # store sees it.
+    It 'in the service, a store that never answers ends the request with an error at its limit, not when the store answers' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 600; $script:VmfStoreServiceRequestMs = 1500; $script:VmfStoreAttemptFloorMs = 200 }
+        # Two attempts of 1.5 s and a wait of 0.25 s on a computer that is not
+        # loaded; one attempt when the first ran 1.85 s past its limit. That
+        # count is held exactly by 'a store that never answers gets two attempts
+        # in the limit on the whole request' below.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1500; $script:VmfStoreServiceRequestMs = 3800; $script:VmfStoreAttemptFloorMs = 200 }
+        Mock -ModuleName VmMigrationFactory Get-Random { 0 }
         $script:svc.LatencyMs = 20000
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc1.json') } {
@@ -188,25 +205,9 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         }
         $clock.Stop()
         $err | Should -Not -BeNullOrEmpty -Because 'a request with no answer must end with an error, not wait'
-        $err.Exception.Message | Should -Match 'no answer'
-        $err.Exception.Message | Should -Match '2 attempts'
-        $clock.ElapsedMilliseconds | Should -BeLessThan 4000 -Because 'the whole request has a limit of 1.5 s here'
-        $clock.ElapsedMilliseconds | Should -BeGreaterOrEqual 900
-        $script:svc.Requests | Should -Be 2
-    }
-
-    It 'the last attempt waits only what is left of the whole request' {
-        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 3000; $script:VmfStoreAttemptFloorMs = 300 }
-        $script:svc.LatencyMs = 20000
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc1.json') } {
-            try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
-        }
-        $clock.Stop()
-        $err | Should -Not -BeNullOrEmpty
-        $script:svc.Requests | Should -Be 2
-        $clock.ElapsedMilliseconds | Should -BeLessThan 3700 -Because 'the second attempt has about 1 s left, not a whole 2 s attempt'
+        $err.Exception.Message | Should -Match 'got no answer in 3\.8 seconds, after [12] attempts?\. Last error: No answer from the run store in [0-9.]+ seconds: the request timed out\.'
+        $clock.ElapsedMilliseconds | Should -BeLessThan 12000 -Because 'the request ends at its limit of 3.8 s, not when the store answers after 20 s'
+        $clock.ElapsedMilliseconds | Should -BeGreaterOrEqual 1500 -Because 'the first attempt waited its whole limit of 1.5 s'
     }
 
     It 'in the service, a store that sends its headers at once finishes a slow body past the attempt and request limits' {
@@ -228,7 +229,10 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
     It 'a body that stops coming ends at the body limit, and the request is sent again as before' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 400 }
-        $script:svc.TrickleMs = 300
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: a body of 6 s (one byte each
+        # second), so a handler that drains for 2 s takes 12 s for the five
+        # attempts, far from the 2 s they take, and a loaded computer has 4 s.
+        $script:svc.TrickleMs = 1000
         Mock -ModuleName VmMigrationFactory Start-Sleep { }
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc3.json') } {
@@ -236,21 +240,40 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         }
         $err | Should -Not -BeNullOrEmpty
         $err.Exception.Message | Should -Match 'stopped sending'
-        $clock.ElapsedMilliseconds | Should -BeLessThan 4500 -Because 'each body read ends at its 0.4 s limit, not after the handler drains the rest for 2 s'
+        $clock.ElapsedMilliseconds | Should -BeLessThan 6000 -Because 'each body read ends at its 0.4 s limit, not after the handler drains the rest for 2 s'
         $script:svc.Requests | Should -Be 5 -Because 'the time a body takes is not counted against the limit on the whole request: the five attempts are as before'
     }
 
     It 'the time bodies take is not counted against the limit on the whole request' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 5000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 1500 }
+        # STORE-TIMEOUT-TEST-MARGIN-3: the back-off is 3.75 s (Get-Random gives
+        # 0), so the waits for the five headers have 2.15 s of the 6 s before
+        # the fifth attempt has less than 0.1 s. If the bodies counted, the
+        # third attempt would end at 5.25 s and leave no time for a fourth.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 6000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 1500 }
         Mock -ModuleName VmMigrationFactory Start-Sleep { }
+        Mock -ModuleName VmMigrationFactory Get-Random { 0 }
         # Each body takes its whole 1.5 s limit: five attempts would count 7.5 s.
         $script:svc.TrickleMs = 400
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc3.json') } {
-            try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-3: each attempt goes to the store as
+        # it was, and its wait for headers, when the headers came, is reported
+        # as 100 ms: so the count does not depend on how fast a loaded computer
+        # answers. 5 x 100 ms and 3.75 s of back-off is 4.25 s of the 6 s.
+        $global:SrtRealSend = InModuleScope VmMigrationFactory { Get-Command Send-VmfStorageHttpRequest -CommandType Function }
+        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
+            $call = @{ Method = $Method; Uri = $Uri; Headers = $Headers; TimeoutMs = $TimeoutMs; BodyTimeoutMs = $BodyTimeoutMs; HeaderWait = $HeaderWait }
+            if ($null -ne $Body) { $call.Body = $Body }
+            try { & $global:SrtRealSend @call }
+            finally { if ($HeaderWait.ContainsKey('Ms')) { $HeaderWait.Ms = 100.0 } }
         }
-        $err.Exception.Message | Should -Match 'stopped sending'
-        $script:svc.Requests | Should -Be 5 -Because 'only the waits for headers (none here) and the back-off count against the 5 s'
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc3.json') } {
+                try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+            }
+            $err.Exception.Message | Should -Match 'stopped sending'
+            $script:svc.Requests | Should -Be 5 -Because 'only the waits for headers and the back-off count against the 6 s'
+        }
+        finally { Remove-Variable -Name SrtRealSend -Scope Global -ErrorAction SilentlyContinue }
     }
     It 'reads sent together finish a slow body past the attempt limit' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
@@ -264,7 +287,9 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
     It 'a read sent together whose body stops coming is sent again, and the time of its body is not counted' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 400 }
-        $script:svc.TrickleMs = 300
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: a body of 6 s, so the six reads
+        # take about 2.4 s at their limit, and 14 s when a handler drains.
+        $script:svc.TrickleMs = 1000
         Mock -ModuleName VmMigrationFactory Start-Sleep { }
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(& $script:Uri 'doc1.json') } {
@@ -274,7 +299,7 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         $err.Exception.Message | Should -Match 'stopped sending'
         # One read together, then the request sent again with its five attempts, as before.
         $script:svc.Requests | Should -Be 6
-        $clock.ElapsedMilliseconds | Should -BeLessThan 3300 -Because 'the read together ends at its 0.4 s body limit too, not when the 1.8 s body is all there'
+        $clock.ElapsedMilliseconds | Should -BeLessThan 6000 -Because 'the read together ends at its 0.4 s body limit too, not when the 6 s body is all there'
     }
 
     It 'a read sent together whose body its limit ends with a clean end is not taken as the document' {
@@ -290,14 +315,44 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
     }
     It 'a read sent together carries only its wait for headers, not its body, to the request sent again' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 5000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 1500 }
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: the back-off is 3.75 s (Get-Random
+        # gives 0), so the waits for the six headers have 1.95 s of the 5.8 s.
+        # If the 2 s body of the read together counted, the request sent again
+        # would reach 5.75 s before its fifth attempt, with less than 0.1 s left.
+        # The body takes 3 s (one byte each 0.5 s), 1 s past its limit.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 5800; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 2000 }
         Mock -ModuleName VmMigrationFactory Start-Sleep { }
-        $script:svc.TrickleMs = 400
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(& $script:Uri 'doc1.json') } {
-            try { $null = Invoke-VmfStorageGetMany -Uri $u; $null } catch { $_ }
+        Mock -ModuleName VmMigrationFactory Get-Random { 0 }
+        $script:svc.TrickleMs = 500
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-3: the time the read together gives
+        # the request sent again is read where the code passes it (-SpentMs),
+        # and each attempt of the request sent again reports a wait for headers
+        # of 100 ms. The count then depends on the read together alone: 5 x 100
+        # ms and 3.75 s of back-off leave 1.55 s for it, and its body takes 2 s.
+        $global:SrtRealSend = InModuleScope VmMigrationFactory { Get-Command Send-VmfStorageHttpRequest -CommandType Function }
+        $global:SrtRealRequest = InModuleScope VmMigrationFactory { Get-Command Invoke-VmfStorageRequest -CommandType Function }
+        $global:SrtSpent = [System.Collections.Generic.List[double]]::new()
+        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
+            $call = @{ Method = $Method; Uri = $Uri; Headers = $Headers; TimeoutMs = $TimeoutMs; BodyTimeoutMs = $BodyTimeoutMs; HeaderWait = $HeaderWait }
+            if ($null -ne $Body) { $call.Body = $Body }
+            try { & $global:SrtRealSend @call }
+            finally { if ($HeaderWait.ContainsKey('Ms')) { $HeaderWait.Ms = 100.0 } }
         }
-        $err.Exception.Message | Should -Match 'stopped sending'
-        $script:svc.Requests | Should -Be 6 -Because 'the 1.5 s body of the read together is not spent time: the request sent again still has its five attempts'
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest {
+            $global:SrtSpent.Add($SpentMs)
+            & $global:SrtRealRequest -Method $Method -Uri $Uri -SpentMs $SpentMs
+        }
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(& $script:Uri 'doc1.json') } {
+                try { $null = Invoke-VmfStorageGetMany -Uri $u; $null } catch { $_ }
+            }
+            $err.Exception.Message | Should -Match 'stopped sending'
+            $global:SrtSpent.Count | Should -Be 1
+            $global:SrtSpent[0] | Should -BeGreaterThan 0 -Because 'the read together waited for its headers'
+            $global:SrtSpent[0] | Should -BeLessThan 2000 -Because 'the read together gives only its wait for headers, not its body, which took its whole 2 s limit'
+            $script:svc.Requests | Should -Be 6 -Because 'the 2 s body of the read together is not spent time: the request sent again still has its five attempts'
+        }
+        finally { Remove-Variable -Name SrtRealSend, SrtRealRequest, SrtSpent -Scope Global -ErrorAction SilentlyContinue }
     }
     It 'a slow answer that comes inside the attempt limit is given back as it was' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
@@ -313,29 +368,84 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         $env:FUNCTIONS_WORKER_RUNTIME = $null
         InModuleScope VmMigrationFactory { $script:VmfStoreEngineAttemptMs = 250 }
         $script:svc.LatencyMs = 20000
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc1.json') } {
-            try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: the attempts are counted where
+        # the code sends them, and each is sent on as it was. The stand-in store
+        # does not see an attempt that ended before its request reached it
+        # (2026-12-05: 4 of 5 seen, on a loaded computer).
+        $global:SrtRealSend = InModuleScope VmMigrationFactory { Get-Command Send-VmfStorageHttpRequest -CommandType Function }
+        $global:SrtSent = [System.Collections.Generic.List[object]]::new()
+        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
+            $call = @{ Method = $Method; Uri = $Uri; Headers = $Headers; TimeoutMs = $TimeoutMs; BodyTimeoutMs = $BodyTimeoutMs; HeaderWait = $HeaderWait }
+            if ($null -ne $Body) { $call.Body = $Body }
+            try { & $global:SrtRealSend @call }
+            catch { $global:SrtSent.Add([pscustomobject]@{ TimeoutMs = $TimeoutMs; Error = $_.Exception.Message }); throw }
+            $global:SrtSent.Add([pscustomobject]@{ TimeoutMs = $TimeoutMs; Error = $null })
         }
-        $err | Should -Not -BeNullOrEmpty
-        $err.Exception.Message | Should -Match 'no answer'
-        $script:svc.Requests | Should -Be 5
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc1.json') } {
+                try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+            }
+            $err | Should -Not -BeNullOrEmpty
+            $err.Exception.Message | Should -Match 'no answer'
+            $global:SrtSent.Count | Should -Be 5
+            @($global:SrtSent | Where-Object { $_.TimeoutMs -ne 250 }).Count | Should -Be 0 -Because 'each attempt has the whole attempt limit: outside the service no limit on the whole request cuts it'
+            @($global:SrtSent | Where-Object { $_.Error -notmatch '^No answer from the run store in [0-9.]+ seconds: the request timed out\.$' }).Count | Should -Be 0 -Because 'each attempt ended at its limit with no answer'
+            $script:svc.Requests | Should -BeLessOrEqual 5
+        }
+        finally { Remove-Variable -Name SrtSent, SrtRealSend -Scope Global -ErrorAction SilentlyContinue }
     }
 
     It 'reads sent together end at the attempt limit, and a read sent again keeps what the batch already spent' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1000; $script:VmfStoreServiceRequestMs = 2500; $script:VmfStoreAttemptFloorMs = 700 }
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: the read sent again starts with
+        # about 1 s spent, and gets one attempt of 1 s while the reads together
+        # took up to 2.2 s. Without what they spent, it would have 1.65 s, and a
+        # second attempt, after its 0.25 s wait (Get-Random gives 0).
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1000; $script:VmfStoreServiceRequestMs = 2900; $script:VmfStoreAttemptFloorMs = 700 }
+        Mock -ModuleName VmMigrationFactory Get-Random { 0 }
         $script:svc.LatencyMs = 20000
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(1..3 | ForEach-Object { & $script:Uri "doc$_.json" }) } {
-            try { $null = Invoke-VmfStorageGetMany -Uri $u; $null } catch { $_ }
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-3: the time the batch gives the read
+        # sent again is read where the code passes it (-SpentMs). Each attempt
+        # of the read sent again is a stand-in that reports it waited its whole
+        # limit and got no answer, so its count does not depend on the clock.
+        $global:SrtRealRequest = InModuleScope VmMigrationFactory { Get-Command Invoke-VmfStorageRequest -CommandType Function }
+        $global:SrtSpent = [System.Collections.Generic.List[double]]::new()
+        $global:SrtTimeouts = [System.Collections.Generic.List[int]]::new()
+        $global:SrtNoAnswerText = InModuleScope VmMigrationFactory { Get-Command Get-VmfStoreNoAnswerText -CommandType Function }
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest {
+            $global:SrtSpent.Add($SpentMs)
+            & $global:SrtRealRequest -Method $Method -Uri $Uri -SpentMs $SpentMs
         }
-        $clock.Stop()
-        $err | Should -Not -BeNullOrEmpty
-        $err.Exception.Message | Should -Match 'no answer'
-        $clock.ElapsedMilliseconds | Should -BeLessThan 5000
-        # 3 reads together (1 s each, at once), then the first read sent again
-        # with about 1.5 s left: one attempt. The error ends the batch there.
-        $script:svc.Requests | Should -Be 4 -Because 'a read sent again starts with the time its first attempt took'
+        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
+            $global:SrtTimeouts.Add($TimeoutMs)
+            $HeaderWait.Ms = [double]$TimeoutMs
+            throw [System.TimeoutException]::new((& $global:SrtNoAnswerText -TimeoutMs $TimeoutMs))
+        }
+        try {
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(1..3 | ForEach-Object { & $script:Uri "doc$_.json" }) } {
+                try { $null = Invoke-VmfStorageGetMany -Uri $u; $null } catch { $_ }
+            }
+            $clock.Stop()
+            $err | Should -Not -BeNullOrEmpty
+            $err.Exception.Message | Should -Match 'got no answer in 2\.9 seconds'
+            $clock.ElapsedMilliseconds | Should -BeLessThan 10000 -Because 'the reads end at their limits, not when the store answers after 20 s'
+            # 3 reads together (1 s each, at once), then the first read sent
+            # again. The error ends the batch there.
+            $global:SrtSpent.Count | Should -Be 1
+            # More than 950 ms, not 1000: the batch takes its start time after it
+            # makes the 1 s token, so a fast timeout gives a value just under
+            # 1000 (a review run measured 999.9). The decision below needs only
+            # more than 950 ms spent: 2900 - spent - 1000 - 250 is under 700.
+            $global:SrtSpent[0] | Should -BeGreaterThan 950 -Because 'a read sent again starts with the time its first attempt took: the read together waited about its whole 1 s limit'
+            # With about 1 s spent, at most 0.7 s is left after one attempt
+            # and its wait, and a second attempt needs 0.7 s. Without what the
+            # batch spent, a second attempt would start. More time spent on a
+            # loaded computer only leaves less.
+            $global:SrtTimeouts.Count | Should -BeLessOrEqual 1 -Because 'the read sent again has what is left after the time the batch spent'
+            $script:svc.Requests | Should -BeLessOrEqual 3
+        }
+        finally { Remove-Variable -Name SrtRealRequest, SrtSpent, SrtTimeouts, SrtNoAnswerText -Scope Global -ErrorAction SilentlyContinue }
     }
 
     It 'reads sent together that are answered in time are given back as before' {
@@ -395,14 +505,73 @@ Describe 'STORE-REQUEST-TIMEOUT-1: the wait between attempts' {
         Mock -ModuleName VmMigrationFactory Get-AzAccessToken { [pscustomobject]@{ Token = 'timeout-token' } }
         Mock -ModuleName VmMigrationFactory Start-Sleep { }
         # An attempt that waits its whole limit and gets no answer.
+        # STORE-REQUEST-TIMEOUT-TEST-FLAKY-3: the stand-in reports that time
+        # (-HeaderWait, the time the code counts for an attempt) and does not
+        # wait on the real clock. So each count and each limit below is exact:
+        # a loaded computer cannot add time to an attempt. The code counts a
+        # timed-out attempt from its own clock; 'a timed-out attempt counts the
+        # time it waited' holds that branch on the real clock.
+        $global:SrtTimeouts = [System.Collections.Generic.List[int]]::new()
+        # The product's own words for an attempt that reached its limit.
+        $global:SrtNoAnswerText = InModuleScope VmMigrationFactory { Get-Command Get-VmfStoreNoAnswerText -CommandType Function }
         Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
-            [System.Threading.Thread]::Sleep($TimeoutMs)
-            throw [System.TimeoutException]::new('No answer from the run store in 0.5 seconds: the request timed out.')
+            $global:SrtTimeouts.Add($TimeoutMs)
+            $HeaderWait.Ms = [double]$TimeoutMs
+            throw [System.TimeoutException]::new((& $global:SrtNoAnswerText -TimeoutMs $TimeoutMs))
         }
     }
     AfterEach {
         $env:FUNCTIONS_WORKER_RUNTIME = $script:envAtLoad
         Restore-StoreTimeoutLimits -Values $script:atLoad
+        Remove-Variable -Name SrtTimeouts, SrtNoAnswerText -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'in the service, a store that never answers gets two attempts in the limit on the whole request' {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        # 1.5 s, a wait of 0.25 s, 1.5 s: 3.25 s of the 3.8 s. A third attempt
+        # needs 0.2 s after a wait of 0.5 s, and only 0.05 s is left.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1500; $script:VmfStoreServiceRequestMs = 3800; $script:VmfStoreAttemptFloorMs = 200 }
+        Mock -ModuleName VmMigrationFactory Get-Random { 0 }
+        { InModuleScope VmMigrationFactory { $null = Invoke-VmfStorageRequest -Method GET -Uri 'https://acct.blob.core.windows.net/c/x.json' } } |
+            Should -Throw '*got no answer in 3.8 seconds, after 2 attempts. Last error: No answer from the run store in 1.5 seconds: the request timed out.'
+        @($global:SrtTimeouts) | Should -Be @(1500, 1500)
+        Should -Invoke -ModuleName VmMigrationFactory Start-Sleep -ParameterFilter { $Milliseconds -eq 250 } -Times 1 -Exactly -Scope It
+        Should -Invoke -ModuleName VmMigrationFactory Start-Sleep -Times 1 -Exactly -Scope It -Because 'no wait for a third attempt the limit leaves no time for'
+    }
+
+    It 'the last attempt waits only what is left of the whole request' {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        # 2 s, then a wait of 0.25 s: 1.25 s is left for the second attempt.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 3500; $script:VmfStoreAttemptFloorMs = 300 }
+        Mock -ModuleName VmMigrationFactory Get-Random { 0 }
+        $err = InModuleScope VmMigrationFactory {
+            try { $null = Invoke-VmfStorageRequest -Method GET -Uri 'https://acct.blob.core.windows.net/c/x.json'; $null } catch { $_ }
+        }
+        $err | Should -Not -BeNullOrEmpty
+        $err.Exception.Message | Should -Match 'got no answer in 3\.5 seconds, after 2 attempts\.'
+        @($global:SrtTimeouts) | Should -Be @(2000, 1250) -Because 'the second attempt has what is left of the 3.5 s, not a whole 2 s attempt'
+        # The last error names the limit the code gave the last attempt.
+        $err.Exception.Message | Should -Match 'Last error: No answer from the run store in 1\.2 seconds: the request timed out\.$'
+    }
+
+    It 'a timed-out attempt counts the time it waited' {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        # An attempt that waits 1 s on the real clock and reports no wait for
+        # headers (the headers never came). 3 s attempts, a 3.5 s request, a
+        # wait of 0.25 s: after the first attempt at most 2.25 s is left. Time
+        # a loaded computer adds only leaves less, so the bound holds on any
+        # computer. If the wait were not counted, a second attempt of 3 s would
+        # start.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 3000; $script:VmfStoreServiceRequestMs = 3500; $script:VmfStoreAttemptFloorMs = 100 }
+        Mock -ModuleName VmMigrationFactory Get-Random { 0 }
+        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
+            $global:SrtTimeouts.Add($TimeoutMs)
+            [System.Threading.Thread]::Sleep(1000)
+            throw [System.TimeoutException]::new('No answer from the run store: the request timed out.')
+        }
+        { InModuleScope VmMigrationFactory { $null = Invoke-VmfStorageRequest -Method GET -Uri 'https://acct.blob.core.windows.net/c/x.json' } } | Should -Throw '*got no answer in 3.5 seconds*'
+        $global:SrtTimeouts[0] | Should -Be 3000
+        @($global:SrtTimeouts | Select-Object -Skip 1 | Where-Object { $_ -gt 2250 }).Count | Should -Be 0 -Because 'the second attempt has what is left after the 1 s the first waited and the 0.25 s wait'
     }
 
     It 'no wait and no attempt when the limit on the whole request leaves no time for another attempt' {
@@ -432,21 +601,14 @@ Describe 'STORE-REQUEST-TIMEOUT-1: the wait between attempts' {
 
     It 'the waits between attempts count against the limit on the whole request' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 300; $script:VmfStoreServiceRequestMs = 1500; $script:VmfStoreAttemptFloorMs = 100 }
+        # STORE-TIMEOUT-TEST-MARGIN-2: 1 s, a wait of 0.25 s, 1 s, a wait of
+        # 0.5 s: 0.95 s of the 3.7 s is left for the third attempt, less than
+        # its 1 s limit. STORE-REQUEST-TIMEOUT-TEST-FLAKY-3: the stand-in of
+        # this Describe reports each attempt's time, so the three limits are exact.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1000; $script:VmfStoreServiceRequestMs = 3700; $script:VmfStoreAttemptFloorMs = 100 }
         Mock -ModuleName VmMigrationFactory Get-Random { 0 }
-        $global:SrtTimeouts = [System.Collections.Generic.List[int]]::new()
-        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
-            $global:SrtTimeouts.Add($TimeoutMs)
-            [System.Threading.Thread]::Sleep($TimeoutMs)
-            throw [System.TimeoutException]::new('No answer from the run store: the request timed out.')
-        }
-        try {
-            { InModuleScope VmMigrationFactory { $null = Invoke-VmfStorageRequest -Method GET -Uri 'https://acct.blob.core.windows.net/c/x.json' } } | Should -Throw '*no answer*'
-            # 0.3 s, 0.25 s wait, 0.3 s, 0.5 s wait: about 0.15 s is left for the third.
-            $global:SrtTimeouts.Count | Should -Be 3
-            $global:SrtTimeouts[2] | Should -BeLessThan 250 -Because 'the waits of 0.25 s and 0.5 s are part of the 1.5 s'
-        }
-        finally { Remove-Variable -Name SrtTimeouts -Scope Global -ErrorAction SilentlyContinue }
+        { InModuleScope VmMigrationFactory { $null = Invoke-VmfStorageRequest -Method GET -Uri 'https://acct.blob.core.windows.net/c/x.json' } } | Should -Throw '*no answer in 3.7 seconds, after 3 attempts.*'
+        @($global:SrtTimeouts) | Should -Be @(1000, 1000, 950) -Because 'the waits of 0.25 s and 0.5 s are part of the 3.7 s'
     }
     It 'each attempt is sent with the time it may wait' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'

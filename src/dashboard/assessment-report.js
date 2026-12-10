@@ -151,7 +151,7 @@
   const NOT_READ_WORDS = {
     acceleratedNetworking: 'Accelerated networking. This report does not say whether it is on for any machine.',
     // CLUSTER-DETECT-1: the facts that show that a machine may be a cluster node.
-    clusterHints: 'Cluster hints. This report does not say whether a machine may be a cluster node, so no machine is called standalone.',
+    clusterHints: 'Cluster hints. This report does not say whether a machine may be a cluster node, so no machine gets the type Customer-managed application and infrastructure VMs.',
   };
 
   /* The cards carry their OWN styling, injected once.

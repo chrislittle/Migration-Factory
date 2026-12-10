@@ -263,7 +263,10 @@ Describe 'AN-KEEP-1: RUN the step that decides, before the machine is stopped' {
             Save-VmfCapturedFacts -Context $ctx -Facts @{ vmConfig = @{ nics = (Global:AnNics $false) } }
             $r = Invoke-VmfStepGuestPrep -Context $ctx
             $r.Next | Should -Be 'NEEDS_DECISION'
-            $r.Reason | Should -Be 'driverBelowFloor'
+            # DRIVER-FLOOR-ADVICE-THIRD-PATH-1: Ubuntu 18.04 is a release
+            # Microsoft does not list for MANA, so Update the kernel cannot help:
+            # its own reason, not driverBelowFloor ("Choose Update the kernel").
+            $r.Reason | Should -Be 'releaseNotListedForMana'
             $r.MachineState | Should -Be 'untouched'
             (Read-VmfStateDoc -RunPath $rp -VmId $ctx.VmId).captured.acceleratedNetworking.policy | Should -Not -Be 'preserve'
         }
@@ -277,7 +280,9 @@ Describe 'AN-KEEP-1: RUN the step that decides, before the machine is stopped' {
             Save-VmfCapturedFacts -Context $ctx -Facts @{ vmConfig = @{ nics = (Global:AnNics $true) } }
             $r = Invoke-VmfStepGuestPrep -Context $ctx
             $r.Next | Should -Be 'NEEDS_DECISION'
-            $r.Reason | Should -Be 'driverBelowFloor'
+            # DRIVER-FLOOR-ADVICE-THIRD-PATH-1: Ubuntu 18.04 is not listed for
+            # MANA, so the stop says that, not "Choose Update the kernel".
+            $r.Reason | Should -Be 'releaseNotListedForMana'
             (Get-VmfStopGuidance -Code $r.Reason).machine | Should -Be 'untouched'
         }
     }
@@ -327,7 +332,10 @@ Describe 'RHEL8-MANA-1: Microsoft''s MANA table decides, not the module alone' {
     It 'reads the table as a minimum release: a later minor of the same major is covered' {
         InModuleScope VmMigrationFactory {
             (Find-VmfManaTableEntry -DistroId 'rhel' -DistroVersion '9.8' -Kernel '5.14.0-687.30.1.el9_8.x86_64').versionId | Should -Be '9.6'
-            (Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion '15.8' -Kernel '6.4.0-150800.1').versionId | Should -Be '15.7'
+            # SLES-SP-ROW-1 (2026-12-09): SUSE is no longer covered by an
+            # earlier row - each service pack has its own row and kernel
+            # series, so 15.7 is read by its own row and 15.8 has none.
+            (Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion '15.7' -Kernel '6.4.0-150700.53.16-default').versionId | Should -Be '15.7'
             (Find-VmfManaTableEntry -DistroId 'ubuntu' -DistroVersion '26.04' -Kernel '7.0.0-14-azure').versionId | Should -Be '26.04'
         }
     }
@@ -336,6 +344,7 @@ Describe 'RHEL8-MANA-1: Microsoft''s MANA table decides, not the module alone' {
         InModuleScope VmMigrationFactory {
             Find-VmfManaTableEntry -DistroId 'rhel' -DistroVersion '8.10' -Kernel '4.18.0-553.134.1.el8_10.x86_64' | Should -BeNullOrEmpty
             Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion '15.4' -Kernel '5.14.21-150400.24.1' | Should -BeNullOrEmpty
+            Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion '15.8' -Kernel '6.4.0-150800.1' | Should -BeNullOrEmpty
             Find-VmfManaTableEntry -DistroId 'ubuntu' -DistroVersion '20.04' -Kernel '5.15.0-1070-azure' | Should -BeNullOrEmpty
             Find-VmfManaTableEntry -DistroId 'ubuntu' -DistroVersion '18.04' -Kernel '5.4.0-1109-azure' | Should -BeNullOrEmpty
         }
@@ -386,6 +395,26 @@ Describe 'RHEL8-MANA-1: Microsoft''s MANA table decides, not the module alone' {
             $on = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry (Global:AnPlan -OnFloor 'stop') -CapturedNics (Global:AnNics $true) -ManaDriver 'unlisted'
             $on.Stop | Should -BeTrue
             $on.Detail | Should -Match 'Microsoft'
+        }
+    }
+
+    # ORACLE-UEK7-FLOOR-LINE-1: on a UEK kernel with no row, 'unlisted' is the
+    # kernel, not the release - Microsoft lists Oracle Linux 9 on the Red Hat
+    # Compatible Kernel and on UEK R8. The stop of Preparing starts with these
+    # words, so they name the UEK kernel.
+    It 'ORACLE-UEK7-FLOOR-LINE-1: unlisted on a UEK kernel says the UEK kernel is not listed, never the release' {
+        InModuleScope VmMigrationFactory {
+            $uek = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry (Global:AnPlan) -CapturedNics (Global:AnNics $true) -ManaDriver 'unlisted' -Kernel '5.15.0-326.224.5.1.el9uek.x86_64'
+            $uek.Stop | Should -BeTrue
+            $uek.Reason | Should -Be 'driverBelowFloor'
+            $uek.Detail | Should -Match ([regex]::Escape(' Microsoft does not list this UEK kernel for MANA. Accelerated networking would not work after the move.'))
+            $uek.Detail | Should -Not -Match 'Linux release'
+            # Any other kernel keeps the release sentence.
+            $rel = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry (Global:AnPlan) -CapturedNics (Global:AnNics $true) -ManaDriver 'unlisted' -Kernel '5.4.0-1109-azure'
+            $rel.Detail | Should -Match ([regex]::Escape(' Microsoft does not list this Linux release for MANA. '))
+            # 'absent' on a UEK kernel is still the missing driver.
+            $abs = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry (Global:AnPlan) -CapturedNics (Global:AnNics $true) -ManaDriver 'absent' -Kernel '5.15.0-326.224.5.1.el9uek.x86_64'
+            $abs.Detail | Should -Match ([regex]::Escape(' Its kernel has no MANA driver. '))
         }
     }
 

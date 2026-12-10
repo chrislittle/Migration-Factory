@@ -111,6 +111,7 @@ test('RUN: the rule behind every accelerated networking (?) - no size that can g
     [UX.tAnRuleSize.amd, UX.tAnRuleAdapter.amd, UX.vOn, UX.vOn, UX.vOn],
     [UX.tAnRuleSize.intel, esc(UX.tAnRuleAdapter.intel), UX.vOn, UX.tAnRuleNotOffered, UX.vOn],
     [UX.tAnRuleSize.bsv2, esc(UX.tAnRuleAdapter.bsv2), UX.vOn, UX.tAnRuleNotOffered, UX.vOn]]);
-  eq([UX.tAnRuleSize.v6, UX.tAnRuleSize.v7, UX.tAnRuleAdapter.v6, UX.tAnRuleAdapter.v7], ['v6', 'v7', 'MANA', 'MANA']);
+  // MELLANOX-DRIVER-READ-1: the AMD v6 size pages say ConnectX (mellanoxProcessors v6 AMD), so the v6 row names Mellanox on AMD v6.
+  eq([UX.tAnRuleSize.v6, UX.tAnRuleSize.v7, UX.tAnRuleAdapter.v6, UX.tAnRuleAdapter.v7], ['v6', 'v7', 'MANA, and on AMD v6 also Mellanox, by host', 'MANA']);
   ok(!('nvme' in UX.tAnRuleSize) && !('nvme' in UX.tAnRuleAdapter), 'no row that says v6 and v7 together');
 });run('drift11-other-options');

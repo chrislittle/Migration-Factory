@@ -56,12 +56,11 @@ Describe 'BICEP-PIN-1: one pin, in one file' {
         # A second copy of the version is the copy nobody moves.
         # PUBLIC-SYNC-1: the workflows and the CI runner files do not ship to
         # the public repository; there it reads the ones that are there.
-        $runnerFiles = @((Join-Path $script:repoRoot 'tools' 'Initialize-VmfCiPoolRunner.ps1'),
-                     (Join-Path $script:repoRoot 'tools' 'Initialize-VmfCiLinuxRunner.sh'),
-                     (Join-Path $script:repoRoot 'tools' 'Initialize-VmfCiRunner.ps1'),
-                     (Join-Path $script:repoRoot 'infra' 'ci-runners.bicep'),
-                     (Join-Path $script:repoRoot 'infra' 'ci-linux-runner.bicep'))
-        if (Test-Path (Join-Path $script:repoRoot 'infra' 'ci-runners.bicep')) { $runnerFiles = @(Get-Item $runnerFiles) } else { $runnerFiles = @() }
+        # CI-MOVE-TO-ON-DEMAND-1: the runner scripts are the image scripts of
+        # the on-demand CI runners; each takes the version as an argument.
+        $image = Join-Path $script:repoRoot 'on-demand-runners' 'scripts' 'image'
+        $runnerFiles = @((Join-Path $image 'Install-WindowsTools.ps1'), (Join-Path $image 'Install-LinuxTools.sh'))
+        if (Test-Path $image) { $runnerFiles = @(Get-Item $runnerFiles) } else { $runnerFiles = @() }
         $files = @(if (Test-Path $script:workflowDir) { Get-ChildItem $script:workflowDir -Filter '*.yml' }) + $runnerFiles + @(
             Get-Item (Join-Path $script:repoRoot 'tools' 'Sync-VmfBicepVersion.ps1'))
         foreach ($file in $files) {
@@ -438,6 +437,18 @@ Describe 'CI-BICEP-RESTORE-1: the pin step restores the registry modules before 
         @($listed.Restored) | Should -Contain 'infra/identity.bicep'
     }
 
+    It 'ON-DEMAND-RUNNERS-1: it restores the templates of the on-demand CI runners too, which their tests compile' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners'))) {
+        # Their tests compile each module with --no-restore behind the network
+        # floor, so a new CI machine must get every registry module here.
+        $listed = & (Join-Path $script:repoRoot 'tools' 'Restore-VmfBicepModules.ps1') -ListOnly 6>$null
+        $odr = Join-Path $script:repoRoot 'on-demand-runners'
+        $expected = @(Get-ChildItem -LiteralPath $odr -Recurse -File -Filter '*.bicep' |
+                Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match '(?m)^\s*module\s+\w+\s+''br[:/]' } |
+                ForEach-Object { [System.IO.Path]::GetRelativePath($script:repoRoot, $_.FullName).Replace('\', '/') } | Sort-Object)
+        $expected.Count | Should -BeGreaterThan 5
+        foreach ($name in $expected) { @($listed.Restored) | Should -Contain $name }
+    }
+
     It '-BestEffort warns for each file that fails, names it, and does not stop' {
         $env:VMF_FAKE_RESTORE_FAIL = 'fleet.bicep'
         try {
@@ -478,9 +489,9 @@ Describe 'CI-BICEP-RESTORE-1: a local test run restores the modules before it cl
 }
 
 # PUBLIC-SYNC-1: this tests this repository's own CI workflows, which run on its own
-# runners (tools/Initialize-VmfCiRunner.ps1). Neither ships, and the public workflows are
+# runners (on-demand-runners/). Neither ships, and the public workflows are
 # different files, so there this is skipped.
-Describe 'BICEP-PIN-1: every workflow step that runs Bicep follows the pin' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+Describe 'BICEP-PIN-1: every workflow step that runs Bicep follows the pin' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
     BeforeAll {
         # Get-VmfWorkflowSteps reads `run: |` blocks. A one-line `run: x` is

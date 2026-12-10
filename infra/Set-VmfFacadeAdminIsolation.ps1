@@ -21,7 +21,7 @@
 # install's own calls take (syncfunctiontriggers, the function list).
 #
 # WHY HERE AND NOT IN THE TEMPLATE. The site is deployed by the Azure Verified
-# Module web/site 0.24.0, the newest there is; it has no parameter for this
+# Module web/site 0.24.1, the version infra/platform.bicep pins; it has no parameter for this
 # property and passes none through, and the published Microsoft.Web/sites
 # 2025-03-01 schema does not list it. Azure returns the property at every
 # api-version from 2023-12-01 to 2025-05-01 (read on the lab install,

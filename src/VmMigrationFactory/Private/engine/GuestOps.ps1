@@ -53,6 +53,53 @@ $script:VmfGuestStartedResult = 'STARTED'
 $script:VmfGuestFollowUpScripts = @($script:VmfGuestChangerScripts + 'Repair-NvmeIoTimeout.ps1' + 'Test-ClusterNode.ps1' + 'cluster-node-check.sh' + 'lvm-devices-refresh.sh' + 'sriov-unmanaged-check.sh' + 'Set-DataDisksOnline.ps1')
 $script:VmfGuestNeutralScripts = @{ windows = 'Get-NeutralMark.ps1'; linux = 'neutral-mark.sh' }
 
+# RUNCOMMAND-PROGRESS-LINE-1: the scripts that have a name an operator knows,
+# for the line written every 5 minutes while Run Command has not answered.
+# The words of the dashboard for the same scripts: guestKernel and guestPrepOs.
+# Any other script gets the fixed sentence "a script".
+$script:VmfGuestScriptPurpose = @{
+    'kernel-update.sh'  = 'the kernel update'
+    'Set-NvmeReady.ps1' = 'the NVMe preparation of the operating system'
+    'nvme-fix.sh'       = 'the NVMe preparation of the operating system'
+}
+
+function Get-VmfGuestWaitLine {
+    <#
+    .SYNOPSIS
+        RUNCOMMAND-PROGRESS-LINE-1: the activity sentence for one event of the
+        wait for a Run Command (Wait-VmfRunCommandAnswer -OnWait). PURE.
+    .DESCRIPTION
+        Run Command gives the output of a script only at the end, so the line
+        says only what the product knows: the script it sent, and when.
+        Returns @{ Outcome; Detail }, or $null for a kind it does not know.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$ScriptName,
+        [Parameter(Mandatory)][string]$Kind,
+        [Parameter()][AllowNull()]$Value
+    )
+    $purpose = $script:VmfGuestScriptPurpose[$ScriptName]
+    switch ($Kind) {
+        'elapsed' {
+            $what = if ($purpose) { $purpose } else { 'a script' }
+            return @{ Outcome = 'info'; Detail = "The product sent $what to the machine $([int]$Value) minutes ago. It waits for the result from Run Command." }
+        }
+        'renewFailed' {
+            $of = if ($purpose) { "the result of $purpose" } else { 'the result of the script' }
+            return @{ Outcome = 'warn'; Detail = ('The product could not renew the hold of the worker on this machine. ' +
+                "It tries again while it waits for $of. The run store said: $Value") }
+        }
+        'renewed' {
+            $n = [int]$Value
+            $tries = if ($n -eq 1) { '1 renewal' } else { "$n renewals" }
+            return @{ Outcome = 'info'; Detail = "The product renewed the hold of the worker on this machine again, after $tries that failed." }
+        }
+    }
+    $null
+}
+
 function Write-VmfGuestAuditEntry {
     <#
     .SYNOPSIS
@@ -133,10 +180,25 @@ function Invoke-VmfGuestScriptOnVm {
     $followUp = [string]$asset.Name -in $script:VmfGuestFollowUpScripts
     $neutralArgs = @{ Os = [string]$asset.Os; ResourceGroupName = $ResourceGroupName; VmName = $VmName; VmId = $VmId; RunPath = $RunPath; After = [string]$asset.Name }
 
+    # RUNCOMMAND-PROGRESS-LINE-1: the line the wait asks for, in the activity
+    # of this machine. Write-VmfStepLine never throws for a line it cannot
+    # write, except a lost lease. Its values are read from $rcWaitFor, a name
+    # no function on the way down holds (the -Operation block runs in the
+    # scope of Invoke-VmfAzOperation).
+    $rcWaitFor = @{ RunPath = $RunPath; VmId = $VmId; Script = [string]$asset.Name }
+    $rcOnWait = {
+        param($Kind, $Value)
+        $said = Get-VmfGuestWaitLine -ScriptName $rcWaitFor.Script -Kind $Kind -Value $Value
+        if ($said) {
+            Write-VmfStepLine -RunPath $rcWaitFor.RunPath -Step 'guestWait' -Outcome $said.Outcome `
+                -VmId $rcWaitFor.VmId -Detail $said.Detail
+        }
+    }
+
     try {
         $raw = Invoke-VmfAzOperation -Name "runcmd:$ScriptName" -RunPath $RunPath -VmId $VmId -Operation {
             Invoke-VmfRunCommand -ResourceGroupName $ResourceGroupName -Name $VmName `
-                -CommandId $commandId -ScriptString $asset.Content @runArgs
+                -CommandId $commandId -ScriptString $asset.Content -OnWait $rcOnWait @runArgs
         }
 
         Write-VmfStoreText -RunPath $RunPath -RelPath "evidence/$evidenceName" -Content $raw

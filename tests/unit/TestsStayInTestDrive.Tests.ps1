@@ -177,12 +177,23 @@ BeforeAll {
 
 Describe 'TEST-WRITES-OUTSIDE-TESTDRIVE-1: no unit test writes at the root of a drive' {
 
+    BeforeAll {
+        # ON-DEMAND-RUNNERS-1: every PowerShell file, in the folders below
+        # tests/unit too (tests/unit/OnDemandRunners was the first).
+        $script:unitFiles = @(Get-ChildItem (Join-Path $script:repoRoot 'tests' 'unit') -Filter '*.ps1' -Recurse)
+    }
+
     It 'reads the unit test files, or it checks nothing' {
-        @(Get-ChildItem (Join-Path $script:repoRoot 'tests' 'unit') -Filter '*.ps1').Count | Should -BeGreaterThan 100
+        $script:unitFiles.Count | Should -BeGreaterThan 100
+    }
+
+    It 'ON-DEMAND-RUNNERS-1: it reads the files in the folders below tests/unit' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot 'OnDemandRunners'))) {
+        $below = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'OnDemandRunners')) + [System.IO.Path]::DirectorySeparatorChar
+        @($script:unitFiles | Where-Object { $_.FullName.StartsWith($below, [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -BeGreaterThan 10
     }
 
     It 'no unit test file sets an environment variable, or writes, at a literal drive-root path' {
-        $all = foreach ($file in Get-ChildItem (Join-Path $script:repoRoot 'tests' 'unit') -Filter '*.ps1') {
+        $all = foreach ($file in $script:unitFiles) {
             $code = Get-VmfCodeOnly -Path $file.FullName -Language PowerShell
             $lines = [IO.File]::ReadAllLines($file.FullName)
             foreach ($finding in (Find-VmfDriveRootWrite -Code $code -Name $file.Name -SourceLines $lines)) { $finding }

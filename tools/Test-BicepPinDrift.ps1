@@ -73,7 +73,7 @@ if (-not $ReleaseProvider) {
 $derivatives = @(
     $pinFile,
     'CI: tools/Sync-VmfBicepVersion.ps1 installs the pin on each runner',
-    'a new runner: infra/ci-runners.bicep and infra/ci-linux-runner.bicep give the pin to the set-up'
+    'a new runner image: the image build of the CI runners installs the pin'
 )
 function New-VmfPinEntry([string]$Kind, [string]$Reason, [string]$Url) {
     [pscustomobject]@{ path = $pinFile; kind = $Kind; reason = $Reason; url = $Url; localDerivatives = $derivatives }

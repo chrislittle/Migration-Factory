@@ -44,13 +44,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '_VmfPartPins.ps1')
+# ON-DEMAND-RUNNERS-PINS-1: _VmfSbom.ps1 brings _VmfPartPins.ps1, and the list of
+# the trees a release does not ship, where a known difference may be.
+. (Join-Path $PSScriptRoot '_VmfSbom.ps1')
 $Root = [System.IO.Path]::GetFullPath($Root)
 if (-not $PinPath) { $PinPath = Join-Path $Root 'infra' 'part-versions.json' }
 
 $pin = Read-VmfPartPins -Path $PinPath
 $refs = Find-VmfOutsidePartReferences -Root $Root
-$findings = Test-VmfPartPinsAgainst -Root $Root -Pin $pin -References $refs
+$findings = Test-VmfPartPinsAgainst -Root $Root -Pin $pin -References $refs -NotShipped @((Get-VmfSbomNotShipped -Root $Root).Path)
 
 if ($findings.Count) {
     foreach ($f in $findings) { Write-Host "PART PIN ($($f.kind)) $($f.key) in $($f.path): $($f.detail)" }

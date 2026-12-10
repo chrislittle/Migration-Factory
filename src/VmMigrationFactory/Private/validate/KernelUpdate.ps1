@@ -164,6 +164,56 @@ function Resolve-VmfKernelUpdate {
     @{ Update = $true; Detail = '' }
 }
 
+function Get-VmfDriverStopReason {
+    <#
+    .SYNOPSIS
+        DRIVER-FLOOR-ADVICE-THIRD-PATH-1: the stop reason of a Linux machine
+        whose kernel is below Microsoft's MANA minimum or has no MANA driver,
+        when no kernel update runs in GUEST_PREP. Pure.
+    .DESCRIPTION
+        The advice of driverBelowFloor is "Choose Update the kernel". It is
+        true only where Resolve-VmfKernelUpdate says the update goes ahead.
+        Everywhere else the stop has the reason of what keeps the update from
+        helping, the same reasons on every path of GUEST_PREP:
+          releaseNotListedForMana         a release Microsoft does not list
+          uekKernelNotListedForMana       a UEK kernel Microsoft does not list
+          kernelUpdateNoRule              no rule for the kernel flavour
+          kernelUpdateCannotReachMinimum  an update cannot reach the minimum
+        Before it, the path with no Update the kernel and a driver verdict that
+        is not FAIL (an Ubuntu -azure-fips kernel, Oracle Linux 9 on UEK R7, an
+        unlisted release) said driverBelowFloor (CODE-AUDIT-1, CHECKS-2).
+        An answer that names no cause (no distribution reported, Windows) stays
+        driverBelowFloor. -UpdateChosen: the person chose Update the kernel,
+        so the stop also says why the product did not update it.
+    .OUTPUTS
+        @{ Update = <bool>; Reason; Detail = -Detail, then why the update
+           cannot help; PlanDetail = Resolve-VmfKernelUpdate's words }
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Os,
+        [Parameter()][AllowNull()]$Facts,
+        # The words of the reading that stops the machine.
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Detail,
+        [Parameter()][switch]$UpdateChosen,
+        [Parameter()][AllowNull()]$Floors
+    )
+    $plan = Resolve-VmfKernelUpdate -Os $Os -Facts $Facts -Floors $Floors
+    $planDetail = [string]$plan.Detail
+    # Each reason is written as Reason = '<code>', the form the stop-reasons
+    # test reads to know which codes the engine gives (StopReasons.Tests.ps1).
+    $why = "$Detail $planDetail"
+    if ($plan.Update) { return @{ Update = $true; Reason = 'driverBelowFloor'; Detail = $Detail; PlanDetail = $planDetail } }
+    if ($plan.Unlisted) { return @{ Update = $false; Reason = 'releaseNotListedForMana'; Detail = $why; PlanDetail = $planDetail } }
+    if ($plan.UekNotListed) { return @{ Update = $false; Reason = 'uekKernelNotListedForMana'; Detail = $why; PlanDetail = $planDetail } }
+    if ($plan.NoRule) { return @{ Update = $false; Reason = 'kernelUpdateNoRule'; Detail = $why; PlanDetail = $planDetail } }
+    if ($plan.CannotReach) { return @{ Update = $false; Reason = 'kernelUpdateCannotReachMinimum'; Detail = $why; PlanDetail = $planDetail } }
+    # No cause named: driverBelowFloor. With Update the kernel chosen, the
+    # stop also says why the product did not update it.
+    @{ Update = $false; Reason = 'driverBelowFloor'; Detail = $(if ($UpdateChosen) { $why } else { $Detail }); PlanDetail = $planDetail }
+}
+
 function Get-VmfKernelUpdateReach {
     <#
     .SYNOPSIS
@@ -329,6 +379,48 @@ function Get-VmfDriverCheckLine {
     if ($status -ne 'FAIL' -or -not $UpdateKernel -or -not [string]$Verdict.MinKernel) { return $line }
     if (-not (Resolve-VmfKernelUpdate -Os $Os -Facts $Facts -Floors $Floors).Update) { return $line }
     "The kernel $([string]$Facts.kernelVersion) is below the minimum version $([string]$Verdict.MinKernel) that Microsoft lists for $([string]$Facts.distroId) $([string]$Facts.distroVersion). The product updates the kernel now, as chosen for this machine."
+}
+
+function Get-VmfKernelUpdateStartLine {
+    <#
+    .SYNOPSIS
+        ORACLE-UEK7-FLOOR-LINE-1: the Activity line written when the kernel
+        update starts. Pure.
+    .DESCRIPTION
+        Two UEK kernels reach the update. A UEK R8 kernel below the minimum of
+        its row (Resolve-VmfKernelUpdate: a listed kernel) keeps the words for
+        a kernel below the minimum. A UEK kernel that no row covers (UEK R7)
+        reaches it only when the UEK R8 repository of its release is enabled.
+        Only for that kernel, and only when the machine reported that
+        repository in uekRepositories, the line names the UEK kernel, UEK R8
+        and the repository, and says that the driver is checked again
+        (Invoke-VmfKernelUpdateStep reads mana-check.sh after the restart).
+        Before it, the line said "has no MANA driver, or is below the minimum
+        version", which is neither for a UEK R7 kernel. Any other kernel keeps
+        those words.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$KernelBefore,
+        [Parameter()][AllowNull()]$Facts,
+        [Parameter()][AllowNull()]$Floors
+    )
+    $generic = "The kernel $KernelBefore has no MANA driver, or is below the minimum version that Microsoft lists. The product updates the kernel with the package manager of the distribution, as chosen for this machine."
+    if ($KernelBefore -notmatch '(?i)uek') { return $generic }
+    $f = if ($Floors) { $Floors } else { Get-VmfDriverFloors }
+    $r8 = $f.mana.linux.uekR8
+    $version = if ($Facts) { [string]$Facts.distroVersion } else { '' }
+    $major = ($version -split '\.')[0]
+    $repo = @($r8.repositories) | Where-Object { [string]$_.versionId -eq $major } | Select-Object -First 1
+    if (-not $repo) { return $generic }
+    # Review (2026-12-09): a UEK R8 kernel below its minimum has a row, and the
+    # repository is said only when the machine reported it as enabled.
+    $id = if ($Facts) { [string]$Facts.distroId } else { '' }
+    if (Find-VmfManaTableEntry -DistroId $id -DistroVersion $version -Kernel $KernelBefore -Floors $f) { return $generic }
+    $reported = if ($Facts -and $Facts.PSObject.Properties['uekRepositories']) { [string]$Facts.uekRepositories } else { '' }
+    if (@($reported -split '\s+' | Where-Object { $_ }) -notcontains [string]$repo.repository) { return $generic }
+    "The machine runs the UEK kernel $KernelBefore. Microsoft lists UEK R8 (kernel series $($r8.kernelSeries)) for MANA. The $($repo.repository) repository is enabled on the machine. The product updates the $($r8.package) package with the package manager, as chosen for this machine. Then the product checks the driver again."
 }
 
 function Get-VmfKernelUpdateOutcome {

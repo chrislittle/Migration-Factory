@@ -60,3 +60,54 @@ Describe 'TEST-STUB-1: a stand-in function is removed in the form that removes i
         "Remove-Item 'function:\az-helper'" -match "(?i)$script:removeVerb[^\r\n]*'?function:[\\/]?az(?=['\s,]|$)" | Should -BeFalse
     }
 }
+
+# ON-DEMAND-RUNNERS-1: an environment variable is the same kind of leak as a
+# stand-in. ScalerServices.Tests.ps1 set IDENTITY_ENDPOINT and IDENTITY_HEADER
+# and left them set; a later file in the same test process then saw a managed
+# identity endpoint, and the engine's worker refused its test seams
+# (ClaimKeptAfterWave.Tests.ps1 failed 2 tests after it). The rule, read from
+# each file's syntax tree (strings and comments do not count): every
+# environment variable a file sets is also read in it (saved, to put back) or
+# named in an Env: path (removed). It covers the tests of the on-demand CI
+# runners; older files are ENV-LEAK-CHECK-ALL-1.
+Describe 'ON-DEMAND-RUNNERS-1: a test file puts back each environment variable it sets' {
+    BeforeAll {
+        function script:Get-VmfEnvLeak {
+            param([string]$Text, [string]$Name = 'probe')
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null)
+            $isEnv = { param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.DriveName -eq 'env' }
+            $set = [ordered]@{}
+            $back = @{}
+            foreach ($v in $ast.FindAll($isEnv, $true)) {
+                $key = $v.VariablePath.UserPath.Substring(4).ToUpperInvariant()
+                $parent = $v.Parent
+                if ($parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and [object]::ReferenceEquals($parent.Left, $v)) {
+                    if (-not $set.Contains($key)) { $set[$key] = $v.Extent.StartLineNumber }
+                }
+                else { $back[$key] = $true }
+            }
+            foreach ($s in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
+                foreach ($m in [regex]::Matches($s.Value, '(?i)(?<![\w$])env:\\?(?<n>[A-Za-z_][A-Za-z0-9_]*)')) { $back[$m.Groups['n'].Value.ToUpperInvariant()] = $true }
+            }
+            foreach ($key in $set.Keys) { if (-not $back.ContainsKey($key)) { "$Name`:$($set[$key]) sets `$env:$key and never saves or removes it" } }
+        }
+    }
+
+    It 'the check finds a variable set and left, and passes one saved or removed' {
+        @(Get-VmfEnvLeak "It 'x' { `$env:IDENTITY_ENDPOINT = 'http://localhost' }").Count | Should -Be 1
+        @(Get-VmfEnvLeak "`$old = `$env:X; try { `$env:X = 'a' } finally { `$env:X = `$old }").Count | Should -Be 0
+        @(Get-VmfEnvLeak "`$env:Y = 'a'; Remove-Item Env:Y").Count | Should -Be 0
+        @(Get-VmfEnvLeak "`$env:Y = 'a'; Remove-Item 'env:\Y'").Count | Should -Be 0
+        # A child script in a string sets its own process's variable: not read.
+        @(Get-VmfEnvLeak "`$child = '`$env:Z = 1'").Count | Should -Be 0
+        # Another variable's put-back does not excuse this one.
+        @(Get-VmfEnvLeak "`$env:A = 1; `$env:B = 1; Remove-Item Env:A").Count | Should -Be 1
+    }
+
+    It 'no test of the on-demand CI runners leaves an environment variable set' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot 'OnDemandRunners'))) {
+        $files = @(Get-ChildItem (Join-Path $PSScriptRoot 'OnDemandRunners') -Recurse -Filter '*.ps1')
+        $files.Count | Should -BeGreaterThan 10
+        $leaks = foreach ($file in $files) { Get-VmfEnvLeak -Text ([System.IO.File]::ReadAllText($file.FullName)) -Name $file.Name }
+        @($leaks) | Should -BeNullOrEmpty
+    }
+}

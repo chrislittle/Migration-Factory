@@ -128,13 +128,24 @@ Describe 'COMMENT-TRAP-1: it reads a file and picks the language from it' {
 
 Describe 'COMMENT-TRAP-1: and the tests that need it use it' {
 
+    BeforeAll {
+        # ON-DEMAND-RUNNERS-1: the test files in the folders below tests/unit
+        # too (tests/unit/OnDemandRunners was the first).
+        $script:commentTrapFiles = @(Get-ChildItem $PSScriptRoot -Filter '*.Tests.ps1' -File -Recurse)
+    }
+
+    It 'ON-DEMAND-RUNNERS-1: it reads the test files in the folders below tests/unit' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot 'OnDemandRunners'))) {
+        $below = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'OnDemandRunners')) + [System.IO.Path]::DirectorySeparatorChar
+        @($script:commentTrapFiles | Where-Object { $_.FullName.StartsWith($below, [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -BeGreaterThan 10
+    }
+
     It 'no test file strips comments by dropping lines any more' {
         # THE WHOLE POINT. Nine files carried
         #   Where-Object { $_.TrimStart() -notlike '#*' }
         # or its // twin, and every one of them had the trailing-comment hole.
         # A test that reads its own file is exempt: this one names the pattern
         # in order to forbid it.
-        $bad = foreach ($f in Get-ChildItem $PSScriptRoot -Filter '*.Tests.ps1' -File) {
+        $bad = foreach ($f in $script:commentTrapFiles) {
             if ($f.Name -eq 'CodeOnly.Tests.ps1') { continue }
             $text = Get-Content $f.FullName -Raw
             if ($text -match "notlike '#\*'" -or $text -match "notmatch '\^.s\*\(//") { $f.Name }

@@ -73,17 +73,18 @@ Select the name of an assessment in the list. The report opens in a panel on the
 
 ![The workload types at the end of an assessment's report](../images/assessment-workload.png)
 
-Microsoft sorts workloads into patterns for the move to v6 and v7. The assessment gives each machine one of these types, in this order:
+Microsoft sorts workloads into patterns for the move to v6 and v7. A type that matches a pattern has the name of that pattern, from [Microsoft: workload modernization categories](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/lifecycle/sizes-v6-v7-modernization-discover). The assessment gives each machine one of these types, in this order:
 
 | Workload type | What the assessment does |
 |---|---|
-| Vendor appliance | Stops it. A network virtual appliance, a storage or backup appliance, or a machine in an Azure managed application. The vendor certifies its sizes. |
-| Managed by a service | Leaves it alone. A service owns its resource group, or the machine is in an Azure CycleCloud cluster. |
-| Node pool or scale set | Leaves it alone. AKS, Azure Red Hat OpenShift or a scale set owns it. |
-| Pooled AVD host | Leaves it alone, as it does every session host. |
-| Cluster or database | Stops a failover cluster on a shared disk, an Always On availability group member and SAP. Warns for a single SQL Server machine, which can still move. |
-| Standalone machine | Nothing about the type stops it. Its findings decide whether it can migrate. |
-| Type not checked | Warns. The scan could not read a fact, so the machine is not called standalone. |
+| Certified ISV virtual appliances | Stops it. A network virtual appliance, a storage or backup appliance, or a machine in an Azure managed application. The vendor certifies its sizes. |
+| Service-managed compute | Leaves it alone. A service owns its resource group. |
+| Customer-replaceable compute pools | Leaves it alone. AKS, Azure Red Hat OpenShift, Azure CycleCloud or a scale set owns it. |
+| Image-based desktop and application hosts | Leaves it alone, as it does every session host. A pooled Azure Virtual Desktop session host has this type. |
+| Stateful and clustered workloads | Stops a failover cluster on a shared disk, an Always On availability group member and SAP. Warns for a single SQL Server machine, which can still move. |
+| Possible cluster node | Warns. A fact in Azure shows that the machine can be a cluster node. Checking stops a cluster node before anything changes. |
+| Customer-managed application and infrastructure VMs | Nothing about the type stops it. Its findings decide whether it can migrate. A personal Azure Virtual Desktop session host has this type, and the assessment leaves it alone as a session host. |
+| Type not checked | Warns. The scan could not read a fact, so the machine does not get the type Customer-managed application and infrastructure VMs. |
 
 The assessment finds a network virtual appliance from the Marketplace image or the Marketplace purchase plan. Azure keeps the purchase plan on a machine made from a gallery copy of a Marketplace image. The list of appliances comes from the Microsoft Azure Policy definition "Configure Marketplace Network Virtual Appliances (NVAs) to add a MANA support tag".
 
@@ -95,7 +96,7 @@ The assessment finds a machine in an Azure CycleCloud cluster from the tags that
 
 The assessment also leaves alone a machine on an Azure Dedicated Host and a machine with hibernation enabled. Both are outside the scope of this tool. Azure records the dedicated host or the host group on the machine, and the note on the machine names them. Azure also records the setting hibernationEnabled on the machine.
 
-Some workloads have no fact in Azure that shows them, for example a domain controller or a self-hosted build agent. The assessment calls such a machine standalone, so look for them yourself. [What an assessment can find](../reference/assessment-findings.md) lists them.
+Some workloads have no fact in Azure that shows them, for example a domain controller or a self-hosted build agent. The assessment gives such a machine the type Customer-managed application and infrastructure VMs, so look for them yourself. [What an assessment can find](../reference/assessment-findings.md) lists them.
 
 ## What the scan could not read
 

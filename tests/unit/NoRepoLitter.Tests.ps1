@@ -57,7 +57,10 @@ Describe 'LITTER-1: nothing writes into the repository' {
             'docker', 'docs', 'infra', 'lab', 'samples', 'schemas', 'src', 'tests', 'tools',
             # PUBLIC-PIPELINE-1: the public repository's own files, which the
             # public export copies over their private twins.
-            'public'
+            'public',
+            # ON-DEMAND-RUNNERS-1: the on-demand CI runners, which serve this
+            # repository's CI. They do not ship.
+            'on-demand-runners'
         )
         # Anything git IGNORES is declared local state - `runs/` is the lab
         # store, named in .gitignore with a reason beside it. The litter this

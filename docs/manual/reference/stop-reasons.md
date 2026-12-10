@@ -563,6 +563,16 @@ Microsoft lists UEK R8 for MANA, and not this UEK kernel. The product installs U
 
 **Try again?** Correct what the entry names, then try the machine again.
 
+## The kernel has no Mellanox driver
+
+The target size can give the Mellanox adapter for accelerated networking. The Linux kernel of this machine has no mlx4_core driver and no mlx5_core driver. Azure does not update this driver inside the machine. Without the driver, accelerated networking does not work on a Mellanox host, so the move stops. A machine that started on a MANA host is also rolled back, because a later start can put it on a Mellanox host.
+
+**The machine:** Nothing was changed, or the product rolled the machine back. The panel of the machine says which.
+
+**What to do:** Install a kernel that has the mlx4_core or mlx5_core driver, and restart the machine. Or choose a target size that cannot give the Mellanox adapter on the Choose each target step, then plan again. Or leave the machine out of this migration.
+
+**Try again?** Correct what the entry names, then try the machine again.
+
 ## The machine could not be shut down
 
 Azure did not complete the shutdown. If the preparation had changed the machine, the product rolled it back from the first safety copy. If the rollback could not shut the machine down either, the machine keeps the preparation. If the preparation did not change the machine, the product returned it to the power state that it had before the move. If the machine was running before the move, or the product has no record of its power state, the product started it again. If the machine was not running before the move, the product stopped it again, in the same power state that it had. Then nothing on the machine changed. If the product could not start it or stop it again, the stop says so. The panel then says that the machine is not as it was.

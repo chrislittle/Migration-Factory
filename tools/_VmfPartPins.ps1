@@ -30,6 +30,12 @@
         by that list, never by the file's name or its first line, so a saved
         copy with no version line is found too)
       - a module in a requirements.psd1            psmodule:<name>
+      - a marketplace virtual machine image (a     vmimage:<publisher>/<offer>/<sku>
+        block with publisher, offer, sku and version, in a .bicep, .ps1 or
+        .psm1 file; PINS-VM-IMAGES-1). Its value is the version: 'latest' must
+        be listed under updatesItself with the reason it follows the newest
+        image, and an exact version is a pin in the line itself (a version of
+        a marketplace image does not change)
     PIN-RUNTIME-1: Azure installs the last two kinds when the service starts,
     so each must name ONE version: a module version of three or four numbers,
     and a bundle version in NuGet's exact form [x.y.z]. Any other value is a
@@ -81,6 +87,70 @@ function Read-VmfPartPins {
             }
         }
     }
+    # ON-DEMAND-RUNNERS-PINS-1: a part that only one tree uses, a tree the
+    # release does not ship (the bill of materials leaves the part out).
+    foreach ($part in @($pin.parts)) {
+        $only = $part.PSObject.Properties['usedOnlyIn']
+        if ($only -and [string]$only.Value -notmatch '^[\w.-]+(/[\w.-]+)*$') {
+            throw "$Path gives $($part.key) the usedOnlyIn '$($only.Value)', which is not a folder of the repository (for example on-demand-runners)."
+        }
+    }
+    # CI-RUNNER-TOOL-PINS-1: the sha256 an install script checks a download
+    # against, beside the version it names: the file it is of (with
+    # {version}), the version it was taken for, the sha256 as the publisher
+    # gives it, and each file that has
+    # it. -UpdateBaseline cannot take a sha256 from these publishers, so it
+    # refuses such a part (Test-VmfPartPinDrift.ps1).
+    foreach ($part in @($pin.parts)) {
+        if (-not $part.PSObject.Properties['hashes']) { continue }
+        foreach ($h in @($part.hashes)) {
+            if (-not $h -or -not ([string]$h.asset).Contains('{version}')) {
+                throw "$Path gives $($part.key) an entry in hashes with the asset '$(if ($h) { $h.asset })', which has no {version}. Name the file the sha256 is of, for example actions-runner-win-x64-{version}.zip."
+            }
+            if ([string]$h.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+                throw "$Path gives $($h.asset) of $($part.key) in hashes the sha256 '$($h.sha256)', which is not a sha256 (64 lower-case hex characters)."
+            }
+            if (-not @(@($h.paths) | Where-Object { [string]$_ }).Count -or @(@($h.paths) | Where-Object { -not [string]$_ }).Count) {
+                throw "$Path gives $($h.asset) of $($part.key) in hashes no list of files, or an empty one. Name each file that checks the download against the sha256."
+            }
+            if (-not [string]$h.version) {
+                throw "$Path gives $($h.asset) of $($part.key) in hashes no version. Name the version the sha256 was taken for."
+            }
+        }
+    }
+    # ON-DEMAND-RUNNERS-AUTO-REBUILD-1: files that take the newest release at
+    # each build, checked against the sha256 the publisher gives for it; the
+    # pin is their fallback build. Each is one of the part's references, and
+    # the entry says why.
+    foreach ($part in @($pin.parts)) {
+        $newest = $part.PSObject.Properties['newestAtBuild']
+        if (-not $newest) { continue }
+        $files = @(@($newest.Value.paths) | Where-Object { [string]$_ })
+        if (-not $files.Count -or @(@($newest.Value.paths) | Where-Object { -not [string]$_ }).Count -or -not [string]$newest.Value.why) {
+            throw "$Path gives $($part.key) a newestAtBuild with no list of files, an empty one, or no why. Name each file that takes the newest release at a build, and why."
+        }
+        $referenced = @(@($part.references) | ForEach-Object { [string]$_.path })
+        foreach ($file in $files) {
+            if ($referenced -cnotcontains $file) {
+                throw "$Path gives $($part.key) a newestAtBuild that names $file, which is not one of its references. Name only a file that also names the pin, its fallback."
+            }
+        }
+    }
+    # ON-DEMAND-RUNNERS-PINS-1: a reference that differs from its pin on
+    # purpose names the exact text it has, and the item that moves it.
+    foreach ($d in @($pin.knownDifferences)) {
+        if (-not $d) { continue }
+        foreach ($field in 'key', 'path', 'value', 'why') {
+            if (-not [string]$d.$field) { throw "$Path has an entry in knownDifferences with no $field. Each entry names the key, the path, the value the line has, the item that moves it, and why." }
+        }
+        if ([string]$d.item -notmatch '^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-\d+$') {
+            throw "$Path has an entry in knownDifferences for $($d.path) with the item '$($d.item)', which is not an item ID (for example THING-MOVES-1). Name the open item that moves the line."
+        }        # PIN-ACTIONS-1: an action is named only by its full commit id, also
+        # while its line differs from the pin.
+        if ([string]$d.key -like 'action:*' -and [string]$d.value -cnotmatch '^[0-9a-f]{40}$') {
+            throw "$Path has an entry in knownDifferences for $($d.key) in $($d.path) with the value '$($d.value)', which is not a full commit id (40 lower-case hex characters). A label such as v7 can move to new code."
+        }
+    }
     # PINS-COVER-2: the .js and .css files the repository wrote. Every other
     # one in src/dashboard and docs/manual is an outside part.
     $own = $pin.PSObject.Properties['ownFiles']
@@ -103,6 +173,48 @@ function Get-VmfPartSourceUrl {
     if ([string]$Part.latest.source -ne 'npm' -or -not [string]$Part.latest.package) { return $null }
     $package = [string]$Part.latest.package
     'https://registry.npmjs.org/' + $package + '/-/' + $package.Split('/')[-1] + '-' + $Version + '.tgz'
+}
+
+# PART-PINS-TEST-PACKAGE-MISSING-1 (2026-12-05): an npm package (a gzip of a
+# tar whose entries are under package/) is unpacked with .NET, never with a tar
+# program from the PATH. Which tar runs depends on the PATH (Windows' own, or
+# one from Git for Windows that reads C: in a path as a host), and a full suite
+# once failed 8 tests with a package that tar never made. TarFile refuses an
+# entry that would land outside $Destination. $Destination is made absolute
+# here: a .NET call resolves a relative path against the process folder, not
+# the PowerShell location.
+#
+# PART-PINS-REFUSAL-TEMP-LEFT-1 (2026-12-05): it unpacks the bytes the caller
+# checked against the package's integrity, never the file again by its path:
+# two reads of one file are two sets of bytes when something changes it
+# between them. The bytes are read twice in memory. The first pass refuses
+# any entry that is not a file or a folder (a symbolic link, a hard link, a
+# device): TarFile refuses only a link whose target is outside $Destination
+# (MEASURED 2026-12-05 on .NET 10: a hard link inside it was made), and an
+# npm package holds files only. The second pass is TarFile, which
+# refuses an entry outside $Destination and, with overwrite off, a second
+# entry of one name.
+function Expand-VmfNpmPackage {
+    param([Parameter(Mandatory)][byte[]]$Bytes, [Parameter(Mandatory)][string]$Destination)
+    $to = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+    $allowed = @([System.Formats.Tar.TarEntryType]::RegularFile, [System.Formats.Tar.TarEntryType]::V7RegularFile,
+        [System.Formats.Tar.TarEntryType]::Directory, [System.Formats.Tar.TarEntryType]::GlobalExtendedAttributes)
+    $gzip = [System.IO.Compression.GZipStream]::new([System.IO.Stream][System.IO.MemoryStream]::new($Bytes, $false), [System.IO.Compression.CompressionMode]::Decompress)
+    try {
+        $reader = [System.Formats.Tar.TarReader]::new([System.IO.Stream]$gzip, $false)
+        try {
+            while ($null -ne ($entry = $reader.GetNextEntry($false))) {
+                if ($entry.EntryType -notin $allowed) {
+                    throw "The package has the entry '$($entry.Name)' of the type $($entry.EntryType). A package holds only files and folders."
+                }
+            }
+        }
+        finally { $reader.Dispose() }
+    }
+    finally { $gzip.Dispose() }
+    $gzip = [System.IO.Compression.GZipStream]::new([System.IO.Stream][System.IO.MemoryStream]::new($Bytes, $false), [System.IO.Compression.CompressionMode]::Decompress)
+    try { [System.Formats.Tar.TarFile]::ExtractToDirectory([System.IO.Stream]$gzip, $to, $false) }
+    finally { $gzip.Dispose() }
 }
 
 # MERMAID-CONTENTS-1 (2026-11-08): a library a saved file carries
@@ -211,6 +323,9 @@ function Get-VmfRelativePath([string]$Root, [string]$Path) {
 
 function Get-VmfPartScanFiles {
     param([string]$Root)
+    # ON-DEMAND-RUNNERS-PINS-1: on-demand-runners/ (the on-demand CI runners)
+    # is read like the rest; its parts are pinned in the same file, and a part
+    # only the runners use says so with usedOnlyIn.
     $skip = @('.git', 'tests', 'node_modules', '.azure')
     $stack = [System.Collections.Generic.Stack[string]]::new()
     $stack.Push($Root)
@@ -225,6 +340,48 @@ function Get-VmfPartScanFiles {
             else { $item }
         }
     }
+}
+
+# PINS-VM-IMAGES-1: each block with no block inside it ({ } in Bicep, @{ } in
+# PowerShell) that names a publisher, an offer and a sku as quoted text, with
+# the version it names (quoted text, or the expression as written). Given the
+# code-only text; the line is the line of the version.
+function Find-VmfVmImageReferences {
+    param([AllowEmptyString()][string]$Text)
+    foreach ($block in [regex]::Matches($Text, '\{(?<body>[^{}]*)\}')) {
+        $body = $block.Groups['body'].Value
+        $field = @{}
+        foreach ($name in 'publisher', 'offer', 'sku') {
+            $m = [regex]::Match($body, "(?i)\b$name\s*[:=]\s*'(?<v>[^']*)'")
+            if (-not $m.Success) { break }
+            $field[$name] = $m.Groups['v'].Value
+        }
+        if ($field.Count -ne 3) { continue }
+        $version = [regex]::Match($body, "(?i)\bversion\s*[:=]\s*(?:'(?<v>[^']*)'|(?<v>[^\s;,}]+))")
+        if (-not $version.Success) { continue }
+        $at = $block.Groups['body'].Index + $version.Index
+        [pscustomobject]@{
+            key   = "vmimage:$($field.publisher)/$($field.offer)/$($field.sku)"
+            value = $version.Groups['v'].Value
+            line  = ([regex]::Matches($Text.Substring(0, $at), "`n")).Count + 1
+            text  = $version.Value
+        }
+    }
+}
+
+# PINS-VM-IMAGES-1: PowerShell text with each comment made spaces, character
+# for character, so each line keeps its number (Get-VmfCodeOnly puts one space
+# for a comment, and a block comment then moves every line after it).
+function Get-VmfPowerShellCodeSameLines {
+    param([AllowEmptyString()][string]$Text)
+    $tokens = $null; $errors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errors)
+    $chars = $Text.ToCharArray()
+    foreach ($token in $tokens) {
+        if ($token.Kind -ne 'Comment') { continue }
+        for ($i = $token.Extent.StartOffset; $i -lt $token.Extent.EndOffset; $i++) { if ($chars[$i] -ne "`n" -and $chars[$i] -ne "`r") { $chars[$i] = ' ' } }
+    }
+    -join $chars
 }
 
 function Find-VmfOutsidePartReferences {
@@ -276,6 +433,7 @@ function Find-VmfOutsidePartReferences {
         if ($name -like '*.bicep' -or $name -like '*.bicepparam' -or $name -eq 'bicepconfig.json') {
             $text = if ($name -eq 'bicepconfig.json') { [System.IO.File]::ReadAllText($file) } else { Get-VmfCodeOnly -Path $file -Language CStyle }
             $lines = $text -split "`n"
+            if ($name -like '*.bicep') { foreach ($vm in @(Find-VmfVmImageReferences $text)) { Add-Ref $vm.key $vm.value $rel $vm.line $vm.text } }
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($name -ne 'bicepconfig.json') {
                     $seen = [System.Collections.Generic.HashSet[int]]::new()
@@ -386,6 +544,17 @@ function Find-VmfOutsidePartReferences {
             continue
         }
 
+        # 7. (PINS-VM-IMAGES-1) A marketplace virtual machine image a script
+        # names in a hashtable (lab/deploy.ps1). Code only, so a commented
+        # block is not a reference; only a file that names a publisher and a
+        # sku is parsed.
+        if ($name -like '*.ps1' -or $name -like '*.psm1') {
+            $raw = [System.IO.File]::ReadAllText($file)
+            if ($raw -match '(?i)\bpublisher\b' -and $raw -match '(?i)\bsku\b') {
+                foreach ($vm in @(Find-VmfVmImageReferences (Get-VmfPowerShellCodeSameLines $raw))) { Add-Ref $vm.key $vm.value $rel $vm.line $vm.text }
+            }
+        }
+
         # 6. A module the service takes from the gallery. PIN-RUNTIME-1: the
         # text is the module's line up to the end of its version, so
         # -UpdateBaseline can move it, and the line is the real one.
@@ -416,7 +585,13 @@ function Test-VmfPartPinsAgainst {
         unpinned, floating),
         key, path and detail. No finding is the only pass.
     #>
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Pin, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$References)
+    param(
+        [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Pin, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$References,
+        # ON-DEMAND-RUNNERS-PINS-1: the trees a release does not ship
+        # (Get-VmfSbomNotShipped). A known difference may be only in one: a
+        # shipped line that differs from its pin is a defect, never an entry.
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$NotShipped
+    )
     $Root = [System.IO.Path]::GetFullPath($Root)
     $findings = [System.Collections.Generic.List[object]]::new()
     function Add-Finding($kind, $key, $path, $detail) {
@@ -455,8 +630,44 @@ function Test-VmfPartPinsAgainst {
         }
     }
 
+    # ON-DEMAND-RUNNERS-PINS-1: the references that differ from their pin on
+    # purpose, by key, path and exact value; each must still be in the
+    # repository, and must be from a pin.
+    $known = @{}
+    foreach ($d in @($Pin.knownDifferences)) {
+        if (-not $d) { continue }
+        if (-not $pinned.ContainsKey([string]$d.key)) {
+            Add-Finding 'mismatch' $d.key $d.path "knownDifferences names $($d.key), and the pin file does not list it under parts. A known difference is a line that differs from a pin."
+            continue
+        }
+        $inTree = @($NotShipped | Where-Object { $_ -and ([string]$d.path).StartsWith("$_/", [System.StringComparison]::Ordinal) }).Count
+        if (-not $inTree) {
+            Add-Finding 'mismatch' $d.key $d.path "knownDifferences names this file, which a release ships. A shipped line must match its pin: move the line, and remove the entry."
+            continue
+        }
+        $known["$($d.key)|$($d.path)|$($d.value)"] = [pscustomobject]@{ entry = $d; seen = $false }
+    }
+
     $used = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($ref in $References) {
+        # ON-DEMAND-RUNNERS-PINS-1: a part only one tree uses must not be named
+        # outside it, or the bill of materials leaves out a part a release uses.
+        if ($pinned.ContainsKey($ref.key)) {
+            $only = $pinned[$ref.key].PSObject.Properties['usedOnlyIn']
+            if ($only -and -not ([string]$ref.path).StartsWith("$($only.Value)/", [System.StringComparison]::Ordinal)) {
+                Add-Finding 'mismatch' $ref.key $ref.path "Line $($ref.line) names $($ref.text), and the pin says only $($only.Value) uses $($ref.key) (usedOnlyIn), so the bill of materials leaves it out. Remove usedOnlyIn from the pin, or the line."
+            }
+        }
+        # PINS-VM-IMAGES-1: an exact version of a marketplace image is a pin in
+        # the line itself; 'latest' needs its entry under updatesItself.
+        if ($ref.key -like 'vmimage:*' -and [string]$ref.value -match '^\d+(\.\d+){2,3}$') { continue }
+        # ON-DEMAND-RUNNERS-PINS-1: the exact line a known difference names.
+        $knownKey = "$($ref.key)|$($ref.path)|$($ref.value)"
+        if ($known.ContainsKey($knownKey)) {
+            $known[$knownKey].seen = $true
+            $null = $used.Add($ref.key)
+            continue
+        }
         # PIN-RUNTIME-1: a part Azure installs when the service starts names
         # one version, or Azure picks one that nobody tested.
         $exact = switch -Wildcard ($ref.key) {
@@ -610,6 +821,31 @@ function Test-VmfPartPinsAgainst {
             }
         }
     }
+    # CI-RUNNER-TOOL-PINS-1: each recorded sha256 is in every file the pin
+    # names. A version and its sha256 are written in more than one script (a
+    # fixed runner's set-up and an on-demand runner's image), so a move of one
+    # copy leaves the other behind; the version is held by the references
+    # above, and the sha256 here.
+    foreach ($part in @($Pin.parts)) {
+        if (-not $part.PSObject.Properties['hashes']) { continue }
+        foreach ($h in @($part.hashes)) {
+            $asset = ([string]$h.asset).Replace('{version}', [string]$part.version)
+            # A sha256 is of one release. A pin moved to another version with
+            # the old sha256 left beside it (in the pin and in every script)
+            # passes the sha256 check below, and the download then fails its
+            # check on every new runner: the entry names the version it is of.
+            if ([string]$h.version -ne [string]$part.version) {
+                Add-Finding 'mismatch' $part.key 'infra/part-versions.json' "The pin for $($part.key) is $($part.version), and the sha256 of $($h.asset) in hashes was taken for $($h.version). A version and its sha256 move together: take the sha256 of $asset from the publisher."
+            }
+            foreach ($path in @($h.paths)) {
+                $file = Join-Path $Root $path
+                if (-not (Test-Path -LiteralPath $file)) { Add-Finding 'missing' $part.key $path "The pin records the sha256 of $asset in this file, and the file is not there."; continue }
+                if (-not [System.IO.File]::ReadAllText($file).Contains([string]$h.sha256)) {
+                    Add-Finding 'mismatch' $part.key $path "It does not have the sha256 $($h.sha256) of $asset, which the pin for $($part.key) $($part.version) records. A version and its sha256 move together, in every file the pin names."
+                }
+            }
+        }
+    }
     # MANUAL-MERMAID-1: a pin under its floor names a version with known
     # advisories. Compared as numbers: 1.10.0 is above 1.9.0.
     foreach ($part in @($Pin.parts)) {
@@ -625,6 +861,11 @@ function Test-VmfPartPinsAgainst {
     foreach ($key in $itself.Keys) {
         if (-not $used.Contains($key)) {
             Add-Finding 'unused' $key 'infra/part-versions.json' "Nothing in the repository uses $key any more. Remove it from updatesItself."
+        }
+    }
+    foreach ($k in $known.Values) {
+        if (-not $k.seen) {
+            Add-Finding 'unused' $k.entry.key $k.entry.path "knownDifferences names $($k.entry.value) in this file, and no line has it any more. When $($k.entry.item) moved the line, remove the entry."
         }
     }
     , $findings.ToArray()

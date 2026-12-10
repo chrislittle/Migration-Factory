@@ -322,6 +322,14 @@
     agoMinutes: ['{n} minute ago', '{n} minutes ago'],
     agoHours: ['{n} hour ago', '{n} hours ago'],
     agoDays: ['{n} day ago', '{n} days ago'],
+    // KERNEL-UPDATE-EDGES-1: what happened to the kernel update of a Linux
+    // machine. The engine has the same words (Get-VmfKernelUpdateWords).
+    kernelUpdatedFrom: 'The product updated the kernel from {before} to {after}.',
+    kernelUpdatedUnread: 'The product updated kernel {before} to a newer version.',
+    kernelRolledBack: 'Then the product rolled the machine back from the first safety copy. That copy has kernel {before}.',
+    kernelRestored: 'Then a person restored the machine from the safety copy Before the migration. That copy has kernel {before}.',
+    kernelFailed: 'The kernel update failed. The rollback to the first safety copy has not ended.',
+    kernelFailedBack: 'The kernel update failed. The product rolled the machine back from the first safety copy. That copy has kernel {before}.',
   };
 
   // Which page this is. ONE definition: the menu and the guide both need it,
@@ -4007,6 +4015,38 @@ Why:
   function anOutcomeNames(entries, row, nameOf) {
     return (entries ?? []).filter(e => anOutcomeRow(e) === row).map(e => nameOf(e.vmId));
   }
+  /** KERNEL-UPDATE-EDGES-1: what happened to the kernel update of a machine,
+   *  from its record (captured.kernelUpdate) and its last restore. The engine
+   *  twin is Get-VmfKernelUpdateStanding; both are held to
+   *  tests/fixtures/kernel-update-outcomes.json. A rollback writes putBackUtc.
+   *  A restore from the copy Before the migration (fromCopy pristine) counts
+   *  only when it ended after this update started. 'none' is no line: no
+   *  update, one that runs now, or one that changed nothing. */
+  function kernelUpdateOutcome(rec, restore) {
+    if (!rec || typeof rec !== 'object') { return 'none'; }
+    const back = Boolean(rec.putBackUtc);
+    if (rec.result === 'failed') { return back ? 'failedRolledBack' : 'failed'; }
+    if (rec.result !== 'updated') { return 'none'; }
+    if (back) { return 'updatedRolledBack'; }
+    if (restore && restore.fromCopy === 'pristine') {
+      const restored = Date.parse(restore.restoredUtc ?? '');
+      const started = Date.parse(rec.startedUtc ?? '');
+      if (Number.isFinite(restored) && Number.isFinite(started) && restored >= started) { return 'updatedRestored'; }
+    }
+    return 'updated';
+  }
+  /** KERNEL-UPDATE-EDGES-1: the sentence of an outcome, or '' for none. */
+  function kernelUpdateWords(outcome, before, after) {
+    const first = after ? TEXT.kernelUpdatedFrom : TEXT.kernelUpdatedUnread;
+    const text = ({
+      updated: first,
+      updatedRolledBack: `${first} ${TEXT.kernelRolledBack}`,
+      updatedRestored: `${first} ${TEXT.kernelRestored}`,
+      failed: TEXT.kernelFailed,
+      failedRolledBack: TEXT.kernelFailedBack,
+    })[outcome] ?? '';
+    return text.split('{before}').join(String(before ?? '')).split('{after}').join(String(after ?? ''));
+  }
   /** WAVE-OPTIONS-DISKS-1: the disk type change the move makes to this plan
    *  entry, read the way the engine reads it (Get-VmfDiskUpgradeValue):
    *  'os-standard-ssd' (Standard SSD for the OS disk), 'os' (Premium SSD for
@@ -4130,7 +4170,7 @@ Why:
   })();
 
   window.VmfHelp = { isLearnLink, install, open, installNav, showSignIn, identity, explain, explainAction, claimBlocked, claimReservingStuck,
-                   machineOutcome, outsideRun, runStage, outcomeWaitsOnPerson, machineStatus, outcomeCounts, machineName, machineNames, idKey, seriesLabel, machineStarted, machineAtWork, waveHold, leasesByMachine, approvalRequired, previewNames, signOffRiskLines, sqlTempdbRisk, sqlTempdbEntries, subscriptionOf, previewNeeds, anOutcomeRow, anOutcomeNames, diskUpgradeOf, keepDaysText,
+                   machineOutcome, outsideRun, runStage, outcomeWaitsOnPerson, machineStatus, outcomeCounts, machineName, machineNames, idKey, seriesLabel, machineStarted, machineAtWork, waveHold, leasesByMachine, approvalRequired, previewNames, signOffRiskLines, sqlTempdbRisk, sqlTempdbEntries, subscriptionOf, previewNeeds, anOutcomeRow, anOutcomeNames, diskUpgradeOf, keepDaysText, kernelUpdateOutcome, kernelUpdateWords,
                    runSummaryOf, runWaitingCount, runGateTag, runGroup, PROBLEM_STATES, RUN_ACTIVE_MS, RUN_GATE_WAITS,
                    myRoles, gateOnRole, watchRun, confirmInPlace, markBusy, drawWhenFree,
                    // PLAN-NOTES-RUNPAGE-1: the notes the plan wrote for a machine.

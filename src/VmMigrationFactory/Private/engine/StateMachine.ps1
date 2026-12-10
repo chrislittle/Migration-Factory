@@ -2435,8 +2435,13 @@ function Invoke-VmfStepGuestPrep {
         $anOn = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -CapturedNics $onNics -ManaDriver ''
         Save-VmfCapturedFacts -Context $Context -Facts @{ acceleratedNetworking = @{
                 policy = $anOn.Policy; expectFabric = $anOn.ExpectFabric; manaDriver = $null; detail = $anOn.Detail } }
+        # DRIVER-FLOOR-ADVICE-THIRD-PATH-1: with no driver reading, the only
+        # stop is acceleratedNetworkingRequired - never driverBelowFloor, whose
+        # advice ("Choose Update the kernel") nothing here could check. A test
+        # holds Resolve-VmfAcceleratedNetworkingForMove to that, and the reason
+        # is the resolver's own, with no second name for it here.
         if ($anOn.Stop) {
-            return @{ Next = 'NEEDS_DECISION'; Reason = $(if ($anOn.Reason -eq 'acceleratedNetworkingRequired') { 'acceleratedNetworkingRequired' } else { 'driverBelowFloor' }); Detail = $anOn.Detail; MachineState = 'untouched' }
+            return @{ Next = 'NEEDS_DECISION'; Reason = [string]$anOn.Reason; Detail = $anOn.Detail; MachineState = 'untouched' }
         }
         return @{ Next = 'STOPPED'; Detail = "The machine starts on $([string]$plan.target.size) after the move. The checks inside the machine run after that start." }
     }
@@ -2558,12 +2563,10 @@ function Invoke-VmfStepGuestPrep {
         # KERNEL-OFFER-EDGES-1: where Update the kernel cannot reach the
         # minimum on this machine, the stop says so with its own reason -
         # driverBelowFloor's advice is to choose Update the kernel.
-        $belowReach = Get-VmfKernelUpdateReach -Facts $driverFacts
-        if ($belowReach) {
-            $belowReason = if ($belowReach.Kind -eq 'noRule') { 'kernelUpdateNoRule' } else { 'kernelUpdateCannotReachMinimum' }
-            return @{ Next = 'NEEDS_DECISION'; Reason = $belowReason; Detail = "$($driverVerdict.Detail) $($belowReach.Detail)"; MachineState = 'untouched' }
-        }
-        return @{ Next = 'NEEDS_DECISION'; Reason = 'driverBelowFloor'; Detail = $driverVerdict.Detail; MachineState = 'untouched' }
+        # DRIVER-FLOOR-ADVICE-THIRD-PATH-1: one function gives the reason on
+        # every path of this step (Get-VmfDriverStopReason).
+        $belowStop = Get-VmfDriverStopReason -Os $os -Facts $driverFacts -Detail ([string]$driverVerdict.Detail)
+        return @{ Next = 'NEEDS_DECISION'; Reason = $belowStop.Reason; Detail = $belowStop.Detail; MachineState = 'untouched' }
     }
     # AN-KEEP-1: decide what the move does with accelerated networking NOW,
     # while the machine is running and untouched, and save it - CONVERTING
@@ -2572,7 +2575,7 @@ function Invoke-VmfStepGuestPrep {
     $manaDriver = Get-VmfManaDriverPresence -GuestOutput $driverOut -Os $os -Facts $driverFacts
     $prepDoc = Read-VmfStateDoc -RunPath $Context.RunPath -VmId $Context.VmId
     $prepNics = if ($prepDoc.captured -and $prepDoc.captured.PSObject.Properties['vmConfig']) { @($prepDoc.captured.vmConfig.nics) } else { @() }
-    $an = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -CapturedNics $prepNics -ManaDriver $manaDriver
+    $an = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -CapturedNics $prepNics -ManaDriver $manaDriver -Kernel ([string]$driverFacts.kernelVersion)
 
     # MANA-LINUX-KERNEL-1: a person chose "Update the kernel" for this machine,
     # and the kernel is below Microsoft's floor or has no MANA driver - the two
@@ -2583,31 +2586,18 @@ function Invoke-VmfStepGuestPrep {
     # stops as before, untouched, and the words say why.
     if ($updateKernel -and ($driverVerdict.Status -eq 'FAIL' -or ($an.Stop -and $an.Reason -eq 'driverBelowFloor'))) {
         $missing = if ($driverVerdict.Status -eq 'FAIL') { [string]$driverVerdict.Detail } else { [string]$an.Detail }
-        $kernelPlan = Resolve-VmfKernelUpdate -Os $os -Facts $driverFacts
-        if (-not $kernelPlan.Update) {
-            Write-VmfStepLine -RunPath $Context.RunPath -Step 'driverCheck' -Outcome info -VmId $Context.VmId -Detail $kernelPlan.Detail
-            # KERNEL-CHOICE-STOP-ADVICE-1: a release Microsoft does not list has
-            # its own reason. driverBelowFloor says to choose Update the kernel,
-            # which this machine has; the way out is a release that is listed.
-            if ($kernelPlan.Unlisted) {
-                return @{ Next = 'NEEDS_DECISION'; Reason = 'releaseNotListedForMana'; Detail = "$missing $($kernelPlan.Detail)"; MachineState = 'untouched' }
-            }
-            # ORACLE-UEK7-KERNEL-STOP-1: a UEK kernel Microsoft does not list
-            # (UEK R7). The release is listed, so the words name the kernel and
-            # the UEK R8 repository - never Update the kernel again.
-            if ($kernelPlan.UekNotListed) {
-                return @{ Next = 'NEEDS_DECISION'; Reason = 'uekKernelNotListedForMana'; Detail = "$missing $($kernelPlan.Detail)"; MachineState = 'untouched' }
-            }
-            # KERNEL-OFFER-EDGES-1: no rule for the kernel flavour, or an
-            # update that cannot reach the minimum - refused before the update
-            # script runs, so nothing on the machine changes.
-            if ($kernelPlan.NoRule) {
-                return @{ Next = 'NEEDS_DECISION'; Reason = 'kernelUpdateNoRule'; Detail = "$missing $($kernelPlan.Detail)"; MachineState = 'untouched' }
-            }
-            if ($kernelPlan.CannotReach) {
-                return @{ Next = 'NEEDS_DECISION'; Reason = 'kernelUpdateCannotReachMinimum'; Detail = "$missing $($kernelPlan.Detail)"; MachineState = 'untouched' }
-            }
-            return @{ Next = 'NEEDS_DECISION'; Reason = 'driverBelowFloor'; Detail = "$missing $($kernelPlan.Detail)"; MachineState = 'untouched' }
+        # KERNEL-CHOICE-STOP-ADVICE-1, ORACLE-UEK7-KERNEL-STOP-1,
+        # KERNEL-OFFER-EDGES-1: where an update cannot help - a release or a
+        # UEK kernel Microsoft does not list, no rule for the kernel flavour,
+        # or an update that cannot reach the minimum - the stop has its own
+        # reason, refused before the update script runs, so nothing on the
+        # machine changes. driverBelowFloor says to choose Update the kernel,
+        # which this machine has. DRIVER-FLOOR-ADVICE-THIRD-PATH-1: the same
+        # function gives the reason on the paths with no Update the kernel.
+        $kernelStop = Get-VmfDriverStopReason -Os $os -Facts $driverFacts -Detail $missing -UpdateChosen
+        if (-not $kernelStop.Update) {
+            Write-VmfStepLine -RunPath $Context.RunPath -Step 'driverCheck' -Outcome info -VmId $Context.VmId -Detail $kernelStop.PlanDetail
+            return @{ Next = 'NEEDS_DECISION'; Reason = $kernelStop.Reason; Detail = $kernelStop.Detail; MachineState = 'untouched' }
         }
         $kernelUpdated = Invoke-VmfKernelUpdateStep -Context $Context -Facts $driverFacts -TargetMayMana $targetMayMana
         if ($kernelUpdated.Result) { return $kernelUpdated.Result }
@@ -2619,7 +2609,7 @@ function Invoke-VmfStepGuestPrep {
         Save-VmfCapturedFacts -Context $Context -Facts @{ driver = @{
             status = $driverVerdict.Status; detail = $driverVerdict.Detail; facts = $driverFacts
         } }
-        $an = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -CapturedNics $prepNics -ManaDriver $manaDriver
+        $an = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -CapturedNics $prepNics -ManaDriver $manaDriver -Kernel ([string]$driverFacts.kernelVersion)
     }
     elseif ($manaDriver -eq 'present' -and $driverVerdict.Status -ne 'FAIL') {
         # A worker that stopped after the restart: the machine reads as having
@@ -2642,7 +2632,35 @@ function Invoke-VmfStepGuestPrep {
         if ($an.Reason -eq 'acceleratedNetworkingRequired') {
             return @{ Next = 'NEEDS_DECISION'; Reason = 'acceleratedNetworkingRequired'; Detail = $an.Detail; MachineState = 'untouched' }
         }
-        return @{ Next = 'NEEDS_DECISION'; Reason = 'driverBelowFloor'; Detail = $an.Detail; MachineState = 'untouched' }
+        # DRIVER-FLOOR-ADVICE-THIRD-PATH-1 (CODE-AUDIT-1, CHECKS-2): no MANA
+        # driver, Update the kernel not chosen (with it chosen, the branch
+        # above updated the kernel or stopped), and a driver verdict that is
+        # not FAIL. driverBelowFloor said "Choose Update the kernel" where the
+        # update cannot help: an Ubuntu -azure-fips kernel, Oracle Linux 9 on
+        # UEK R7, a release Microsoft does not list. The same reasons as the
+        # branch above now.
+        $anStop = Get-VmfDriverStopReason -Os $os -Facts $driverFacts -Detail ([string]$an.Detail)
+        return @{ Next = 'NEEDS_DECISION'; Reason = $anStop.Reason; Detail = $anStop.Detail; MachineState = 'untouched' }
+    }
+
+    # MELLANOX-DRIVER-READ-1: a target that can give the Mellanox adapter
+    # needs mlx4_core or mlx5_core in the kernel, read from the same driver
+    # reading - the one after a kernel update when there was one. A definite
+    # 'none' stops here, before any script below changes the guest; unknown is
+    # a line. Untouched only when no script changed the guest in this attempt
+    # (a kernel update did): otherwise the step's own default, changed, holds,
+    # and the engine rolls the machine back.
+    $mlx = Get-VmfMellanoxDriverVerdict -GuestOutput $driverOut -Os $os -SizeName ([string]$plan.target.size) -AcceleratedNetworkingAfter ([bool]$an.OnAfter)
+    if ($mlx.Line) {
+        Write-VmfStepLine -RunPath $Context.RunPath -Step 'driverCheck' -Outcome info -VmId $Context.VmId -Detail $mlx.Line
+    }
+    if ($mlx.Stop) {
+        $mlxStop = @{ Next = 'NEEDS_DECISION'; Reason = 'mellanoxDriverMissing'; Detail = $mlx.Detail }
+        if (-not (Test-VmfGuestChangedThisAttempt -Doc (Read-VmfStateDoc -RunPath $Context.RunPath -VmId $Context.VmId))) {
+            $mlxStop.MachineState = 'untouched'
+            $mlxStop.Detail = "$($mlx.Detail) Nothing on the machine changed."
+        }
+        return $mlxStop
     }
 
     # AN-ONE-NIC-2: Checking kept the primary interface off for a release the

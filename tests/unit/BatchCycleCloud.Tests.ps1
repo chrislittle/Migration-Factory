@@ -139,12 +139,13 @@ Describe 'BATCH-CYCLECLOUD-SIGNAL-1: the CycleCloud signal, from the documented 
 
 Describe 'BATCH-CYCLECLOUD-SIGNAL-1: the scan excludes a CycleCloud node, with the evidence' {
 
-    It 'a CycleCloud node is Excluded, platform-managed, Managed by a service, and says why' {
+    # WORKLOAD-NAMES-1: Microsoft's discovery page puts Azure CycleCloud node arrays in the customer-replaceable compute pools.
+    It 'a CycleCloud node is Excluded, platform-managed, a customer-replaceable compute pool, and says why' {
         InModuleScope VmMigrationFactory -Parameters @{ f = (BcKnown); t = $script:cc82 } {
             $rec = Get-VmfAssessmentRecord -Vm (BcRow -Tags $t) -SkuEntry (BcSku) @f
             $rec.classification | Should -Be 'Excluded'
             $rec.platformManaged | Should -BeTrue
-            $rec.workload.type | Should -Be 'managed-by-a-service'
+            $rec.workload.type | Should -Be 'node-pool-or-scale-set'
             @($rec.workload.evidence | Where-Object field -EQ 'tags.CycleCloudCluster').value | Should -Be '/sites/92xy4vgh/clusters/Demo'
             (@($rec.notes) -join ' ') | Should -Match 'CycleCloud'
         }
@@ -154,7 +155,7 @@ Describe 'BATCH-CYCLECLOUD-SIGNAL-1: the scan excludes a CycleCloud node, with t
         InModuleScope VmMigrationFactory -Parameters @{ f = (BcKnown) } {
             $rec = Get-VmfAssessmentRecord -Vm (BcRow -Tags ([pscustomobject]@{ ClusterName = 'Demo'; ClusterId = 'Demo(username@mysite:92xy4vgh)' })) -SkuEntry (BcSku) @f
             $rec.classification | Should -Be 'Excluded'
-            $rec.workload.type | Should -Be 'managed-by-a-service'
+            $rec.workload.type | Should -Be 'node-pool-or-scale-set'
         }
     }
 
@@ -172,7 +173,7 @@ Describe 'BATCH-CYCLECLOUD-SIGNAL-1: the scan excludes a CycleCloud node, with t
             $vmss = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hpc/providers/Microsoft.Compute/virtualMachineScaleSets/Demo-compute'
             $rec = Get-VmfAssessmentRecord -Vm (BcRow -VmssId $vmss -Tags ([pscustomobject]@{ CycleCloudNodeArray = '/sites/92xy4vgh/clusters/Demo/nodearrays/Compute' })) -SkuEntry (BcSku) @f
             $rec.classification | Should -Be 'Excluded'
-            $rec.workload.type | Should -Be 'managed-by-a-service'
+            $rec.workload.type | Should -Be 'node-pool-or-scale-set'
         }
     }
 }
@@ -254,8 +255,9 @@ Describe 'BATCH-CYCLECLOUD-SIGNAL-1: the words' {
         $e.meaning | Should -Match 'CycleCloudCluster'
     }
 
-    It 'the type Managed by a service names CycleCloud' {
+    It 'the type Customer-replaceable compute pools names CycleCloud, and the service type does not' {
         $reasons = Get-Content (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'data' 'assessment-reasons.json') -Raw | ConvertFrom-Json
-        $reasons.workloadTypes.'managed-by-a-service'.meaning | Should -Match 'CycleCloud'
+        $reasons.workloadTypes.'node-pool-or-scale-set'.meaning | Should -Match 'CycleCloud'
+        $reasons.workloadTypes.'managed-by-a-service'.meaning | Should -Not -Match 'CycleCloud'
     }
 }

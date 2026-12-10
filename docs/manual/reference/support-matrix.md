@@ -219,6 +219,8 @@ A move to v6 or v7 attaches the disks over NVMe. A move to v5, or to Bsv2 for a 
 
 Azure does not update the network drivers inside a machine. A Linux machine needs a kernel with the MANA driver to use accelerated networking on a size that gives MANA. The product checks the kernel before the move. These are the minimum kernels Microsoft lists. A release that Microsoft does not list for MANA, such as Ubuntu 20.04, gets no v6, v7, Bsv2 or Intel v5 size. An AMD machine on it gets AMD v5. For a distribution that is not in this table, the kernel must be 6.14 or later. A distribution must also be on the list of Linux images.
 
+The Intel v5, AMD v5, AMD v6 and Bsv2 sizes can also give the Mellanox adapter. On these sizes, the kernel must also have the mlx4_core or mlx5_core driver. Preparing reads it before the move.
+
 | Distribution | Version | Minimum kernel |
 |---|---|---|
 | AlmaLinux | 9.6 | 5.14.0-570.52.1 |

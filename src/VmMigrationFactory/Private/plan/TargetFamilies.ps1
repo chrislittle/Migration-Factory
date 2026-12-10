@@ -311,6 +311,29 @@ function Test-VmfTargetMayUseMana {
     @($facts.Traits.manaProcessors) -contains $facts.Processor
 }
 
+function Test-VmfTargetMayUseMellanox {
+    <#
+    .SYNOPSIS
+        MELLANOX-DRIVER-READ-1: can this target size give a machine the
+        Mellanox (ConnectX) adapter?
+    .DESCRIPTION
+        From mellanoxProcessors in target-families.json, which the size pages
+        give: Intel v5 and Bsv2 list ConnectX and MANA, AMD v5 and AMD v6 list
+        ConnectX, and Intel v6 and every v7 size list MANA only. Microsoft's
+        MANA overview: hardware with both adapters runs these sizes, so
+        existing mlx4 and mlx5 support still needs to be present.
+    .OUTPUTS
+        $true / $false, or $null when the size cannot be read.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$SizeName, [Parameter()][AllowNull()]$Families)
+
+    $facts = Get-VmfTargetSizeFacts -SizeName $SizeName -Families $Families
+    if (-not $facts) { return $null }
+    @($facts.Traits.mellanoxProcessors) -contains $facts.Processor
+}
+
 function Get-VmfSizeLifecycleStage {
     <#
     .SYNOPSIS

@@ -7,7 +7,7 @@
 # whose id has UEK in it (uekRepositories) - a section with no enabled line is
 # enabled, enabled=0 is not, every .repo file is read - 'none' when none is
 # enabled and 'unknown' with no repository folder; another distribution reports
-# no such fact; and the answer is ONE JSON object of the guest contract, v6.
+# no such fact; and the answer is ONE JSON object of the guest contract, v8.
 # KERNEL-OFFER-EDGES-1 and KERNEL-FLOOR-UPLOAD-1: the releasever setting on
 # Red Hat and its rebuilds, and the kernel package version on Ubuntu and Debian.
 #
@@ -89,7 +89,7 @@ expect_one_object() {
     local lines
     lines=$(printf '%s\n' "$OUT" | sed '/^$/d' | wc -l | tr -d ' ')
     expect "$1: one line of output" "$lines" "1"
-    if printf '%s' "$OUT" | "$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); assert d["schema"]=="vmf.guest/6" and d["script"]=="mana-check.sh"' 2>/dev/null; then
+    if printf '%s' "$OUT" | "$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); assert d["schema"]=="vmf.guest/8" and d["script"]=="mana-check.sh"' 2>/dev/null; then
         echo "PASS: $1: one JSON object of the guest contract"
     else
         echo "FAIL: $1: not one JSON object of the guest contract - [$OUT]"; failures=$((failures + 1))
@@ -216,6 +216,30 @@ expect "no built-in mana: NEEDS_PREP" "$(field result)" "NEEDS_PREP"
 new_root ubuntu 24.04
 run_check 6.8.0-1041-azure
 expect "no modules.builtin: WARN" "$(field 'status:mana module available')" "WARN"
+
+# MELLANOX-DRIVER-READ-1: the Mellanox drivers of the running kernel, as a
+# fact. Microsoft: existing mlx4 and mlx5 support still needs to be present.
+# The modinfo stub fails for every module here (exit 1), so modules.builtin
+# decides. A built-in driver counts as present; a list with neither is none.
+new_root ubuntu 24.04
+mkdir -p "$ROOTDIR/lib/modules/6.8.0-1041-azure"
+printf 'kernel/drivers/net/ethernet/mellanox/mlx5/core/mlx5_core.ko\nkernel/drivers/net/ethernet/mellanox/mlx4/mlx4_core.ko\n' > "$ROOTDIR/lib/modules/6.8.0-1041-azure/modules.builtin"
+run_check 6.8.0-1041-azure
+expect_one_object "built-in mellanox"
+expect "built-in mellanox: both drivers" "$(field 'fact:mellanoxDrivers')" "mlx4_core mlx5_core"
+expect "built-in mellanox: an INFO check, never a verdict" "$(field 'status:mellanox drivers')" "INFO"
+
+new_root ubuntu 24.04
+mkdir -p "$ROOTDIR/lib/modules/6.8.0-1041-azure"
+printf 'kernel/drivers/net/hyperv/hv_netvsc.ko\nkernel/drivers/net/ethernet/mellanox/mlx5/core/mlx5_corefake.ko\n' > "$ROOTDIR/lib/modules/6.8.0-1041-azure/modules.builtin"
+run_check 6.8.0-1041-azure
+expect "no mellanox in modules.builtin: none" "$(field 'fact:mellanoxDrivers')" "none"
+
+# No modules.builtin: modinfo alone cannot say "none" (an older modinfo does
+# not report a built-in driver), so the answer is unknown.
+new_root ubuntu 24.04
+run_check 6.8.0-1041-azure
+expect "no modules.builtin: mellanox unknown" "$(field 'fact:mellanoxDrivers')" "unknown"
 
 if [ "$failures" -gt 0 ]; then echo "$failures failure(s)"; exit 1; fi
 echo "all passed"

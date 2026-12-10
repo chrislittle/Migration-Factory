@@ -123,6 +123,8 @@ const UX_STEP = {
   guestVerify:   'Confirming the test data survived the move intact',
   // RUNCMD-REPLAY-1: the read-only script that runs straight after a script that changes the machine.
   guestMark:     'Running a read-only check, so that a restore cannot repeat the last change',
+  // RUNCOMMAND-PROGRESS-LINE-1: every 5 minutes while Run Command has not answered.
+  guestWaitStep: 'The product waits for the result of a script from Run Command.',
   wavePaused:    'The wave paused itself automatically after repeated failures',
   waveResumed:   'The wave was resumed by an operator',
   waveProgress:  'Wave progress update',
@@ -1261,6 +1263,9 @@ const SAYS_ITSELF = {
   schedule:        'scheduleChanged',
   // RUNCMD-REPLAY-1: the read-only script after a change did not run - which script Azure can run again.
   neutralMark:     'guestMark',
+  // RUNCOMMAND-PROGRESS-LINE-1: which script the product sent and how long ago,
+  // or that a renewal of the hold failed and came back. A label would drop the minutes.
+  guestWait:       'guestWaitStep',
   // QUOTA-PREVIEW-1: a preview of a quota increase. It requested nothing, so
   // it is not the quotaRequest label "A quota increase was requested".
   quotaPreview:    'quotaPreviewStep',
@@ -6012,6 +6017,14 @@ function capacityLine(doc, entry, vmId, claims) {
   return ['MIGRATED', 'SKIPPED', 'FAILED_ROLLED_BACK'].includes(doc?.state) ? UX_ACT.capNoneSlot : '';
 }
 
+/* KERNEL-UPDATE-EDGES-1: the sentence for the kernel update of this machine,
+ * from its record and its last restore, by the rule in help.js. '' is no line.
+ * PURE. */
+function kernelUpdateLine(doc) {
+  const rec = doc?.captured?.kernelUpdate;
+  return VmfHelp.kernelUpdateWords(VmfHelp.kernelUpdateOutcome(rec, doc?.restore), rec?.kernelBefore, rec?.kernelAfter);
+}
+
 // opts.keep: a redraw of the panel on the screen, from the refresh - see drawDrill.
 async function openDrill(doc, entry, vmId, opts) {
   const name = vmName(vmId);
@@ -6051,6 +6064,10 @@ async function openDrill(doc, entry, vmId, opts) {
   // operator asks while looking at one machine.
   const placement = capacityLine(doc, entry, vmId, latestClaims);
   const placementLine = placement ? `<p class="muted" title="${esc(UX_ACT.placementTip)}">${esc(placement)}</p>` : '';
+  // KERNEL-UPDATE-EDGES-1: what happened to the kernel update, so a machine
+  // that went back to its first safety copy does not read as if it stands.
+  const kernel = kernelUpdateLine(doc);
+  const kernelLine = kernel ? `<p class="muted">${esc(kernel)}</p>` : '';
 
   const cp = checkpointLine(doc);
   // RETRY-1: FAILED_ROLLED_BACK is offered too - a machine that was put back
@@ -6166,6 +6183,7 @@ async function openDrill(doc, entry, vmId, opts) {
     <h3 class="mono">${esc(name)}</h3>
     <p>${machinePill(doc, machineStatusOf(vmId, doc), { awaits: awaitsServiceCheck(doc, latestEvents), hold: retryHoldOf(doc, entry?.wave, latestEvents), braked: latestHalted })} ${entry ? `<span class="muted">&middot; ${esc(UX_PATH[entry.path] ?? UX_MISC.notMoved)} &middot; wave ${esc(entry.wave)}</span>` : ''}</p>
     ${placementLine}
+    ${kernelLine}
     ${notMovedHtml(entry)}
     ${stopBox}
     ${heldLine}

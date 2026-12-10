@@ -55,8 +55,10 @@ function ConvertFrom-VmfGuestOutput {
     # releaseverLock and kernelPackageVersion.
     # VF-UNMANAGED-CONFIG-1: vmf.guest/7 declares the facts of the unmanaged
     # network setting; a v2 to v6 output is a valid v7 one without them.
-    if ($doc.schema -notin @('vmf.guest/1', 'vmf.guest/2', 'vmf.guest/3', 'vmf.guest/4', 'vmf.guest/5', 'vmf.guest/6', 'vmf.guest/7')) {
-        throw "Unsupported guest output schema '$($doc.schema)' (expected vmf.guest/1, vmf.guest/2, vmf.guest/3, vmf.guest/4, vmf.guest/5, vmf.guest/6 or vmf.guest/7)."
+    # MELLANOX-DRIVER-READ-1: vmf.guest/8 declares mellanoxDrivers; a v2 to v7
+    # output is a valid v8 one without it.
+    if ($doc.schema -notin @('vmf.guest/1', 'vmf.guest/2', 'vmf.guest/3', 'vmf.guest/4', 'vmf.guest/5', 'vmf.guest/6', 'vmf.guest/7', 'vmf.guest/8')) {
+        throw "Unsupported guest output schema '$($doc.schema)' (expected vmf.guest/1, vmf.guest/2, vmf.guest/3, vmf.guest/4, vmf.guest/5, vmf.guest/6, vmf.guest/7 or vmf.guest/8)."
     }
     foreach ($req in @('script', 'version', 'result', 'checks')) {
         if ($null -eq $doc.$req) { throw "Guest output missing required field '$req'." }

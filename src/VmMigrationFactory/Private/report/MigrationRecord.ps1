@@ -370,6 +370,15 @@ function ConvertTo-VmfMigrationRecord {
             sizeAlternates = @(@(& $f $target 'sizeAlternates') | Where-Object { $_ } | ForEach-Object { [string]$_ })
             planNotes      = @(@(& $f $entry 'planNotes') | Where-Object { $_ } | ForEach-Object { [string]$_ })
             pathCheckpoint = $(if (& $f $doc 'pathCheckpoint') { [string](& $f $doc 'pathCheckpoint') } else { $null })
+            # KERNEL-UPDATE-EDGES-1 (v6): what happened to the kernel update, so
+            # a machine that went back to its first safety copy does not read
+            # as if its update stands. Null when there is nothing to say.
+            kernelUpdate   = $(
+                $kRec = & $f (& $f $doc 'captured') 'kernelUpdate'
+                $kOut = Get-VmfKernelUpdateStanding -Record $kRec -Restore $restore
+                if ($kOut -eq 'none') { $null }
+                else { [ordered]@{ outcome = $kOut; kernelBefore = [string](& $f $kRec 'kernelBefore')
+                        kernelAfter = $(if ([string](& $f $kRec 'kernelAfter')) { [string](& $f $kRec 'kernelAfter') } else { $null }) } })
         }
     }
 
@@ -446,7 +455,7 @@ function ConvertTo-VmfMigrationRecord {
     foreach ($m in @($machines)) { $summary[[string]$m.outcome]++ }
 
     [ordered]@{
-        schemaVersion  = 5
+        schemaVersion  = 6
         runId          = [string](& $f $Manifest 'runId')
         project        = & $f $Manifest 'project'
         fromAssessment = & $f $Manifest 'fromAssessment'

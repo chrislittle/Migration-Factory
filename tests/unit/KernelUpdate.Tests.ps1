@@ -271,6 +271,29 @@ Describe 'MANA-LINUX-KERNEL-1: the choice is saved with the targets, and carried
         $text | Test-Json -SchemaFile (Join-Path $script:schemas 'target-choices.schema.json') | Should -BeTrue
     }
 
+    # KERNEL-UPDATE-EDGES-1, edge 1: source said default when the person
+    # changed only the kernel choice, so the targets line counted the machine
+    # as not changed, and the plan's target.choice.source said default.
+    It 'KERNEL-UPDATE-EDGES-1: a choice that changes only the kernel is the person''s, and the save counts it as changed' {
+        $lin = KuId 'lin-01'
+        $r = KuSave $script:rp @(@{ vmId = $lin; option = 'v6' }) 'stop'
+        $c = @((Get-Content (Join-Path $script:rp 'target-choices.json') -Raw | ConvertFrom-Json -Depth 20).choices) | Where-Object vmId -eq $lin
+        $c.started | Should -Be 'v6' -Because 'the machine must keep the option it started on, or the series alone makes it the person''s'
+        $c.source | Should -Be 'default'
+        $r.Changed | Should -Be 0
+        $r = KuSave $script:rp @(@{ vmId = $lin; option = 'v6'; kernel = 'update' }) 'stop'
+        $c = @((Get-Content (Join-Path $script:rp 'target-choices.json') -Raw | ConvertFrom-Json -Depth 20).choices) | Where-Object vmId -eq $lin
+        $c.kernel | Should -Be 'update'
+        $c.source | Should -Be 'person'
+        $r.Changed | Should -Be 1
+        # The kernel default named on the machine (the service accepts it) is not a change.
+        $r = KuSave $script:rp @(@{ vmId = $lin; option = 'v6'; kernel = 'stop' }) 'stop'
+        (@((Get-Content (Join-Path $script:rp 'target-choices.json') -Raw | ConvertFrom-Json -Depth 20).choices) | Where-Object vmId -eq $lin).source | Should -Be 'default'
+        $r.Changed | Should -Be 0
+        # And the plan carries the person's source.
+        KuSave $script:rp @(@{ vmId = $lin; option = 'v6'; kernel = 'update' }) 'stop' | Out-Null
+        (KuEntry (KuPlan $script:rp) 'lin-01').target.choice.source | Should -Be 'person'
+    }
     It 'with no default named, the default is stop' {
         Set-VmfTestTargetChoice -RunPath $script:rp -Choices @(@{ vmId = (KuId 'lin-01'); option = 'v6' }) -Default 'current' `
             -ExpectedAdviceVersion (KuVersion $script:rp 'target-advice.json') -OnBehalfOf @{ Identity = 'operator@example.com'; TenantId = $null } | Out-Null
@@ -861,6 +884,99 @@ Describe 'MANA-LINUX-KERNEL-1: RUN the preparation step' {
         @($global:kpCalls) | Should -Not -Contain 'stop'
     }
 
+    # ORACLE-UEK7-FLOOR-LINE-1 (lab 2026-12-09, Oracle Linux 9.7 on UEK R7): the
+    # Activity log said "ol 9.7 is not listed in the published support table",
+    # and the stop said "Microsoft does not list this Linux release for MANA".
+    # Oracle Linux 9 is listed; only its UEK R7 kernel is not. Each line of the
+    # step now names the UEK kernel, and the update line says what comes next.
+    It 'ORACLE-UEK7-FLOOR-LINE-1: Oracle Linux 9.7 on UEK R7 with <Case>: every line names the UEK kernel, never an unlisted release' -TestCases @(
+        @{ Case = 'Stop and ask'; Floor = 'stop'; Repos = 'ol9_UEKR7'; Reason = 'uekKernelNotListedForMana'; Updates = $false }
+        @{ Case = 'Update the kernel, ol9_UEKR8 not enabled'; Floor = 'updateKernel'; Repos = 'ol9_UEKR7'; Reason = 'uekKernelNotListedForMana'; Updates = $false }
+        @{ Case = 'Update the kernel, ol9_UEKR8 enabled'; Floor = 'updateKernel'; Repos = 'ol9_UEKR7 ol9_UEKR8'; Reason = $null; Updates = $true }
+    ) {
+        $global:kpLines = [System.Collections.Generic.List[string]]::new()
+        Mock -ModuleName VmMigrationFactory Write-VmfStepLine { if ($Step -eq 'driverCheck') { $global:kpLines.Add([string]$Detail) } }
+        $k7 = '5.15.0-326.224.5.1.el9uek.x86_64'
+        $global:kpBefore = Global:KpMana $k7 $true 'ol' '9.7' $Repos
+        $global:kpAfter = Global:KpMana '6.12.0-105.51.5.el9uek.x86_64' $true 'ol' '9.7' $Repos
+        ($global:kpUpdate.checks | Where-Object name -eq 'kernel installed').detail = '6.12.0-105.51.5.el9uek.x86_64'
+        $ctx = KpMachine $script:rp (KpPlan -Floor $Floor)
+        $r = InModuleScope VmMigrationFactory -Parameters @{ ctx = $ctx } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx }
+        $lines = @($global:kpLines)
+        $lines[0] | Should -BeExactly "UNKNOWN: The machine runs Oracle Linux 9.7 with the UEK kernel $k7. Microsoft lists UEK R8 (kernel series 6.12) for MANA, not this UEK kernel. Microsoft also lists Oracle Linux 9 on the Red Hat Compatible Kernel. The product has no minimum version to compare this kernel with."
+        foreach ($l in $lines) {
+            $l | Should -Not -Match 'is not listed in the published'
+            $l | Should -Not -Match 'this Linux release'
+        }
+        if ($Updates) {
+            $lines | Should -Contain "The machine runs the UEK kernel $k7. Microsoft lists UEK R8 (kernel series 6.12) for MANA. The ol9_UEKR8 repository is enabled on the machine. The product updates the kernel-uek package with the package manager, as chosen for this machine. Then the product checks the driver again."
+            @($global:kpScripts) | Should -Contain 'kernel-update.sh'
+        }
+        else {
+            $r.Next | Should -Be 'NEEDS_DECISION'
+            $r.Reason | Should -Be $Reason
+            $r.MachineState | Should -Be 'untouched'
+            $r.Detail | Should -Not -Match 'this Linux release'
+            $r.Detail | Should -Match ([regex]::Escape("The machine runs the UEK kernel $k7. Microsoft lists UEK R8 (kernel series 6.12) for MANA, not this UEK kernel."))
+            if ($Floor -eq 'stop') {
+                $r.Detail | Should -Match '^Accelerated networking is on after the move to Standard_D2ds_v6, and the size can give the MANA adapter\. Microsoft does not list this UEK kernel for MANA\. '
+            }
+            @($global:kpScripts) | Should -Not -Contain 'kernel-update.sh'
+        }
+        Remove-Variable kpLines -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'ORACLE-UEK7-FLOOR-LINE-1: Get-VmfKernelUpdateStartLine names UEK R8 and its repository for a UEK kernel, and keeps the words for any other kernel' {
+        InModuleScope VmMigrationFactory {
+            $ol = [pscustomobject]@{ distroId = 'ol'; distroVersion = '9.7'; uekRepositories = 'ol9_UEKR7 ol9_UEKR8' }
+            Get-VmfKernelUpdateStartLine -KernelBefore '5.15.0-326.224.5.1.el9uek.x86_64' -Facts $ol |
+                Should -BeExactly 'The machine runs the UEK kernel 5.15.0-326.224.5.1.el9uek.x86_64. Microsoft lists UEK R8 (kernel series 6.12) for MANA. The ol9_UEKR8 repository is enabled on the machine. The product updates the kernel-uek package with the package manager, as chosen for this machine. Then the product checks the driver again.'
+            Get-VmfKernelUpdateStartLine -KernelBefore '5.15.0-326.224.5.1.el10uek.x86_64' -Facts ([pscustomobject]@{ distroId = 'ol'; distroVersion = '10.0'; uekRepositories = 'ol10_UEKR8' }) |
+                Should -Match ([regex]::Escape(' The ol10_UEKR8 repository is enabled on the machine. '))
+            $generic = 'The kernel 5.15.0-1031-azure has no MANA driver, or is below the minimum version that Microsoft lists. The product updates the kernel with the package manager of the distribution, as chosen for this machine.'
+            Get-VmfKernelUpdateStartLine -KernelBefore '5.15.0-1031-azure' -Facts ([pscustomobject]@{ distroId = 'ubuntu'; distroVersion = '22.04' }) | Should -BeExactly $generic
+            # A UEK kernel of a release with no UEK R8 repository is never sent to
+            # the update (Resolve-VmfKernelUpdate); if it were, no repository is named.
+            Get-VmfKernelUpdateStartLine -KernelBefore '5.15.0-300.163.18.el8uek.x86_64' -Facts ([pscustomobject]@{ distroId = 'ol'; distroVersion = '8.10' }) |
+                Should -BeExactly 'The kernel 5.15.0-300.163.18.el8uek.x86_64 has no MANA driver, or is below the minimum version that Microsoft lists. The product updates the kernel with the package manager of the distribution, as chosen for this machine.'
+        }
+    }
+
+    # Review of ORACLE-UEK7-FLOOR-LINE-1: the line said the repository is
+    # enabled without reading it, and a UEK R8 kernel below its minimum (a row
+    # covers it, verdict FAIL, the update runs) lost its cause.
+    It 'ORACLE-UEK7-FLOOR-LINE-1: the UEK start line only for a kernel no row covers, with the repository the machine reported (<Case>)' -TestCases @(
+        @{ Case = 'UEK R8 below the minimum, ol9_UEKR7 only'; Kernel = '6.12.0-0.20.20.el9uek.x86_64'; Repos = 'ol9_UEKR7' }
+        @{ Case = 'UEK R8 below the minimum, ol9_UEKR8 enabled'; Kernel = '6.12.0-0.20.20.el9uek.x86_64'; Repos = 'ol9_UEKR8' }
+        @{ Case = 'UEK R7, ol9_UEKR8 not reported'; Kernel = '5.15.0-326.224.5.1.el9uek.x86_64'; Repos = 'ol9_UEKR7' }
+        @{ Case = 'UEK R7, no repository fact'; Kernel = '5.15.0-326.224.5.1.el9uek.x86_64'; Repos = '' }
+    ) {
+        InModuleScope VmMigrationFactory -Parameters @{ k = $Kernel; repos = $Repos } {
+            param($k, $repos)
+            $facts = [pscustomobject]@{ distroId = 'ol'; distroVersion = '9.7' }
+            if ($repos) { $facts | Add-Member -NotePropertyName uekRepositories -NotePropertyValue $repos }
+            Get-VmfKernelUpdateStartLine -KernelBefore $k -Facts $facts |
+                Should -BeExactly "The kernel $k has no MANA driver, or is below the minimum version that Microsoft lists. The product updates the kernel with the package manager of the distribution, as chosen for this machine."
+        }
+    }
+
+    It 'ORACLE-UEK7-FLOOR-LINE-1: GUEST_PREP on a UEK R8 kernel below the minimum, with Update the kernel: the lines say below the minimum, never that a repository is enabled' {
+        $global:kpLines = [System.Collections.Generic.List[string]]::new()
+        Mock -ModuleName VmMigrationFactory Write-VmfStepLine { if ($Step -eq 'driverCheck') { $global:kpLines.Add([string]$Detail) } }
+        $low = '6.12.0-0.20.20.el9uek.x86_64'
+        $global:kpBefore = Global:KpMana $low $true 'ol' '9.7' 'ol9_UEKR7'
+        $global:kpAfter = Global:KpMana '6.12.0-105.51.5.el9uek.x86_64' $true 'ol' '9.7' 'ol9_UEKR7'
+        ($global:kpUpdate.checks | Where-Object name -eq 'kernel installed').detail = '6.12.0-105.51.5.el9uek.x86_64'
+        $ctx = KpMachine $script:rp (KpPlan)
+        InModuleScope VmMigrationFactory -Parameters @{ ctx = $ctx } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx } | Out-Null
+        $lines = @($global:kpLines)
+        @($global:kpScripts) | Should -Contain 'kernel-update.sh'
+        $lines[0] | Should -Match ('^The kernel ' + [regex]::Escape($low) + ' is below the minimum version 6\.12\.0-100\.28\.2 ')
+        $lines | Should -Contain "The kernel $low has no MANA driver, or is below the minimum version that Microsoft lists. The product updates the kernel with the package manager of the distribution, as chosen for this machine."
+        foreach ($l in $lines) { $l | Should -Not -Match 'repository is enabled' }
+        Remove-Variable kpLines -Scope Global -ErrorAction SilentlyContinue
+    }
+
     # KERNEL-OFFER-EDGES-1 (2026-11-14): never run an update that
     # cannot succeed. Each of these gave a stop after the script ran, or a real
     # kernel change, a restart and a rollback.
@@ -895,6 +1011,156 @@ Describe 'MANA-LINUX-KERNEL-1: RUN the preparation step' {
         $r.MachineState | Should -Be 'untouched'
         $r.Detail | Should -Match 'below the published minimum'
         @($global:kpScripts) | Should -Not -Contain 'kernel-update.sh'
+    }
+
+    # DRIVER-FLOOR-ADVICE-THIRD-PATH-1 (CODE-AUDIT-1, CHECKS-2): the third
+    # path - Update the kernel not chosen, and a driver verdict that is not
+    # FAIL, but no MANA driver ('absent', or 'unlisted' by Microsoft's table).
+    # It stopped with driverBelowFloor, whose advice is "Choose Update the
+    # kernel", where the update cannot help. Now the same reasons as the
+    # sibling branch with Update the kernel chosen.
+    It 'DRIVER-FLOOR-ADVICE-THIRD-PATH-1: <Case> with Stop and ask, no MANA driver: it stops UNTOUCHED with <Reason>, never driverBelowFloor' -TestCases @(
+        # The reviewer's case: a FIPS kernel at or above the minimum (PASS), with no mana module.
+        @{ Case = 'Ubuntu 22.04 on the FIPS kernel'; Kernel = '5.15.0-1100-azure-fips'; Module = $false; Distro = 'ubuntu'; Version = '22.04'; Repos = ''; Reason = 'kernelUpdateNoRule'; Says = 'On Ubuntu, the product updates only the Azure kernel, linux-azure.' }
+        # CHECKS-2: Oracle Linux 9.5 on UEK R7 (UNKNOWN verdict), with and without a mana module.
+        @{ Case = 'Oracle Linux 9.5 on UEK R7, no mana module'; Kernel = '5.15.0-306.177.4.el9uek.x86_64'; Module = $false; Distro = 'ol'; Version = '9.5'; Repos = ''; Reason = 'uekKernelNotListedForMana'; Says = 'Oracle gives UEK R8 for Oracle Linux 9 in the ol9_UEKR8 repository.' }
+        @{ Case = 'Oracle Linux 9.5 on UEK R7, a mana module'; Kernel = '5.15.0-306.177.4.el9uek.x86_64'; Module = $true; Distro = 'ol'; Version = '9.5'; Repos = ''; Reason = 'uekKernelNotListedForMana'; Says = 'the UEK kernel 5.15.0-306.177.4.el9uek.x86_64' }
+        @{ Case = 'Oracle Linux 9.7 on UEK R7, ol9_UEKR8 not enabled'; Kernel = '5.15.0-326.224.5.1.el9uek.x86_64'; Module = $true; Distro = 'ol'; Version = '9.7'; Repos = 'ol9_UEKR7'; Reason = 'uekKernelNotListedForMana'; Says = 'The ol9_UEKR8 repository is not enabled on the machine' }
+        # A release the VM agent did not report at the scan, so the plan offered a MANA size.
+        @{ Case = 'Ubuntu 20.04, an unlisted release'; Kernel = '5.4.0-1109-azure'; Module = $false; Distro = 'ubuntu'; Version = '20.04'; Repos = ''; Reason = 'releaseNotListedForMana'; Says = 'Upgrade the operating system to ubuntu 22.04 or a later release.' }
+    ) {
+        $global:kpBefore = Global:KpMana $Kernel $Module $Distro $Version $Repos
+        $ctx = KpMachine $script:rp (KpPlan -Floor 'stop')
+        $r = InModuleScope VmMigrationFactory -Parameters @{ ctx = $ctx } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx }
+        $r.Next | Should -Be 'NEEDS_DECISION'
+        $r.Reason | Should -Be $Reason
+        $r.MachineState | Should -Be 'untouched'
+        $r.PutBack | Should -Not -BeTrue
+        # The words of the reading first, then why Update the kernel cannot help.
+        $r.Detail | Should -Match '^Accelerated networking is on after the move to Standard_D2ds_v6'
+        $r.Detail | Should -Match ([regex]::Escape($Says))
+        $r.Detail | Should -Not -Match 'does not list ol 9'
+        @($global:kpScripts) | Should -Not -Contain 'kernel-update.sh'
+        @($global:kpScripts) | Should -Not -Contain 'nvme-fix.sh'
+        @($global:kpCalls) | Should -Not -Contain 'stop'
+    }
+
+    It 'DRIVER-FLOOR-ADVICE-THIRD-PATH-1: <Case> with Stop and ask, no MANA driver: the update can help, so driverBelowFloor stays, with its own words only' -TestCases @(
+        @{ Case = 'Ubuntu 22.04 on linux-azure'; Kernel = '5.15.0-1102-azure'; Distro = 'ubuntu'; Version = '22.04'; Repos = '' }
+        @{ Case = 'Oracle Linux 9.7 on UEK R7, ol9_UEKR8 enabled'; Kernel = '5.15.0-326.224.5.1.el9uek.x86_64'; Distro = 'ol'; Version = '9.7'; Repos = 'ol9_UEKR7 ol9_UEKR8' }
+    ) {
+        $global:kpBefore = Global:KpMana $Kernel $false $Distro $Version $Repos
+        $ctx = KpMachine $script:rp (KpPlan -Floor 'stop')
+        $r = InModuleScope VmMigrationFactory -Parameters @{ ctx = $ctx } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx }
+        $r.Next | Should -Be 'NEEDS_DECISION'
+        $r.Reason | Should -Be 'driverBelowFloor'
+        $r.MachineState | Should -Be 'untouched'
+        $r.Detail | Should -Match '^Accelerated networking is on after the move to Standard_D2ds_v6, and the size can give the MANA adapter\. (Its kernel has no MANA driver\.|Microsoft does not list this Linux release for MANA\.) Accelerated networking would not work after the move\.$'
+        @($global:kpScripts) | Should -Not -Contain 'kernel-update.sh'
+    }
+
+    It 'DRIVER-FLOOR-ADVICE-THIRD-PATH-1: the FIPS kernel with Update the kernel chosen gives the same reason as with Stop and ask' {
+        $global:kpBefore = Global:KpMana '5.15.0-1100-azure-fips' $false 'ubuntu' '22.04'
+        $chosen = InModuleScope VmMigrationFactory -Parameters @{ ctx = (KpMachine $script:rp (KpPlan)) } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx }
+        $script:rp = Join-Path $script:work ("kp-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } { Initialize-VmfRun -RunPath $rp -RunId 'kp-test' | Out-Null }
+        $asked = InModuleScope VmMigrationFactory -Parameters @{ ctx = (KpMachine $script:rp (KpPlan -Floor 'stop')) } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx }
+        $chosen.Reason | Should -Be 'kernelUpdateNoRule'
+        $asked.Reason | Should -Be $chosen.Reason
+        $asked.Detail | Should -BeExactly $chosen.Detail
+    }
+
+    It 'DRIVER-FLOOR-ADVICE-THIRD-PATH-1: Get-VmfDriverStopReason gives one reason for each answer of Resolve-VmfKernelUpdate' {
+        InModuleScope VmMigrationFactory {
+            $say = 'The reading.'
+            $facts = { param($id, $ver, $k, $extra) $o = [pscustomobject]@{ os = 'Linux'; distroId = $id; distroVersion = $ver; kernelVersion = $k }
+                if ($extra) { foreach ($n in $extra.Keys) { $o | Add-Member -NotePropertyName $n -NotePropertyValue $extra[$n] } }; $o }
+            $cases = @(
+                @{ F = (& $facts 'ubuntu' '22.04' '5.15.0-1100-azure-fips'); Reason = 'kernelUpdateNoRule'; Update = $false }
+                @{ F = (& $facts 'ol' '9.5' '5.15.0-306.177.4.el9uek.x86_64'); Reason = 'uekKernelNotListedForMana'; Update = $false }
+                @{ F = (& $facts 'ubuntu' '20.04' '5.4.0-1109-azure'); Reason = 'releaseNotListedForMana'; Update = $false }
+                @{ F = (& $facts 'debian' '12' '6.1.0-41-cloud-amd64'); Reason = 'kernelUpdateCannotReachMinimum'; Update = $false }
+                @{ F = (& $facts 'rhel' '9.4' '5.14.0-427.13.1.el9_4.x86_64' @{ releaseverLock = '9.4' }); Reason = 'kernelUpdateCannotReachMinimum'; Update = $false }
+                @{ F = (& $facts 'ubuntu' '22.04' '5.15.0-1031-azure'); Reason = 'driverBelowFloor'; Update = $true }
+                @{ F = (& $facts 'ol' '9.7' '5.15.0-326.224.5.1.el9uek.x86_64' @{ uekRepositories = 'ol9_UEKR8' }); Reason = 'driverBelowFloor'; Update = $true }
+            )
+            foreach ($c in $cases) {
+                $plan = Resolve-VmfKernelUpdate -Os 'Linux' -Facts $c.F
+                $s = Get-VmfDriverStopReason -Os 'Linux' -Facts $c.F -Detail $say
+                $s.Reason | Should -Be $c.Reason -Because "$($c.F.distroId) $($c.F.distroVersion) $($c.F.kernelVersion)"
+                $s.Update | Should -Be $c.Update
+                $s.PlanDetail | Should -BeExactly ([string]$plan.Detail)
+                if ($c.Update) { $s.Detail | Should -BeExactly $say }
+                else { $s.Detail | Should -BeExactly "$say $($plan.Detail)" }
+            }
+            # No answer that names a cause (no distribution reported, Windows):
+            # driverBelowFloor, and only with Update the kernel chosen does the
+            # stop say why the product did not update the kernel.
+            foreach ($c in @(@{ Os = 'Linux'; F = [pscustomobject]@{ os = 'Linux' } }, @{ Os = 'Windows'; F = (& $facts 'ubuntu' '22.04' '5.15.0-1100-azure-fips') })) {
+                $plan = Resolve-VmfKernelUpdate -Os $c.Os -Facts $c.F
+                $plan.Update | Should -BeFalse
+                (Get-VmfDriverStopReason -Os $c.Os -Facts $c.F -Detail $say).Reason | Should -Be 'driverBelowFloor'
+                (Get-VmfDriverStopReason -Os $c.Os -Facts $c.F -Detail $say).Detail | Should -BeExactly $say
+                (Get-VmfDriverStopReason -Os $c.Os -Facts $c.F -Detail $say -UpdateChosen).Detail | Should -BeExactly "$say $($plan.Detail)"
+            }
+        }
+    }
+
+    # Review of DRIVER-FLOOR-ADVICE-THIRD-PATH-1: RUN the branch itself. An
+    # attempt that starts on the new size (Get-VmfStartOnTarget gives its
+    # record) and a primary interface with accelerated networking off: the stop
+    # carries the resolver's own reason, never driverBelowFloor, and no driver
+    # is read.
+    It 'DRIVER-FLOOR-ADVICE-THIRD-PATH-1: the start on the new size stops with the reason of the resolver (<Size>), and reads no driver' -TestCases @(
+        @{ Size = 'Standard_D2ds_v6'; Controller = 'NVMe' }
+        @{ Size = 'Standard_D2ds_v5'; Controller = 'SCSI' }
+        @{ Size = 'Standard_D2ads_v6'; Controller = 'NVMe' }
+    ) {
+        Mock -ModuleName VmMigrationFactory Get-VmfStartOnTarget { [pscustomobject]@{ stopUtc = '2026-12-09T10:00:00Z'; power = 'PowerState/deallocated' } }
+        $plan = KpPlan -Floor 'stop' -Size $Size -Controller $Controller
+        $ctx = KpMachine $script:rp $plan -AnOn $false
+        $r = InModuleScope VmMigrationFactory -Parameters @{ ctx = $ctx } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx }
+        $want = InModuleScope VmMigrationFactory -Parameters @{ plan = $plan } {
+            param($plan)
+            Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -ManaDriver '' `
+                -CapturedNics @([pscustomobject]@{ id = '/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic0'; primary = $true; acceleratedNetworking = $false })
+        }
+        $want.Stop | Should -BeTrue -Because 'the case must reach the stop of the branch'
+        $r.Next | Should -Be 'NEEDS_DECISION'
+        $r.Reason | Should -BeExactly 'acceleratedNetworkingRequired'
+        $r.Reason | Should -BeExactly ([string]$want.Reason)
+        $r.Detail | Should -BeExactly ([string]$want.Detail)
+        $r.MachineState | Should -Be 'untouched'
+        @($global:kpScripts) | Should -Not -Contain 'mana-check.sh'
+        Should -Invoke Get-VmfStartOnTarget -ModuleName VmMigrationFactory -Times 1
+    }
+
+    # The GUEST_PREP branch of an attempt that starts on the new size reads no
+    # driver (-ManaDriver ''), so it can stop only for accelerated networking:
+    # never with driverBelowFloor and its advice. The driver check of that
+    # attempt runs after the start (Get-VmfChecksAfterStartStop).
+    It 'DRIVER-FLOOR-ADVICE-THIRD-PATH-1: with no driver reading, Resolve-VmfAcceleratedNetworkingForMove never stops with driverBelowFloor' {
+        InModuleScope VmMigrationFactory {
+            $n = 0
+            foreach ($size in 'Standard_D2ds_v6', 'Standard_D2ads_v6', 'Standard_D2ds_v5', 'Standard_D2ads_v5', 'Standard_B2s_v2', 'Standard_E2ds_v7', 'Standard_D2ls_v6') {
+                foreach ($on in $true, $false) {
+                    foreach ($policy in 'ensureOn', 'preserve') {
+                        $plan = [pscustomobject]@{ target = [pscustomobject]@{ size = $size; controller = $(if ($size -match '_v[67]$') { 'NVMe' } else { 'SCSI' }) }
+                            assessment = [pscustomobject]@{ os = 'Linux'; gen = 'V2' }; path = 'A'
+                            policy = [pscustomobject]@{ acceleratedNetworking = $policy } }
+                        $nics = @([pscustomobject]@{ id = 'nic0'; primary = $true; acceleratedNetworking = $on })
+                        $r = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -CapturedNics $nics -ManaDriver ''
+                        $r.Reason | Should -Not -Be 'driverBelowFloor' -Because "$size, on $on, $policy"
+                        # The control: the same plan with no driver in the kernel does stop for it.
+                        if (-not $r.Stop) {
+                            $absent = Resolve-VmfAcceleratedNetworkingForMove -PlanEntry $plan -CapturedNics $nics -ManaDriver 'absent'
+                            if ($absent.Stop) { $absent.Reason | Should -Be 'driverBelowFloor'; $n++ }
+                        }
+                    }
+                }
+            }
+            $n | Should -BeGreaterThan 0 -Because 'the control must stop at least once, or the loop proves nothing'
+        }
     }
 
     It 'KERNEL-FLOOR-UPLOAD-1: Ubuntu at the minimum (package 5.15.0-1096.105) with Stop and ask: nothing stops, nothing is updated' {
@@ -1238,5 +1504,72 @@ Describe 'MANA-LINUX-KERNEL-1: the guest script' {
     It 'reports facts the contract declares, and never judges MANA itself' {
         $script:shCode | Should -Not -Match '\bmodinfo\b|\bmana\b'
         $script:shCode | Should -Match 'vmf\.guest/2'
+    }
+}
+
+# KERNEL-UPDATE-EDGES-1, edge 3: every rollback writes putBackUtc on the
+# kernel update record, and a restore from the copy Before the migration puts
+# the old kernel back too - but no page and no report read the record, so a
+# machine that went back read as if its update stood. One rule, twice: here
+# and in help.js, held to tests/fixtures/kernel-update-outcomes.json.
+Describe 'KERNEL-UPDATE-EDGES-1: what happened to the kernel update, as an operator reads it' {
+    BeforeAll {
+        $script:kuCases = @((Get-Content (Join-Path $script:repoRoot 'tests' 'fixtures' 'kernel-update-outcomes.json') -Raw | ConvertFrom-Json -Depth 10).cases)
+    }
+
+    It 'gives each shared case its outcome and its words, from records read as the store reads them' {
+        $script:kuCases.Count | Should -BeGreaterOrEqual 13 -Because 'the fixture loaded'
+        $seen = 0
+        foreach ($c in $script:kuCases) {
+            # ConvertFrom-Json made each time a date value: the rule reads both.
+            $got = InModuleScope VmMigrationFactory -Parameters @{ k = $c.kernelUpdate; r = $c.restore } {
+                param($k, $r)
+                $o = Get-VmfKernelUpdateStanding -Record $k -Restore $r
+                @{ Outcome = $o; Words = (Get-VmfKernelUpdateWords -Outcome $o -KernelBefore ([string]$(if ($k) { $k.kernelBefore })) -KernelAfter ([string]$(if ($k) { $k.kernelAfter }))) }
+            }
+            $got.Outcome | Should -Be $c.outcome -Because $c.why
+            $got.Words | Should -BeExactly $c.words -Because $c.why
+            $seen++
+        }
+        $seen | Should -Be $script:kuCases.Count
+    }
+
+    It 'reads times written as text the same way (a record built in the same process)' {
+        InModuleScope VmMigrationFactory {
+            $k = @{ result = 'updated'; kernelBefore = 'a'; kernelAfter = 'b'; startedUtc = '2026-12-01T10:00:00.0000000Z'; putBackUtc = $null }
+            Get-VmfKernelUpdateStanding -Record $k -Restore @{ fromCopy = 'pristine'; restoredUtc = '2026-12-01T09:59:59.0000000Z' } | Should -Be 'updated'
+            Get-VmfKernelUpdateStanding -Record $k -Restore @{ fromCopy = 'pristine'; restoredUtc = '2026-12-01T10:00:01.0000000Z' } | Should -Be 'updatedRestored'
+        }
+    }
+
+    It 'the migration record carries it, meets its schema, and the report says it' {
+        $vm = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/'
+        $byOutcome = @{}
+        foreach ($c in $script:kuCases) { if (-not $byOutcome.ContainsKey($c.outcome)) { $byOutcome[$c.outcome] = $c } }
+        $docs = @(); $entries = @()
+        foreach ($o in $byOutcome.Keys) {
+            $c = $byOutcome[$o]
+            $doc = [ordered]@{ vmId = "$vm$o"; state = 'MIGRATED'; history = @(); captured = [ordered]@{ kernelUpdate = $c.kernelUpdate } }
+            if ($c.restore) { $doc.restore = $c.restore }
+            $docs += [pscustomobject]$doc
+            $entries += [pscustomobject]@{ vmId = "$vm$o"; path = 'A'; wave = 'w1'; target = [pscustomobject]@{ size = 'Standard_D2s_v6'; controller = 'NVMe' } }
+        }
+        $result = InModuleScope VmMigrationFactory -Parameters @{ d = $docs; p = [pscustomobject]@{ entries = $entries } } {
+            param($d, $p)
+            $rec = ConvertTo-VmfMigrationRecord -Manifest @{ runId = 'r1'; createdUtc = '2026-12-01T09:00:00Z' } -Plan $p -StateDocs $d -GeneratedBy 'operator@example.com' -Reason 'downloaded'
+            @{ Record = $rec; Html = (ConvertTo-VmfReportHtml -Record $rec) }
+        }
+        $json = $result.Record | ConvertTo-Json -Depth 30
+        $json | Test-Json -SchemaFile (Join-Path $script:schemas 'migration-record.schema.json') | Should -BeTrue
+        ($json | ConvertFrom-Json).schemaVersion | Should -Be 6
+        foreach ($o in $byOutcome.Keys) {
+            $m = @($result.Record.machines) | Where-Object { $_.vmId -eq "$vm$o" }
+            if ($o -eq 'none') { $m.kernelUpdate | Should -BeNullOrEmpty; continue }
+            $m.kernelUpdate.outcome | Should -Be $o
+            $m.kernelUpdate.kernelBefore | Should -Be '5.15.0-1019-azure'
+            $result.Html | Should -Match ([regex]::Escape([System.Net.WebUtility]::HtmlEncode($byOutcome[$o].words)))
+        }
+        $byOutcome.Keys | Should -Contain 'updatedRolledBack'
+        $byOutcome.Keys | Should -Contain 'updatedRestored'
     }
 }

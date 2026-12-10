@@ -14,9 +14,8 @@
 # So: the component takes no key (disableLocalAuth), the service says it signs
 # in with Entra (APPLICATIONINSIGHTS_AUTHENTICATION_STRING=Authorization=AAD,
 # the system-assigned form), and its identity holds Monitoring Metrics
-# Publisher on that one component. The same pattern as
-# infra/ci-schedule/ci-starter.bicep, and Microsoft's page "Microsoft Entra
-# authentication for Application Insights".
+# Publisher on that one component. The pattern of Microsoft's page
+# "Microsoft Entra authentication for Application Insights".
 #
 # The WORKSPACE keeps key-based ingestion: the Container Apps environment sends
 # its logs with the workspace's shared key (the pin in platform.bicep).
@@ -89,10 +88,10 @@ Describe 'STORE-LOGS-TELEMETRY-1: the service signs its telemetry with its manag
             $found++
             $code | Should -Match "APPLICATIONINSIGHTS_AUTHENTICATION_STRING'?[:,]?\s*(value: )?'Authorization=AAD'" -Because "$($file.Name) sends Application Insights data"
         }
-        # PUBLIC-SYNC-1: the CI starter (infra/ci-schedule) does not ship to the
-        # public repository, so there the service settings module is the one.
-        $senders = if (Test-Path (Join-Path $script:repoRoot 'infra' 'ci-schedule')) { 2 } else { 1 }
-        $found | Should -BeGreaterOrEqual $senders -Because 'the service settings module and the CI starter both send it, or this proves nothing'
+        # CI-MOVE-TO-ON-DEMAND-1: the CI starter, the other sender, is removed,
+        # so the service settings module is the one, here and in the public
+        # repository.
+        $found | Should -BeGreaterOrEqual 1 -Because 'the service settings module sends it, or this proves nothing'
     }
 }
 

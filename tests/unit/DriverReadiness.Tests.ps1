@@ -253,6 +253,83 @@ Describe 'DRIVER-1: judging what the guest reported' {
     }
 }
 
+# ORACLE-UEK7-FLOOR-LINE-1 (lab 2026-12-09, two Oracle Linux 9.7 machines on
+# UEK R7): the driver line said "ol 9.7 is not listed in the published support
+# table". Microsoft lists Oracle Linux 9: the Red Hat Compatible Kernel by
+# release, and UEK R8 by kernel series. Only the kernel line of the machine has
+# no row, so the line names that kernel line. The verdict stays UNKNOWN: there
+# is no minimum to compare this kernel with, and the stop that follows comes
+# from the driver presence reading (Get-VmfManaDriverPresence), not from it.
+Describe 'ORACLE-UEK7-FLOOR-LINE-1: the driver line names the kernel line that has no row' {
+    It 'Oracle Linux 9.7 on UEK R7: UNKNOWN, names the UEK kernel and both kernel lines Microsoft lists' {
+        InModuleScope VmMigrationFactory {
+            $r = Get-VmfDriverJudgement -TargetIsBoost $true -Facts ([pscustomobject]@{
+                    os = 'Linux'; fabric = 'mlx5'; distroId = 'ol'; distroVersion = '9.7'; kernelVersion = '5.15.0-326.224.5.1.el9uek.x86_64' })
+            $r.Status | Should -Be 'UNKNOWN'
+            $r.Detail | Should -BeExactly 'The machine runs Oracle Linux 9.7 with the UEK kernel 5.15.0-326.224.5.1.el9uek.x86_64. Microsoft lists UEK R8 (kernel series 6.12) for MANA, not this UEK kernel. Microsoft also lists Oracle Linux 9 on the Red Hat Compatible Kernel. The product has no minimum version to compare this kernel with.'
+            $r.Detail | Should -Not -Match 'is not listed'
+            $r.Detail | Should -Not -Match '\bol 9'
+        }
+    }
+
+    It 'Oracle Linux 8.10 on UEK R7: no Red Hat Compatible Kernel sentence, because the table has no row for Oracle Linux 8' {
+        InModuleScope VmMigrationFactory {
+            $r = Get-VmfDriverJudgement -TargetIsBoost $true -Facts ([pscustomobject]@{
+                    os = 'Linux'; distroId = 'ol'; distroVersion = '8.10'; kernelVersion = '5.15.0-300.163.18.el8uek.x86_64' })
+            $r.Status | Should -Be 'UNKNOWN'
+            $r.Detail | Should -BeExactly 'The machine runs Oracle Linux 8.10 with the UEK kernel 5.15.0-300.163.18.el8uek.x86_64. Microsoft lists UEK R8 (kernel series 6.12) for MANA, not this UEK kernel. The product has no minimum version to compare this kernel with.'
+        }
+    }
+
+    It 'the Red Hat Compatible Kernel sentence comes from the table: without the Oracle Linux 9 row it is not said' {
+        InModuleScope VmMigrationFactory {
+            $f = (Get-VmfDriverFloors) | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+            $f.mana.linux.distros = @($f.mana.linux.distros | Where-Object { -not ($_.id -eq 'ol' -and [string]$_.kernelFlavor -ne 'uek' -and $_.versionId -eq '9') })
+            $r = Get-VmfDriverJudgement -TargetIsBoost $true -Floors $f -Facts ([pscustomobject]@{
+                    os = 'Linux'; distroId = 'ol'; distroVersion = '9.7'; kernelVersion = '5.15.0-326.224.5.1.el9uek.x86_64' })
+            $r.Detail | Should -Not -Match 'Red Hat Compatible Kernel'
+            $r.Detail | Should -Match 'not this UEK kernel'
+        }
+    }
+
+    It 'Oracle Linux 8.10 on the Red Hat Compatible Kernel: names that kernel line, not the whole release' {
+        InModuleScope VmMigrationFactory {
+            $r = Get-VmfDriverJudgement -TargetIsBoost $true -Facts ([pscustomobject]@{
+                    os = 'Linux'; distroId = 'ol'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.el8_10.x86_64' })
+            $r.Status | Should -Be 'UNKNOWN'
+            $r.Detail | Should -BeExactly 'The machine runs Oracle Linux 8.10 with the Red Hat Compatible Kernel 4.18.0-553.el8_10.x86_64. Microsoft does not list Oracle Linux 8 on the Red Hat Compatible Kernel for MANA. The product has no minimum version to compare this kernel with.'
+        }
+    }
+
+    It 'the series named as UEK R8 is the series of UEK R8, not of another UEK row the table may gain' {
+        InModuleScope VmMigrationFactory {
+            $f = (Get-VmfDriverFloors) | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+            $f.mana.linux.distros = @($f.mana.linux.distros) + @([pscustomobject]@{ id = 'ol'; versionId = '*'; kernelFlavor = 'uek'; kernelSeries = '6.18'; minKernel = '6.18.0-1' })
+            $r = Get-VmfDriverJudgement -TargetIsBoost $true -Floors $f -Facts ([pscustomobject]@{
+                    os = 'Linux'; distroId = 'ol'; distroVersion = '9.7'; kernelVersion = '5.15.0-326.224.5.1.el9uek.x86_64' })
+            $r.Detail | Should -Match ([regex]::Escape('Microsoft lists UEK R8 (kernel series 6.12) for MANA, not this UEK kernel.'))
+            $r.Detail | Should -Not -Match '6\.18'
+        }
+    }
+
+    It 'a release with one kernel line keeps its sentence: Ubuntu 20.04 is not listed at all' {
+        InModuleScope VmMigrationFactory {
+            $r = Get-VmfDriverJudgement -TargetIsBoost $true -Facts ([pscustomobject]@{
+                    os = 'Linux'; distroId = 'ubuntu'; distroVersion = '20.04'; kernelVersion = '5.4.0-1109-azure' })
+            $r.Status | Should -Be 'UNKNOWN'
+            $r.Detail | Should -BeExactly 'ubuntu 20.04 is not listed in the published support table, so there is no floor to check this kernel (5.4.0-1109-azure) against'
+        }
+    }
+
+    It 'the driver line of Preparing carries the new words after the verdict code' {
+        InModuleScope VmMigrationFactory {
+            $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'ol'; distroVersion = '9.7'; kernelVersion = '5.15.0-326.224.5.1.el9uek.x86_64'; uekRepositories = 'ol9_UEKR7' }
+            $v = Get-VmfDriverJudgement -TargetIsBoost $true -Facts $facts
+            Get-VmfDriverCheckLine -Verdict $v -UpdateKernel $true -Os 'Linux' -Facts $facts | Should -BeExactly "UNKNOWN: $($v.Detail)"
+        }
+    }
+}
+
 Describe 'DRIVER-1: the guests report structured facts, not prose' {
     # CLAUDE.md: guests report facts, the ENGINE judges. A version buried in a
     # sentence cannot be compared to anything.

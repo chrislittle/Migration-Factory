@@ -34,6 +34,108 @@ BeforeAll {
     $script:workflowDir = Join-Path $script:repoRoot '.github' 'workflows'
 
     function script:Get-VmfSha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+    # PART-PINS-TEST-PACKAGE-MISSING-1 (2026-12-05): a stand-in npm package,
+    # made with .NET and never with a tar program from the PATH. A full suite
+    # once failed 8 tests here with the package missing after `tar -czf`, whose
+    # exit code nothing read. The shape is what `npm pack` makes (read from a
+    # real one with TarReader on 2026-12-05): a gzip of a ustar archive with
+    # one regular file entry for each file under package/, no folder entries,
+    # mode 0644 and the time 1985-10-26 08:15 UTC. $Files maps a path under
+    # package/ to its text, written as UTF-8 with no BOM. It gives the path of
+    # the package, in a new folder of its own under the test's temporary folder.
+    function script:New-VmfNpmTestPackage([System.Collections.IDictionary]$Files, [string]$Name = 'lib-1.3.0.tgz') {
+        $pkgDir = Join-Path $script:temp ('pkg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = New-Item -ItemType Directory -Path $pkgDir
+        $tgz = Join-Path $pkgDir $Name
+        $out = [System.IO.File]::Create($tgz)
+        try {
+            $gzip = [System.IO.Compression.GZipStream]::new($out, [System.IO.Compression.CompressionMode]::Compress)
+            try {
+                $writer = [System.Formats.Tar.TarWriter]::new($gzip, [System.Formats.Tar.TarEntryFormat]::Ustar, $false)
+                try {
+                    foreach ($name in $Files.Keys) {
+                        $entry = [System.Formats.Tar.UstarTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile, "package/$name")
+                        $entry.Mode = [System.IO.UnixFileMode]'UserRead, UserWrite, GroupRead, OtherRead'
+                        $entry.ModificationTime = [datetimeoffset]::new(1985, 10, 26, 8, 15, 0, [timespan]::Zero)
+                        $entry.DataStream = [System.IO.MemoryStream]::new([System.Text.UTF8Encoding]::new($false).GetBytes([string]$Files[$name]))
+                        $writer.WriteEntry($entry)
+                    }
+                }
+                finally { $writer.Dispose() }
+            }
+            finally { $gzip.Dispose() }
+        }
+        finally { $out.Dispose() }
+        if (-not [System.IO.File]::Exists($tgz)) { throw "The stand-in package $tgz was not made." }
+        $tgz
+    }
+    # PART-PINS-REFUSAL-TEMP-LEFT-1 (2026-12-05): the bytes of a gzip of a
+    # ustar archive with the entries given, each a hashtable of Type (a
+    # TarEntryType name), Name, and Link or Text. It builds the packages that
+    # an unpack must refuse: a path outside the folder, a link, a second entry
+    # of one name.
+    function script:New-VmfTarBytes([object[]]$Entries) {
+        $buffer = [System.IO.MemoryStream]::new()
+        $gzip = [System.IO.Compression.GZipStream]::new([System.IO.Stream]$buffer, [System.IO.Compression.CompressionMode]::Compress, $true)
+        try {
+            $writer = [System.Formats.Tar.TarWriter]::new([System.IO.Stream]$gzip, [System.Formats.Tar.TarEntryFormat]::Ustar, $false)
+            try {
+                foreach ($e in $Entries) {
+                    $entry = [System.Formats.Tar.UstarTarEntry]::new([System.Formats.Tar.TarEntryType]$e.Type, [string]$e.Name)
+                    if ($e.Link) { $entry.LinkName = [string]$e.Link }
+                    if ($e.Type -eq 'RegularFile') { $entry.DataStream = [System.IO.MemoryStream]::new([System.Text.UTF8Encoding]::new($false).GetBytes([string]$e.Text)) }
+                    $writer.WriteEntry($entry)
+                }
+            }
+            finally { $writer.Dispose() }
+        }
+        finally { $gzip.Dispose() }
+        , $buffer.ToArray()
+    }
+    # PART-PINS-REFUSAL-TEMP-LEFT-1: runs $Action with the temporary folder of
+    # this process set to a new empty folder of its own, so the folders the
+    # tool makes there can be counted with no other test run in the count.
+    # It gives what the action threw, and the folders there before and after.
+    function script:Invoke-VmfInOwnTemp([scriptblock]$Action) {
+        $own = Join-Path $script:temp ('tmp-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = New-Item -ItemType Directory -Path $own
+        $names = 'TMP', 'TEMP', 'TMPDIR'
+        $saved = @{}
+        foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $own) }
+        $err = $null
+        try {
+            $seen = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd([char[]]'\/')
+            if ($seen -ne [System.IO.Path]::GetFullPath($own).TrimEnd([char[]]'\/')) { throw "The temporary folder is $seen, not ${own}: the test cannot count the folders the tool leaves." }
+            $before = @(Get-ChildItem -LiteralPath $own -Force | ForEach-Object Name | Sort-Object)
+            try { $null = & $Action } catch { $err = $_ }
+            $after = @(Get-ChildItem -LiteralPath $own -Force | ForEach-Object Name | Sort-Object)
+        }
+        finally { foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) } }
+        [pscustomobject]@{ Error = $err; Before = $before; After = $after; Folder = $own }
+    }
+    # PART-PINS-REFUSAL-TEMP-LEFT-1: a stand-in npm registry for the default
+    # package provider of Test-VmfPartPinDrift.ps1. A function comes before
+    # the cmdlet of its name, so the provider's Invoke-RestMethod gets the
+    # package's address and integrity here, and its Invoke-WebRequest writes
+    # $Bytes, or fails. Each folder a download went into is recorded.
+    function script:Use-VmfRegistryStandIn([byte[]]$Bytes, [string]$Integrity, [switch]$DownloadFails) {
+        $global:VmfPinRegistryStandIn = [pscustomobject]@{ Bytes = $Bytes; Integrity = $Integrity; Fails = [bool]$DownloadFails; Folders = [System.Collections.Generic.List[string]]::new() }
+        function global:Invoke-RestMethod {
+            param($Uri, $TimeoutSec)
+            [pscustomobject]@{ dist = [pscustomobject]@{ tarball = 'https://registry.example.com/@contoso/lib/-/lib-1.3.0.tgz'; integrity = $global:VmfPinRegistryStandIn.Integrity } }
+        }
+        function global:Invoke-WebRequest {
+            param($Uri, $OutFile, $TimeoutSec)
+            $global:VmfPinRegistryStandIn.Folders.Add((Split-Path -Parent $OutFile))
+            if ($global:VmfPinRegistryStandIn.Fails) { throw '503 Service Unavailable: the stand-in registry' }
+            [System.IO.File]::WriteAllBytes($OutFile, $global:VmfPinRegistryStandIn.Bytes)
+        }
+    }
+    function script:Remove-VmfRegistryStandIn {
+        Remove-Item -LiteralPath Function:\Invoke-RestMethod, Function:\Invoke-WebRequest -ErrorAction SilentlyContinue
+        Remove-Variable -Name VmfPinRegistryStandIn -Scope Global -ErrorAction SilentlyContinue
+    }
+    function script:Get-VmfIntegrity([byte[]]$Bytes) { 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData($Bytes)) }
     # PIN-ACTIONS-1: stand-in commit ids for the fixture's two actions.
     $script:checkoutCommit = '0123456789abcdef0123456789abcdef01234567'
     $script:loginCommit = 'fedcba9876543210fedcba9876543210fedcba98'
@@ -137,9 +239,9 @@ Describe 'DEPS-CURRENT-1: the pin file' {
         $script:pin.why | Should -Match 'DEPS-CURRENT-1'
         @($script:pin.parts).Count | Should -BeGreaterThan 10
         foreach ($part in $script:pin.parts) {
-            $part.key | Should -Match '^(npm|image|bicep|psgallery|psmodule|bundle|action):\S+$' -Because $part.name
+            $part.key | Should -Match '^(npm|image|bicep|psgallery|psmodule|bundle|action|tool):\S+$' -Because $part.name
             $part.version | Should -Match '^\d+\.\d+\.\d+$' -Because $part.key
-            $part.latest.source | Should -BeIn @('npm', 'mcr', 'psgallery', 'functions-cdn', 'github') -Because $part.key
+            $part.latest.source | Should -BeIn @('npm', 'mcr', 'psgallery', 'functions-cdn', 'github', 'pypi') -Because $part.key
             $part.releaseNotes | Should -Match '^https://' -Because $part.key
             $part.why | Should -Not -BeNullOrEmpty -Because $part.key
         }
@@ -235,13 +337,18 @@ Describe 'DEPS-CURRENT-1: the pin file' {
 # PUBLIC-SYNC-1: the pin file names this repository's workflows, CI runner set-up
 # and CI starter, which do not ship to the public repository. There the
 # repository-wide pin check waits for PUBLIC-PINS-1.
-Describe 'DEPS-CURRENT-1: every reference in this repository matches its pin, and every outside part is listed' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+Describe 'DEPS-CURRENT-1: every reference in this repository matches its pin, and every outside part is listed' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
     It 'the repository as it stands: no finding' {
         $r = & $script:localTool 6>$null
         @($r.Findings | ForEach-Object { "$($_.kind) $($_.key) $($_.path): $($_.detail)" }) | Should -BeNullOrEmpty
         $r.References.Count | Should -BeGreaterThan 20 -Because 'the check must have found the references to compare'
     }
+
+    # ON-DEMAND-RUNNERS-PINS-1 (2026-12-04): the check read no file of the
+    # on-demand CI runners until their parts were pinned; it reads them now
+    # (the Describe "this repository pins every part of the on-demand CI
+    # runners", at the end of this file).
 
     It 'finds each kind of reference in the repository' {
         $r = & $script:localTool 6>$null
@@ -259,10 +366,11 @@ Describe 'DEPS-CURRENT-1: every reference in this repository matches its pin, an
         $keys | Should -Contain 'file:docs/manual/vendor/mermaid.min.js'
         $keys | Should -Contain 'file:docs/manual/vendor/vue.css'
         @($r.References | Where-Object key -eq 'image:mcr.microsoft.com/azure-powershell').Count | Should -Be 2 -Because 'both Dockerfiles'
-        # PINS-COVER-2: the two service host.json files, and the engine and
+        # PINS-COVER-2: the service host.json and the runners' scaler's (ON-DEMAND-RUNNERS-PINS-1;
+        # the CI starter's left with the fixed CI runners, CI-MOVE-TO-ON-DEMAND-1), and the engine and
         # publish jobs' first image in both install templates.
         @($r.References | Where-Object key -eq 'bundle:Microsoft.Azure.Functions.ExtensionBundle').path | Sort-Object |
-            Should -Be @('infra/ci-schedule/starter-function/host.json', 'src/facade/app/host.json')
+            Should -Be @('on-demand-runners/src/scaler/host.json', 'src/facade/app/host.json')
         @($r.References | Where-Object key -eq 'image:mcr.microsoft.com/k8se/quickstart-jobs').Count | Should -Be 4 -Because 'engineImage and publishImage, in infra/main.bicep and infra/platform.bicep'
         $keys | Should -Contain 'file:src/dashboard/help.js' -Because 'every saved .js and .css file is read; the pin file says which ones the repository wrote'
     }
@@ -543,6 +651,63 @@ Describe 'DEPS-CURRENT-1: every reference in this repository matches its pin, an
             $f[0].kind | Should -Be 'unlisted'
             $f[0].key | Should -Be 'psmodule:Az.Storage'
         }    }
+
+    # PINS-VM-IMAGES-1: a marketplace virtual machine image (publisher, offer,
+    # sku, version) in a template or a script. Named 'latest', it must be
+    # listed under updatesItself with the reason it follows the newest release;
+    # an exact version is a pin in the line itself (a marketplace image version
+    # does not change).
+    Context 'PINS-VM-IMAGES-1: a marketplace virtual machine image is pinned or listed' {
+        BeforeAll {
+            function script:Add-VmfVmImageFiles([string]$Root) {
+                $null = New-Item -ItemType Directory -Path (Join-Path $Root 'lab') -Force
+                Set-Content -LiteralPath (Join-Path $Root 'infra' 'image.bicep') -Value @(
+                    'var source = {', "  type: 'PlatformImage'", "  publisher: 'Canonical'", "  offer: 'ubuntu-24_04-lts'", "  sku: 'server'", "  version: 'latest'", '}',
+                    "// var old = { publisher: 'Canonical', offer: 'old', sku: 'old', version: 'latest' }")
+                Set-Content -LiteralPath (Join-Path $Root 'lab' 'deploy.ps1') -Value @(
+                    '<#', '    A block comment: the finding still names the line of the file.', '#>',
+                    '$catalog = @{', "    'a' = @{ imageReference = @{", "        publisher = 'MicrosoftWindowsServer'; offer = 'WindowsServer'", "        sku = '2022-datacenter-smalldisk'; version = 'latest'   # Gen1", '    } }',
+                    "    'b' = @{ imageReference = @{ publisher = 'Canonical'; offer = 'jammy'; sku = '22_04-lts-gen2'; version = '22.04.202301050' } }",
+                    "    # 'c' = @{ imageReference = @{ publisher = 'RedHat'; offer = 'RHEL'; sku = '9'; version = 'latest' } }", '}')
+            }
+        }
+        It 'an image named latest that the pin file does not list is unlisted, in a template and in a script' {
+            $root = New-VmfPinRepo
+            Add-VmfVmImageFiles $root
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            @($f.kind | Select-Object -Unique) | Should -Be @('unlisted')
+            @($f | ForEach-Object { "$($_.key) $($_.path)" } | Sort-Object) | Should -Be @(
+                'vmimage:Canonical/ubuntu-24_04-lts/server infra/image.bicep',
+                'vmimage:MicrosoftWindowsServer/WindowsServer/2022-datacenter-smalldisk lab/deploy.ps1')
+            # The line of the version, also below a block comment of three lines.
+            @($f | Where-Object path -eq 'infra/image.bicep')[0].detail | Should -Match '^Line 6 '
+            @($f | Where-Object path -eq 'lab/deploy.ps1')[0].detail | Should -Match '^Line 7 '
+        }
+        It 'an image listed under updatesItself, and an exact version, pass; a listed image that nothing names is unused' {
+            $root = New-VmfPinRepo
+            Add-VmfVmImageFiles $root
+            Edit-VmfPinFile $root { param($pin) $pin.updatesItself = @($pin.updatesItself) +
+                [pscustomobject]@{ key = 'vmimage:Canonical/ubuntu-24_04-lts/server'; ref = 'latest'; why = 'test' } +
+                [pscustomobject]@{ key = 'vmimage:MicrosoftWindowsServer/WindowsServer/2022-datacenter-smalldisk'; ref = 'latest'; why = 'test' } +
+                [pscustomobject]@{ key = 'vmimage:Canonical/jammy/22_04-lts-gen2'; ref = 'latest'; why = 'test' } }
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            $f.Count | Should -Be 1
+            $f[0].kind | Should -Be 'unused'
+            $f[0].key | Should -Be 'vmimage:Canonical/jammy/22_04-lts-gen2'
+        }
+        It 'an image with a version that is neither latest nor exact is a mismatch against its listed reference' {
+            $root = New-VmfPinRepo
+            Add-VmfVmImageFiles $root
+            Edit-VmfPinFile $root { param($pin) $pin.updatesItself = @($pin.updatesItself) +
+                [pscustomobject]@{ key = 'vmimage:Canonical/ubuntu-24_04-lts/server'; ref = 'latest'; why = 'test' } +
+                [pscustomobject]@{ key = 'vmimage:MicrosoftWindowsServer/WindowsServer/2022-datacenter-smalldisk'; ref = 'latest'; why = 'test' } }
+            (Get-Content -LiteralPath (Join-Path $root 'infra' 'image.bicep') -Raw).Replace("version: 'latest'", 'version: imageVersion') | Set-Content -LiteralPath (Join-Path $root 'infra' 'image.bicep')
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            $f.Count | Should -Be 1
+            $f[0].kind | Should -Be 'mismatch'
+            $f[0].key | Should -Be 'vmimage:Canonical/ubuntu-24_04-lts/server'
+        }
+    }
 
     Context 'PINS-COVER-2: a bundle, a template image and the list of files the repository wrote are held to the pin file' {
 
@@ -1142,11 +1307,7 @@ Describe 'DEPS-CURRENT-1: -UpdateBaseline moves one pin, and its references with
     It 'a library: the files come from the package, are checked against its integrity, and their sha256 is recorded' {
         $root = New-VmfPinRepo
         # A stand-in package, built the way npm lays one out.
-        $pkgDir = Join-Path $script:temp ('pkg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        $null = New-Item -ItemType Directory -Path (Join-Path $pkgDir 'package' 'lib')
-        Set-Content -LiteralPath (Join-Path $pkgDir 'package' 'lib' 'lib.min.js') -Value '/*! @contoso/lib v1.3.0 */ var lib = 2;'
-        $tgz = Join-Path $pkgDir 'lib-1.3.0.tgz'
-        & tar -czf $tgz -C $pkgDir package
+        $tgz = New-VmfNpmTestPackage @{ 'lib/lib.min.js' = '/*! @contoso/lib v1.3.0 */ var lib = 2;' }
         $integrity = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData([System.IO.File]::ReadAllBytes($tgz)))
         $package = { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = $integrity } }.GetNewClosure()
         Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package | Out-Null
@@ -1161,11 +1322,7 @@ Describe 'DEPS-CURRENT-1: -UpdateBaseline moves one pin, and its references with
     It 'a package that does not match its integrity is refused, and nothing changes' {
         $root = New-VmfPinRepo
         $before = Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw
-        $pkgDir = Join-Path $script:temp ('pkg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        $null = New-Item -ItemType Directory -Path (Join-Path $pkgDir 'package' 'lib')
-        Set-Content -LiteralPath (Join-Path $pkgDir 'package' 'lib' 'lib.min.js') -Value 'var tampered = 1;'
-        $tgz = Join-Path $pkgDir 'lib.tgz'
-        & tar -czf $tgz -C $pkgDir package
+        $tgz = New-VmfNpmTestPackage @{ 'lib/lib.min.js' = 'var tampered = 1;' } 'lib.tgz'
         $package = { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = 'sha512-AAAA' } }.GetNewClosure()
         { Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package } | Should -Throw '*integrity*'
         Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw | Should -Be $before
@@ -1178,11 +1335,7 @@ Describe 'DEPS-CURRENT-1: -UpdateBaseline moves one pin, and its references with
         Edit-VmfPinFile $root { param($pin) $file = @(($pin.parts | Where-Object key -eq 'npm:@contoso/lib').files)[0]
             $file | Add-Member -NotePropertyName remove -NotePropertyValue @('@import url("https://fonts.example.com/a.css");')
             $file | Add-Member -NotePropertyName removeWhy -NotePropertyValue 'test' }
-        $pkgDir = Join-Path $script:temp ('pkg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        $null = New-Item -ItemType Directory -Path (Join-Path $pkgDir 'package' 'lib')
-        [System.IO.File]::WriteAllText((Join-Path $pkgDir 'package' 'lib' 'lib.min.js'), '/*! @contoso/lib v1.3.0 */@import url("https://fonts.example.com/a.css");var lib = 2;')
-        $tgz = Join-Path $pkgDir 'lib-1.3.0.tgz'
-        & tar -czf $tgz -C $pkgDir package
+        $tgz = New-VmfNpmTestPackage @{ 'lib/lib.min.js' = '/*! @contoso/lib v1.3.0 */@import url("https://fonts.example.com/a.css");var lib = 2;' }
         $integrity = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData([System.IO.File]::ReadAllBytes($tgz)))
         $package = { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = $integrity } }.GetNewClosure()
         Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package | Out-Null
@@ -1201,16 +1354,306 @@ Describe 'DEPS-CURRENT-1: -UpdateBaseline moves one pin, and its references with
             $file | Add-Member -NotePropertyName remove -NotePropertyValue @('@import url("https://fonts.example.com/a.css");')
             $file | Add-Member -NotePropertyName removeWhy -NotePropertyValue 'test' }
         $before = Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw
-        $pkgDir = Join-Path $script:temp ('pkg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        $null = New-Item -ItemType Directory -Path (Join-Path $pkgDir 'package' 'lib')
-        [System.IO.File]::WriteAllText((Join-Path $pkgDir 'package' 'lib' 'lib.min.js'), '/*! @contoso/lib v1.3.0 */@import url("https://fonts.example.com/b.css");var lib = 2;')
-        $tgz = Join-Path $pkgDir 'lib-1.3.0.tgz'
-        & tar -czf $tgz -C $pkgDir package
+        $tgz = New-VmfNpmTestPackage @{ 'lib/lib.min.js' = '/*! @contoso/lib v1.3.0 */@import url("https://fonts.example.com/b.css");var lib = 2;' }
         $integrity = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData([System.IO.File]::ReadAllBytes($tgz)))
         $package = { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = $integrity } }.GetNewClosure()
         { Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package } | Should -Throw '*fonts.example.com/a.css*'
         Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw | Should -Be $before
         (Get-Content -LiteralPath (Join-Path $root 'src' 'dashboard' 'lib.min.js') -Raw) | Should -Match 'var lib = 1'
+    }
+
+    # PART-PINS-TEST-PACKAGE-MISSING-1 (2026-12-05): the package is unpacked
+    # with .NET, so the result does not depend on which tar program is first on
+    # the PATH (Windows' own, or one from Git for Windows that reads C: as a
+    # host). A function named tar comes before every program of that name, so
+    # any call to tar throws here.
+    It 'a library package is unpacked with no tar program: the npm layout is read by the tool itself' {
+        $root = New-VmfPinRepo
+        $tgz = New-VmfNpmTestPackage ([ordered]@{ 'package.json' = '{ "name": "@contoso/lib", "version": "1.3.0" }'; 'lib/lib.min.js' = '/*! @contoso/lib v1.3.0 */ var lib = 3;' })
+        $integrity = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData([System.IO.File]::ReadAllBytes($tgz)))
+        $package = { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = $integrity } }.GetNewClosure()
+        function global:tar { throw 'tar was called: the package must be unpacked with no tar program' }
+        try {
+            Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package | Out-Null
+        }
+        finally { Remove-Item -LiteralPath Function:\tar -ErrorAction SilentlyContinue }
+        [System.IO.File]::ReadAllText((Join-Path $root 'src' 'dashboard' 'lib.min.js')) | Should -BeExactly '/*! @contoso/lib v1.3.0 */ var lib = 3;'
+        @((Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw | ConvertFrom-Json).parts)[0].version | Should -Be '1.3.0'
+        @((Invoke-VmfLocalCheck $root).Findings) | Should -BeNullOrEmpty
+    }
+
+    It 'a package that matches its integrity but cannot be unpacked is refused with the cause, and nothing changes' {
+        $root = New-VmfPinRepo
+        $before = Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw
+        $pkgDir = Join-Path $script:temp ('pkg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = New-Item -ItemType Directory -Path $pkgDir
+        $tgz = Join-Path $pkgDir 'lib-1.3.0.tgz'
+        [System.IO.File]::WriteAllText($tgz, 'this is not a gzip of a tar')
+        $integrity = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData([System.IO.File]::ReadAllBytes($tgz)))
+        $package = { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = $integrity } }.GetNewClosure()
+        # PART-PINS-REFUSAL-TEMP-LEFT-1: counted in a temporary folder of the
+        # test's own, so another test run on the PC is not in the count.
+        $r = Invoke-VmfInOwnTemp { Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package }
+        $r.Error | Should -Not -BeNullOrEmpty
+        $r.Error.Exception.Message | Should -BeLike 'The package for npm:@contoso/lib 1.3.0 could not be unpacked*Nothing was changed.'
+        Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw | Should -Be $before
+        (Get-Content -LiteralPath (Join-Path $root 'src' 'dashboard' 'lib.min.js') -Raw) | Should -Match 'var lib = 1'
+        @($r.After) | Should -Be @($r.Before) -Because 'the folder made for the refused package is removed'
+    }
+
+    It 'Expand-VmfNpmPackage writes to a relative destination under the PowerShell location, not under the process folder' {
+        . (Join-Path $script:repoRoot 'tools' '_VmfPartPins.ps1')
+        $tgz = New-VmfNpmTestPackage @{ 'lib/lib.min.js' = 'var lib = 4;' }
+        Push-Location -LiteralPath (Split-Path -Parent $tgz)
+        try {
+            $null = New-Item -ItemType Directory -Path 'out'
+            Expand-VmfNpmPackage -Bytes ([System.IO.File]::ReadAllBytes($tgz)) -Destination 'out'
+        }
+        finally { Pop-Location }
+        [System.IO.File]::ReadAllText((Join-Path (Split-Path -Parent $tgz) 'out' 'package' 'lib' 'lib.min.js')) | Should -BeExactly 'var lib = 4;'
+    }
+
+    Context 'PART-PINS-REFUSAL-TEMP-LEFT-1: the unpack reads the bytes it checked, and refuses what a package must not hold' {
+
+        BeforeAll {
+            . (Join-Path $script:repoRoot 'tools' '_VmfPartPins.ps1')
+            # Unpacks $Bytes into a new folder; gives the folder, its parent
+            # (where an entry outside it would land), and what was thrown.
+            function script:Invoke-VmfExpand([byte[]]$Bytes) {
+                $parent = Join-Path $script:temp ('x-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+                $to = Join-Path $parent 'out'
+                $null = New-Item -ItemType Directory -Path $to
+                $err = $null
+                try { Expand-VmfNpmPackage -Bytes $Bytes -Destination $to } catch { $err = $_ }
+                [pscustomobject]@{ Error = $err; To = $to; Parent = $parent }
+            }
+        }
+
+        It 'takes the bytes, not a path: the checked bytes and the unpacked bytes are one read' {
+            $params = (Get-Command Expand-VmfNpmPackage).Parameters
+            $params.ContainsKey('Bytes') | Should -BeTrue
+            $params['Bytes'].ParameterType | Should -Be ([byte[]])
+            $params.ContainsKey('Path') | Should -BeFalse
+            # The update hashes one read of the package and unpacks that same
+            # array: $bytes is the argument of SHA512 and of -Bytes, and the
+            # package's file is read once.
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:driftTool, [ref]$null, [ref]$null)
+            $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Expand-VmfNpmPackage' }, $true))
+            $calls.Count | Should -Be 1
+            $bound = [System.Management.Automation.Language.StaticParameterBinder]::BindCommand($calls[0], $false)
+            $bound.BoundParameters['Bytes'].Value.Extent.Text | Should -BeExactly '$bytes'
+            $code = Get-VmfCodeOnly -Path $script:driftTool
+            $code | Should -Match ([regex]::Escape('[System.Security.Cryptography.SHA512]::HashData($bytes)'))
+            @([regex]::Matches($code, 'ReadAllBytes\(\$pkgPath\)')).Count | Should -Be 1
+            @([regex]::Matches($code, '(?i)(OpenRead|ReadAll\w+|Get-Content|Get-FileHash|Copy-Item|FileStream|Expand-\w+)[^\r\n]*\$pkgPath\b')).Count | Should -Be 1 -Because 'the package file is read once; nothing else opens it'
+            @([regex]::Matches($code, '\$pkg\.Path')).Count | Should -Be 1 -Because 'the path the provider gives is taken once, into $pkgPath'
+        }
+
+        It 'a package of files and a folder entry unpacks' {
+            $r = Invoke-VmfExpand (New-VmfTarBytes @(@{ Type = 'Directory'; Name = 'package/lib/' }, @{ Type = 'RegularFile'; Name = 'package/lib/a.js'; Text = 'var a = 1;' }))
+            $r.Error | Should -BeNullOrEmpty
+            [System.IO.File]::ReadAllText((Join-Path $r.To 'package' 'lib' 'a.js')) | Should -BeExactly 'var a = 1;'
+        }
+
+        It 'a pax global header before the files is not a file, and the package unpacks' {
+            # A pax archive may start with a global extended header ('g'): it
+            # holds settings for the entries after it and writes no file.
+            $buffer = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GZipStream]::new([System.IO.Stream]$buffer, [System.IO.Compression.CompressionMode]::Compress, $true)
+            try {
+                $writer = [System.Formats.Tar.TarWriter]::new([System.IO.Stream]$gzip, [System.Formats.Tar.TarEntryFormat]::Pax, $false)
+                try {
+                    $attrs = [System.Collections.Generic.Dictionary[string, string]]::new()
+                    $attrs['comment'] = 'a stand-in global header'
+                    $writer.WriteEntry([System.Formats.Tar.PaxGlobalExtendedAttributesTarEntry]::new($attrs))
+                    $file = [System.Formats.Tar.PaxTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile, 'package/lib/a.js')
+                    $file.DataStream = [System.IO.MemoryStream]::new([System.Text.UTF8Encoding]::new($false).GetBytes('var g = 1;'))
+                    $writer.WriteEntry($file)
+                }
+                finally { $writer.Dispose() }
+            }
+            finally { $gzip.Dispose() }
+            $r = Invoke-VmfExpand $buffer.ToArray()
+            $r.Error | Should -BeNullOrEmpty
+            [System.IO.File]::ReadAllText((Join-Path $r.To 'package' 'lib' 'a.js')) | Should -BeExactly 'var g = 1;'
+            @(Get-ChildItem -LiteralPath $r.To -Recurse -Force -File).Count | Should -Be 1 -Because 'the global header writes no file'
+        }
+
+        It 'an entry with a path outside the folder is refused, and nothing is written outside it' {
+            $r = Invoke-VmfExpand (New-VmfTarBytes @(@{ Type = 'RegularFile'; Name = 'package/../../evil.txt'; Text = 'x' }))
+            $r.Error | Should -Not -BeNullOrEmpty
+            $r.Error.Exception.Message | Should -Match 'outside'
+            @(Get-ChildItem -LiteralPath $r.Parent -Recurse -Force -File) | Should -BeNullOrEmpty
+            Test-Path -LiteralPath (Join-Path (Split-Path -Parent $r.Parent) 'evil.txt') | Should -BeFalse
+        }
+
+        It 'a symbolic link is refused by its name and type, also when its target is inside the folder' {
+            $r = Invoke-VmfExpand (New-VmfTarBytes @(@{ Type = 'RegularFile'; Name = 'package/a.js'; Text = 'x' }, @{ Type = 'SymbolicLink'; Name = 'package/l'; Link = 'a.js' }))
+            $r.Error.Exception.Message | Should -BeExactly "The package has the entry 'package/l' of the type SymbolicLink. A package holds only files and folders."
+            @(Get-ChildItem -LiteralPath $r.To -Recurse -Force) | Should -BeNullOrEmpty -Because 'the entries are judged before any is written'
+        }
+
+        It 'a symbolic link to a target outside the folder is refused' {
+            $r = Invoke-VmfExpand (New-VmfTarBytes @(@{ Type = 'SymbolicLink'; Name = 'package/l'; Link = '../../../outside' }))
+            $r.Error.Exception.Message | Should -BeLike "*'package/l'*SymbolicLink*"
+            @(Get-ChildItem -LiteralPath $r.Parent -Recurse -Force -File) | Should -BeNullOrEmpty
+        }
+
+        It 'a hard link is refused by its name and type, also when its target is inside the folder' {
+            $r = Invoke-VmfExpand (New-VmfTarBytes @(@{ Type = 'RegularFile'; Name = 'package/a.js'; Text = 'x' }, @{ Type = 'HardLink'; Name = 'package/h'; Link = 'package/a.js' }))
+            $r.Error.Exception.Message | Should -BeExactly "The package has the entry 'package/h' of the type HardLink. A package holds only files and folders."
+            @(Get-ChildItem -LiteralPath $r.To -Recurse -Force) | Should -BeNullOrEmpty
+        }
+
+        It 'a second entry of one name is refused, and the first is not written over' {
+            $r = Invoke-VmfExpand (New-VmfTarBytes @(@{ Type = 'RegularFile'; Name = 'package/a.js'; Text = 'first' }, @{ Type = 'RegularFile'; Name = 'package/a.js'; Text = 'second' }))
+            $r.Error | Should -Not -BeNullOrEmpty
+            $r.Error.Exception.Message | Should -Match 'already exists'
+            [System.IO.File]::ReadAllText((Join-Path $r.To 'package' 'a.js')) | Should -BeExactly 'first'
+        }
+    }
+
+    Context 'PART-PINS-REFUSAL-TEMP-LEFT-1: every exit removes the download folder and the unpack folder' {
+
+        BeforeAll {
+            # Moves the library with the default package provider and the
+            # stand-in registry, in a temporary folder of its own. $Change edits
+            # the pin first; $Downloader gives the lock file.
+            function script:Invoke-VmfDefaultProviderMove([byte[]]$Bytes, [string]$Integrity, [scriptblock]$Change, [switch]$DownloadFails, [scriptblock]$Downloader = { param($Url, $OutFile) throw "this test downloads no lock file: $Url" }) {
+                $root = New-VmfPinRepo
+                if ($Change) { Edit-VmfPinFile $root $Change }
+                if (-not $Integrity) { $Integrity = Get-VmfIntegrity $Bytes }
+                $pinBefore = Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw
+                Use-VmfRegistryStandIn -Bytes $Bytes -Integrity $Integrity -DownloadFails:$DownloadFails
+                try {
+                    $r = Invoke-VmfInOwnTemp {
+                        & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -Root $root -VersionProvider { param($p) @('1.3.0') } -AdvisoryProvider { param($p) @() } -Downloader $Downloader -UpdateBaseline -Part 'npm:@contoso/lib' 6>$null
+                    }
+                    $r | Add-Member -NotePropertyName Downloads -NotePropertyValue @($global:VmfPinRegistryStandIn.Folders)
+                }
+                finally { Remove-VmfRegistryStandIn }
+                $r | Add-Member -NotePropertyName PinChanged -NotePropertyValue ((Get-Content -LiteralPath (Join-Path $root 'infra' 'part-versions.json') -Raw) -ne $pinBefore)
+                $r | Add-Member -NotePropertyName Root -NotePropertyValue $root
+                $r
+            }
+            # The download went into a vmf-part- folder in the test's own
+            # temporary folder, so the count below is a count of something
+            # that was there.
+            function script:Assert-VmfDownloadMadeAndGone($r) {
+                @($r.Downloads).Count | Should -Be 1
+                Split-Path -Parent $r.Downloads[0] | Should -Be $r.Folder
+                Split-Path -Leaf $r.Downloads[0] | Should -BeLike 'vmf-part-*'
+                @($r.Before) | Should -BeNullOrEmpty
+                @($r.After) | Should -Be @($r.Before) -Because 'every folder the update made in the temporary folder is removed'
+            }
+            $script:goodBytes = [System.IO.File]::ReadAllBytes((New-VmfNpmTestPackage @{ 'lib/lib.min.js' = '/*! @contoso/lib v1.3.0 */ var lib = 5;' }))
+            $script:removeRule = { param($pin) $file = @(($pin.parts | Where-Object key -eq 'npm:@contoso/lib').files)[0]
+                $file | Add-Member -NotePropertyName remove -NotePropertyValue @('@import url("https://fonts.example.com/a.css");')
+                $file | Add-Member -NotePropertyName removeWhy -NotePropertyValue 'test' }
+        }
+
+        It 'a move that passes: the pin moves, and the download and unpack folders are gone' {
+            $r = Invoke-VmfDefaultProviderMove -Bytes $script:goodBytes
+            $r.Error | Should -BeNullOrEmpty
+            $r.PinChanged | Should -BeTrue
+            [System.IO.File]::ReadAllText((Join-Path $r.Root 'src' 'dashboard' 'lib.min.js')) | Should -BeExactly '/*! @contoso/lib v1.3.0 */ var lib = 5;'
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a download that fails: the refusal says why, and its folder is gone' {
+            $r = Invoke-VmfDefaultProviderMove -Bytes $script:goodBytes -DownloadFails
+            $r.Error.Exception.Message | Should -Match '503'
+            $r.PinChanged | Should -BeFalse
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a package that does not match its integrity: refused, and the folders are gone' {
+            $r = Invoke-VmfDefaultProviderMove -Bytes $script:goodBytes -Integrity 'sha512-AAAA'
+            $r.Error.Exception.Message | Should -BeLike '*does not match its integrity*Nothing was changed.'
+            $r.PinChanged | Should -BeFalse
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a package that cannot be unpacked: refused, and the folders are gone' {
+            $r = Invoke-VmfDefaultProviderMove -Bytes ([System.Text.Encoding]::UTF8.GetBytes('this is not a gzip of a tar'))
+            $r.Error.Exception.Message | Should -BeLike '*could not be unpacked*Nothing was changed.'
+            $r.PinChanged | Should -BeFalse
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a package with a link: refused with the entry, and the folders are gone' {
+            $bytes = New-VmfTarBytes @(@{ Type = 'RegularFile'; Name = 'package/lib/lib.min.js'; Text = 'x' }, @{ Type = 'SymbolicLink'; Name = 'package/lib/l'; Link = 'lib.min.js' })
+            $r = Invoke-VmfDefaultProviderMove -Bytes $bytes
+            $r.Error.Exception.Message | Should -BeLike "*could not be unpacked: The package has the entry 'package/lib/l' of the type SymbolicLink.*Nothing was changed."
+            $r.PinChanged | Should -BeFalse
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a package with no file the pin names: refused, and the folders are gone' {
+            $bytes = [System.IO.File]::ReadAllBytes((New-VmfNpmTestPackage @{ 'dist/other.js' = 'var other = 1;' }))
+            $r = Invoke-VmfDefaultProviderMove -Bytes $bytes
+            $r.Error.Exception.Message | Should -BeLike '*has no lib/lib.min.js. Nothing was changed.'
+            $r.PinChanged | Should -BeFalse
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a package with no text the pin removes: refused, and the folders are gone' {
+            $r = Invoke-VmfDefaultProviderMove -Bytes $script:goodBytes -Change $script:removeRule
+            $r.Error.Exception.Message | Should -BeLike '*fonts.example.com/a.css*Nothing was changed.'
+            $r.PinChanged | Should -BeFalse
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a lock file refusal: refused, and the folders are gone (the lock file download folder too)' {
+            $lockRule = { param($pin) $file = @($pin.parts[0].files)[0]
+                $file | Add-Member -NotePropertyName contains -NotePropertyValue @([pscustomobject]@{ name = 'charts'; version = '7.9.0'; license = 'ISC' })
+                $file | Add-Member -NotePropertyName lockFile -NotePropertyValue ([pscustomobject]@{ url = 'https://raw.githubusercontent.com/contoso/lib/lib%401.2.3/pnpm-lock.yaml'; sha256 = ('0' * 64); why = 'test' }) }
+            $lockFolders = [System.Collections.Generic.List[string]]::new()
+            $downloader = { param($Url, $OutFile) $lockFolders.Add((Split-Path -Parent $OutFile)); [System.IO.File]::WriteAllText($OutFile, "packages:`n`n  charts@8.0.0:`n") }.GetNewClosure()
+            $r = Invoke-VmfDefaultProviderMove -Bytes $script:goodBytes -Change $lockRule -Downloader $downloader
+            $r.Error.Exception.Message | Should -BeLike '*does not name charts 7.9.0*Nothing was changed.'
+            $r.PinChanged | Should -BeFalse
+            @($lockFolders).Count | Should -Be 1
+            Split-Path -Leaf $lockFolders[0] | Should -BeLike 'vmf-part-lock-*'
+            Assert-VmfDownloadMadeAndGone $r
+        }
+
+        It 'a package path with no folder in it: the refusal is the read of the file, and the removal does not replace it' {
+            # Split-Path -Parent of a bare file name is empty, and Split-Path
+            # -Leaf of an empty path throws: inside the finally, that throw
+            # would hide the refusal that came first.
+            $root = New-VmfPinRepo
+            $package = { param($part, $version) [pscustomobject]@{ Path = 'vmf-no-such-package.tgz'; Integrity = 'sha512-AAAA' } }
+            $r = Invoke-VmfInOwnTemp { Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package }
+            $r.Error | Should -Not -BeNullOrEmpty
+            $r.Error.Exception.Message | Should -BeLike '*vmf-no-such-package.tgz*'
+            $r.Error.Exception.Message | Should -Not -BeLike '*empty string*'
+            @($r.After) | Should -Be @($r.Before)
+        }
+
+        It 'a refusal after the unpack also removes the unpack folder (a stand-in provider, so only the unpack folder is made)' {
+            $root = New-VmfPinRepo
+            Edit-VmfPinFile $root $script:removeRule
+            $tgz = New-VmfNpmTestPackage @{ 'lib/lib.min.js' = 'var lib = 6;' }
+            $integrity = Get-VmfIntegrity ([System.IO.File]::ReadAllBytes($tgz))
+            $package = { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = $integrity } }.GetNewClosure()
+            $r = Invoke-VmfInOwnTemp {
+                Invoke-VmfMove $root 'npm:@contoso/lib' @{ 'npm:@contoso/lib' = @('1.3.0') } $package
+            }
+            $r.Error.Exception.Message | Should -BeLike '*fonts.example.com/a.css*Nothing was changed.'
+            @($r.After) | Should -Be @($r.Before)
+            Test-Path -LiteralPath $tgz | Should -BeTrue -Because 'a package the provider gave from a folder that is not vmf-part- is not removed'
+        }
+    }
+
+    It 'no tar program is called by the pin tools or by these tests' {
+        $files = @((Join-Path $script:repoRoot 'tools' 'Test-VmfPartPinDrift.ps1'), (Join-Path $script:repoRoot 'tools' '_VmfPartPins.ps1'), (Join-Path $script:repoRoot 'tools' 'Test-VmfPartPins.ps1'), $PSCommandPath)
+        $calls = foreach ($file in $files) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+            $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -match '^(?i)(bsd)?tar(\.exe)?$' }, $true) |
+                ForEach-Object { '{0}:{1}' -f (Split-Path -Leaf $file), $_.Extent.StartLineNumber }
+        }
+        @($calls) | Should -BeNullOrEmpty
     }
 
     It 'only to a version it read: a failed read moves nothing' {
@@ -1335,11 +1778,7 @@ Describe 'MERMAID-CONTENTS-1: the lock file that proves the libraries built into
         BeforeAll {
             # The new release's package: the file no longer names Sanitizer 2.0.1.
             function script:New-VmfLibPackage([string]$Text = '/*! @contoso/lib v1.3.0 */ var lib = 2;') {
-                $pkgDir = Join-Path $script:temp ('pkg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-                $null = New-Item -ItemType Directory -Path (Join-Path $pkgDir 'package' 'lib')
-                Set-Content -LiteralPath (Join-Path $pkgDir 'package' 'lib' 'lib.min.js') -Value $Text
-                $tgz = Join-Path $pkgDir 'lib-1.3.0.tgz'
-                & tar -czf $tgz -C $pkgDir package
+                $tgz = New-VmfNpmTestPackage @{ 'lib/lib.min.js' = $Text }
                 $integrity = 'sha512-' + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData([System.IO.File]::ReadAllBytes($tgz)))
                 { param($part, $version) [pscustomobject]@{ Path = $tgz; Integrity = $integrity } }.GetNewClosure()
             }
@@ -1476,9 +1915,9 @@ Describe 'DEPS-CURRENT-1: the daily upstream-drift run reports the pinned parts 
 # either file is a finding of its own, wherever the pin file lists the part.
 Describe 'PIN-RUNTIME-1: the service takes one version of its module and of its extension bundle' {
 
-    # PUBLIC-SYNC-1: the pin file names this repository's CI runner set-up and
-    # CI starter, which do not ship to the public repository (PUBLIC-PINS-1).
-    Context 'the repository' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+    # PUBLIC-SYNC-1: the pin file names this repository's CI runners, which do
+    # not ship to the public repository (PUBLIC-PINS-1).
+    Context 'the repository' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
         BeforeAll {
             $script:rtPin = Get-Content -LiteralPath $script:pinPath -Raw | ConvertFrom-Json
@@ -1498,11 +1937,14 @@ Describe 'PIN-RUNTIME-1: the service takes one version of its module and of its 
             $az[0].version | Should -Match '^\d+\.\d+\.\d+$'
             $az[0].latest.source | Should -Be 'psgallery'
             $az[0].latest.id | Should -Be 'Az.Accounts'
-            @($az[0].references.path) | Should -Be @('tools/Initialize-VmfCiRunner.ps1')
+            # ON-DEMAND-RUNNERS-PINS-1 (review): the on-demand Windows runner image installs it too.
+            @($az[0].references.path | Sort-Object) | Should -Be @('on-demand-runners/scripts/image/Install-WindowsTools.ps1')
             Get-VmfCodeOnly -Path (Join-Path $script:facadeApp 'profile.ps1') | Should -Not -Match 'Az\.Accounts'
         }
 
-        It 'pins the extension bundle at one version, read from the Functions index, in both host.json files' {
+        # ON-DEMAND-RUNNERS-PIN-MOVES-1: the on-demand CI runners' scaler names
+        # the pinned bundle too, so it is a second host.json at the one version.
+        It 'pins the extension bundle at one version, read from the Functions index, in every host.json' {
             $bundle = @($script:rtPin.parts | Where-Object key -eq 'bundle:Microsoft.Azure.Functions.ExtensionBundle')
             $bundle.Count | Should -Be 1
             $bundle[0].version | Should -Match '^\d+\.\d+\.\d+$'
@@ -1510,7 +1952,7 @@ Describe 'PIN-RUNTIME-1: the service takes one version of its module and of its 
             $bundle[0].latest.source | Should -Be 'functions-cdn'
             $bundle[0].latest.id | Should -Be 'Microsoft.Azure.Functions.ExtensionBundle'
             @($script:rtPin.updatesItself | Where-Object key -like 'bundle:*').Count | Should -Be 0
-            foreach ($hostFile in (Join-Path $script:facadeApp 'host.json'), (Join-Path $script:repoRoot 'infra' 'ci-schedule' 'starter-function' 'host.json')) {
+            foreach ($hostFile in (Join-Path $script:facadeApp 'host.json'), (Join-Path $script:repoRoot 'on-demand-runners' 'src' 'scaler' 'host.json')) {
                 (Get-Content -LiteralPath $hostFile -Raw | ConvertFrom-Json).extensionBundle.version | Should -Be "[$($bundle[0].version)]" -Because $hostFile
             }
         }
@@ -1907,5 +2349,581 @@ Describe 'PIN-ACTIONS-1: each GitHub Action is pinned to a full commit id' {
             $part[0].why | Should -Match 'PIN-ACTIONS-1'
         }
         @($pin.updatesItself.key | Where-Object { $_ -like 'action:*' }) | Should -BeNullOrEmpty
+    }
+}
+# ON-DEMAND-RUNNERS-PINS-1, 2026-12-04: the on-demand CI runners' outside parts
+# are pinned in the same file as the product's, so the same check and the same
+# daily run watch them. Two things are new, and these tests hold both:
+#   - usedOnlyIn: a part only a tree that does not ship uses (the runners'
+#     registry modules). The bill of materials names only what ships, so it
+#     leaves such a part out, and the check fails a part with usedOnlyIn that a
+#     file outside that tree names.
+#   - knownDifferences: a reference that differs from its pin on purpose, with
+#     the item that moves it. The runners' scaler names web/site 0.24.0 and the
+#     bundle range [4.*, 5.0.0); a move changes what they deploy, so it waits for
+#     their next deploy. The check passes that exact value at that exact path
+#     only, and fails an entry nothing names any more.
+Describe 'ON-DEMAND-RUNNERS-PINS-1: the on-demand CI runners'' parts are pinned and watched' {
+
+    BeforeAll {
+        # The fixture repository, with the runners' folder: a module only the
+        # runners use, the product's site module at another version, and a host.json
+        # with a bundle range.
+        function script:New-VmfRunnerPinRepo {
+            $root = New-VmfPinRepo
+            $null = New-Item -ItemType Directory -Path (Join-Path $root 'on-demand-runners' 'infra'), (Join-Path $root 'on-demand-runners' 'src' 'scaler') -Force
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'infra' 'keyVault.bicep') -Value "module kv 'br/public:avm/res/key-vault/vault:0.14.3' = {`n  name: 'kv'`n}"
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'infra' 'scaler.bicep') -Value "module site 'br/public:avm/res/web/site:0.18.0' = {`n  name: 'site'`n}"
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'src' 'scaler' 'host.json') -Value @('{', '  "version": "2.0",', '  "extensionBundle": {', '    "id": "Microsoft.Azure.Functions.ExtensionBundle",', '    "version": "[4.*, 5.0.0)"', '  }', '}')
+            $null = New-Item -ItemType Directory -Path (Join-Path $root 'on-demand-runners' 'scripts' 'image') -Force
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'scripts' 'image' 'Install-WindowsTools.ps1') -Value 'Import-Module Pester -RequiredVersion 5.7.1'
+            Edit-VmfPinFile $root {
+                param($pin)
+                $pin.parts += [pscustomobject]@{ key = 'bicep:mcr.microsoft.com/bicep/avm/res/key-vault/vault'; name = 'Runner template module avm/res/key-vault/vault'; version = '0.14.3'
+                    usedOnlyIn = 'on-demand-runners'; latest = [pscustomobject]@{ source = 'mcr'; repository = 'bicep/avm/res/key-vault/vault' }; releaseNotes = 'https://example.com/kv'; why = 'test' }
+                @($pin.parts | Where-Object key -eq 'psgallery:Pester')[0].references += [pscustomobject]@{ path = 'on-demand-runners/scripts/image/Install-WindowsTools.ps1'; text = 'Import-Module Pester -RequiredVersion {version}' }
+                $pin | Add-Member -NotePropertyName knownDifferences -NotePropertyValue @(
+                    [pscustomobject]@{ key = 'bicep:mcr.microsoft.com/bicep/avm/res/web/site'; path = 'on-demand-runners/infra/scaler.bicep'; value = '0.18.0'; item = 'THING-MOVES-1'; why = 'test' }
+                    [pscustomobject]@{ key = 'bundle:Microsoft.Azure.Functions.ExtensionBundle'; path = 'on-demand-runners/src/scaler/host.json'; value = '[4.*, 5.0.0)'; item = 'THING-MOVES-1'; why = 'test' })
+            }
+            $root
+        }
+        function script:Get-VmfFindingLines($r) { @($r.Findings | ForEach-Object { "$($_.kind) $($_.key) $($_.path): $($_.detail)" }) }
+    }
+
+    It 'a runner template module that the pin file does not list is reported: the check reads the runners'' folder' {
+        $root = New-VmfPinRepo
+        $null = New-Item -ItemType Directory -Path (Join-Path $root 'on-demand-runners' 'infra' 'modules') -Force
+        Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'infra' 'modules' 'scaleSets.bicep') -Value "module vmss 'br/public:avm/res/compute/virtual-machine-scale-set:0.11.2' = {`n  name: 'vmss'`n}"
+        $f = @((Invoke-VmfLocalCheck $root).Findings)
+        $f.Count | Should -Be 1
+        $f[0].kind | Should -Be 'unlisted'
+        $f[0].key | Should -Be 'bicep:mcr.microsoft.com/bicep/avm/res/compute/virtual-machine-scale-set'
+        $f[0].path | Should -Be 'on-demand-runners/infra/modules/scaleSets.bicep'
+    }
+
+    It 'a runner extension bundle range that the pin file does not name is floating and a mismatch' {
+        $root = New-VmfPinRepo
+        $null = New-Item -ItemType Directory -Path (Join-Path $root 'on-demand-runners' 'src' 'scaler') -Force
+        Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'src' 'scaler' 'host.json') -Value '{ "version": "2.0", "extensionBundle": { "id": "Microsoft.Azure.Functions.ExtensionBundle", "version": "[4.*, 5.0.0)" } }'
+        $f = @((Invoke-VmfLocalCheck $root).Findings)
+        @($f.kind | Sort-Object) | Should -Be @('floating', 'mismatch')
+        @($f.path | Select-Object -Unique) | Should -Be @('on-demand-runners/src/scaler/host.json')
+    }
+
+    It 'the runners'' parts, pinned, with their two known differences: no finding' {
+        $r = Invoke-VmfLocalCheck (New-VmfRunnerPinRepo)
+        Get-VmfFindingLines $r | Should -BeNullOrEmpty
+        @($r.References | Where-Object { ([string]$_.path).StartsWith('on-demand-runners/') }).Count | Should -Be 3
+    }
+
+    It 'a test tool version in the runner image that differs from its pin is a mismatch, and -UpdateBaseline moves it with the rest' {
+        $root = New-VmfRunnerPinRepo
+        $img = Join-Path $root 'on-demand-runners' 'scripts' 'image' 'Install-WindowsTools.ps1'
+        Set-Content -LiteralPath $img -Value 'Import-Module Pester -RequiredVersion 5.6.0'
+        $f = @((Invoke-VmfLocalCheck $root).Findings)
+        $f.Count | Should -Be 1
+        $f[0].kind | Should -Be 'mismatch'
+        $f[0].path | Should -Be 'on-demand-runners/scripts/image/Install-WindowsTools.ps1'
+        Set-Content -LiteralPath $img -Value 'Import-Module Pester -RequiredVersion 5.7.1'
+        $map = @{ 'psgallery:Pester' = @('5.7.1', '5.7.2') }
+        $provider = { param($p) if ($map.ContainsKey($p.key)) { $map[$p.key] } else { @($p.version) } }.GetNewClosure()
+        & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -Root $root -VersionProvider $provider -AdvisoryProvider { param($p) @() } -UpdateBaseline -Part 'psgallery:Pester' 6>$null | Out-Null
+        Get-Content -LiteralPath $img -Raw | Should -Match 'RequiredVersion 5\.7\.2'
+        Get-VmfFindingLines (Invoke-VmfLocalCheck $root) | Should -BeNullOrEmpty
+    }
+
+    Context 'usedOnlyIn' {
+
+        It 'a part only the runners use, that a shipped file also names, is a mismatch: the bill of materials would leave out a part the install uses' {
+            $root = New-VmfRunnerPinRepo
+            Add-Content -LiteralPath (Join-Path $root 'infra' 'main.bicep') -Value "module kv 'br/public:avm/res/key-vault/vault:0.14.3' = {`n  name: 'kv'`n}"
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            $f.Count | Should -Be 1
+            $f[0].kind | Should -Be 'mismatch'
+            $f[0].key | Should -Be 'bicep:mcr.microsoft.com/bicep/avm/res/key-vault/vault'
+            $f[0].path | Should -Be 'infra/main.bicep'
+            $f[0].detail | Should -Match 'on-demand-runners'
+        }
+
+        It 'a folder name that only starts like the tree is not in it' {
+            $root = New-VmfRunnerPinRepo
+            $null = New-Item -ItemType Directory -Path (Join-Path $root 'on-demand-runners-old') -Force
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners-old' 'kv.bicep') -Value "module kv 'br/public:avm/res/key-vault/vault:0.14.3' = {`n  name: 'kv'`n}"
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            $f.Count | Should -Be 1
+            $f[0].path | Should -Be 'on-demand-runners-old/kv.bicep'
+        }
+
+        It 'an empty usedOnlyIn is refused' {
+            $root = New-VmfRunnerPinRepo
+            Edit-VmfPinFile $root { param($pin) @($pin.parts | Where-Object key -like '*key-vault/vault')[0].usedOnlyIn = '' }
+            { Invoke-VmfLocalCheck $root } | Should -Throw '*usedOnlyIn*'
+        }
+    }
+
+    Context 'knownDifferences' {
+
+        It 'another value at the known path is still a mismatch: an entry passes one value only' {
+            $root = New-VmfRunnerPinRepo
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'infra' 'scaler.bicep') -Value "module site 'br/public:avm/res/web/site:0.17.0' = {`n  name: 'site'`n}"
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            @($f.kind | Sort-Object) | Should -Be @('mismatch', 'unused') -Because 'the line no longer has the known value, and the entry for it names nothing'
+            @($f | Where-Object kind -eq 'mismatch')[0].path | Should -Be 'on-demand-runners/infra/scaler.bicep'
+            @($f | Where-Object kind -eq 'mismatch')[0].detail | Should -Match '0\.17\.0'
+        }
+
+        It 'the known value at another path is still a mismatch: an entry passes one path only' {
+            $root = New-VmfRunnerPinRepo
+            Add-Content -LiteralPath (Join-Path $root 'infra' 'main.bicep') -Value "module site2 'br/public:avm/res/web/site:0.18.0' = {`n  name: 'site2'`n}"
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            $f.Count | Should -Be 1
+            $f[0].kind | Should -Be 'mismatch'
+            $f[0].path | Should -Be 'infra/main.bicep'
+        }
+
+        It 'the bundle range at its known path is not floating; at another path it is' {
+            $root = New-VmfRunnerPinRepo
+            Set-Content -LiteralPath (Join-Path $root 'src' 'facade' 'app' 'host.json') -Value '{ "version": "2.0", "extensionBundle": { "id": "Microsoft.Azure.Functions.ExtensionBundle", "version": "[4.*, 5.0.0)" } }'
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            @($f.kind | Sort-Object) | Should -Be @('floating', 'mismatch')
+            @($f.path | Select-Object -Unique) | Should -Be @('src/facade/app/host.json')
+        }
+
+        It 'an entry nothing names any more is unused, so the pin file keeps no dead entry when the item moves the line' {
+            $root = New-VmfRunnerPinRepo
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'infra' 'scaler.bicep') -Value "module site 'br/public:avm/res/web/site:0.19.0' = {`n  name: 'site'`n}"
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            $f.Count | Should -Be 1
+            $f[0].kind | Should -Be 'unused'
+            $f[0].path | Should -Be 'on-demand-runners/infra/scaler.bicep'
+            $f[0].detail | Should -Match 'THING-MOVES-1'
+        }
+
+        It 'an entry for a part the pin file does not list is a mismatch: a known difference is from a pin' {
+            $root = New-VmfRunnerPinRepo
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'infra' 'nsg.bicep') -Value "module nsg 'br/public:avm/res/network/network-security-group:0.5.4' = {`n  name: 'nsg'`n}"
+            Edit-VmfPinFile $root { param($pin) $pin.knownDifferences += [pscustomobject]@{ key = 'bicep:mcr.microsoft.com/bicep/avm/res/network/network-security-group'; path = 'on-demand-runners/infra/nsg.bicep'; value = '0.5.4'; item = 'THING-MOVES-1'; why = 'test' } }
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            @($f.kind) | Should -Contain 'mismatch'
+            @($f | Where-Object kind -eq 'mismatch')[0].detail | Should -Match 'does not list'
+        }
+
+        It 'an entry with no item or no reason is refused' {
+            foreach ($field in 'item', 'why') {
+                $root = New-VmfRunnerPinRepo
+                Edit-VmfPinFile $root { param($pin) $pin.knownDifferences[0].$field = '' }.GetNewClosure()
+                { Invoke-VmfLocalCheck $root } | Should -Throw '*knownDifferences*' -Because "an entry with no $field"
+            }
+        }
+
+        It 'an entry for a file that a release ships is a mismatch: a shipped line must match its pin' {
+            $root = New-VmfRunnerPinRepo
+            Add-Content -LiteralPath (Join-Path $root 'infra' 'main.bicep') -Value "module site2 'br/public:avm/res/web/site:0.18.0' = {`n  name: 'site2'`n}"
+            Edit-VmfPinFile $root { param($pin) $pin.knownDifferences += [pscustomobject]@{ key = 'bicep:mcr.microsoft.com/bicep/avm/res/web/site'; path = 'infra/main.bicep'; value = '0.18.0'; item = 'THING-MOVES-1'; why = 'test' } }
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            @($f.kind | Select-Object -Unique) | Should -Be @('mismatch')
+            @($f.path | Select-Object -Unique) | Should -Be @('infra/main.bicep')
+            @($f | Where-Object { $_.detail -match 'ships' }).Count | Should -Be 1 -Because 'the entry itself is refused, and the line is still a mismatch'
+        }
+
+        It 'an entry for an action whose value is not a full commit id is refused' {
+            $root = New-VmfRunnerPinRepo
+            Edit-VmfPinFile $root { param($pin) $pin.knownDifferences += [pscustomobject]@{ key = 'action:actions/checkout'; path = 'on-demand-runners/x.yml'; value = 'v7'; item = 'THING-MOVES-1'; why = 'test' } }
+            { Invoke-VmfLocalCheck $root } | Should -Throw '*knownDifferences*commit*'
+        }
+
+        It '-UpdateBaseline moves the pin and every other reference, and leaves the known difference as it is' {
+            $root = New-VmfRunnerPinRepo
+            $map = @{ 'bicep:mcr.microsoft.com/bicep/avm/res/web/site' = @('0.19.0', '0.20.0') }
+            $provider = { param($p) if ($map.ContainsKey($p.key)) { $map[$p.key] } else { @($p.version) } }.GetNewClosure()
+            & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -Root $root -VersionProvider $provider -AdvisoryProvider { param($p) @() } -UpdateBaseline -Part 'bicep:mcr.microsoft.com/bicep/avm/res/web/site' 6>$null | Out-Null
+            Get-Content -LiteralPath (Join-Path $root 'infra' 'main.bicep') -Raw | Should -Match "'br/public:avm/res/web/site:0\.20\.0'"
+            Get-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'infra' 'scaler.bicep') -Raw | Should -Match "'br/public:avm/res/web/site:0\.18\.0'"
+            Get-VmfFindingLines (Invoke-VmfLocalCheck $root) | Should -BeNullOrEmpty
+        }
+    }
+}
+
+# CI-RUNNER-TOOL-PINS-1, 2026-12-04: the CI runners' own tools (the GitHub
+# Actions runner, PowerShell, Node.js, check-jsonschema and the Az modules the
+# runners install) are pinned with the text references the test tools have,
+# so the check holds every copy to one version and the daily check reports a
+# newer one. Two things are new, and these tests hold both:
+#   - hashes: a version that an install script checks against a sha256 beside
+#     it. The check holds each recorded sha256 to every file the pin names,
+#     and -UpdateBaseline refuses to move such a part: it cannot take the
+#     sha256 from the publisher, and a version moved without its sha256 stops
+#     the install.
+#   - the source pypi (check-jsonschema): the versions PyPI lists, with no
+#     pre-release and no release whose every file is yanked.
+Describe 'CI-RUNNER-TOOL-PINS-1: the CI runners'' tools are pinned, with the sha256 beside each version' {
+
+    BeforeAll {
+        $script:toolSha = 'aaaa0000bbbb1111cccc2222dddd3333eeee4444ffff5555aaaa6666bbbb7777'
+        # The fixture: one runner tool named in two files with its sha256, and
+        # one with no sha256 (a pip package) named in two files.
+        function script:New-VmfToolPinRepo {
+            $root = New-VmfPinRepo
+            $null = New-Item -ItemType Directory -Path (Join-Path $root 'on-demand-runners' 'scripts' 'image') -Force
+            Set-Content -LiteralPath (Join-Path $root 'tools' 'setup-runner.ps1') -Value @("`$runnerVersion = '2.300.0'", "`$runnerSha256 = '$($script:toolSha)'", "`$jsonschema = 'check-jsonschema==0.30.0'")
+            Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'scripts' 'image' 'Install-Tools.sh') -Value @('runner_version=2.300.0', "printf '%s' '$($script:toolSha)'", "pip install 'check-jsonschema==0.30.0'")
+            $sha = $script:toolSha
+            Edit-VmfPinFile $root {
+                param($pin)
+                $pin.parts += [pscustomobject]@{ key = 'tool:actions/runner'; name = 'CI runner tool GitHub Actions runner'; version = '2.300.0'
+                    latest = [pscustomobject]@{ source = 'github'; repository = 'actions/runner' }; releaseNotes = 'https://example.com/runner'; why = 'test'
+                    references = @([pscustomobject]@{ path = 'tools/setup-runner.ps1'; text = "`$runnerVersion = '{version}'" }, [pscustomobject]@{ path = 'on-demand-runners/scripts/image/Install-Tools.sh'; text = 'runner_version={version}' })
+                    hashes = @([pscustomobject]@{ asset = 'actions-runner-win-x64-{version}.zip'; version = '2.300.0'; sha256 = $sha; paths = @('tools/setup-runner.ps1', 'on-demand-runners/scripts/image/Install-Tools.sh') }) }
+                $pin.parts += [pscustomobject]@{ key = 'tool:check-jsonschema'; name = 'CI runner tool check-jsonschema'; version = '0.30.0'
+                    latest = [pscustomobject]@{ source = 'pypi'; package = 'check-jsonschema' }; releaseNotes = 'https://example.com/jsonschema'; why = 'test'
+                    references = @([pscustomobject]@{ path = 'tools/setup-runner.ps1'; text = "'check-jsonschema=={version}'" }, [pscustomobject]@{ path = 'on-demand-runners/scripts/image/Install-Tools.sh'; text = "'check-jsonschema=={version}'" }) }
+            }.GetNewClosure()
+            $root
+        }
+        function script:Invoke-VmfToolMove([string]$Root, [string]$Part, [hashtable]$Versions) {
+            $map = $Versions
+            $provider = { param($p) if ($map.ContainsKey($p.key)) { $map[$p.key] } else { @($p.version) } }.GetNewClosure()
+            & $script:driftTool -PinPath (Join-Path $Root 'infra' 'part-versions.json') -Root $Root -VersionProvider $provider -AdvisoryProvider { param($p) @() } -CommitProvider { param($p, $v) throw 'this test asks no tag' } -UpdateBaseline -Part $Part 6>$null
+        }
+        function script:Get-VmfTreeHash([string]$Root) {
+            (Get-ChildItem -LiteralPath $Root -Recurse -File | Sort-Object FullName | ForEach-Object { "$($_.FullName)=$((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join ';'
+        }
+    }
+
+    It 'a tool named in two files at its pin, with its sha256 in both: no finding' {
+        @((Invoke-VmfLocalCheck (New-VmfToolPinRepo)).Findings | ForEach-Object { "$($_.kind) $($_.key) $($_.path): $($_.detail)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'a version moved in one copy only is a mismatch in that file' {
+        $root = New-VmfToolPinRepo
+        Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'scripts' 'image' 'Install-Tools.sh') -Value @('runner_version=2.301.0', "printf '%s' '$($script:toolSha)'", "pip install 'check-jsonschema==0.30.0'")
+        $f = @((Invoke-VmfLocalCheck $root).Findings)
+        $f.Count | Should -Be 1
+        $f[0].kind | Should -Be 'mismatch'
+        $f[0].key | Should -Be 'tool:actions/runner'
+        $f[0].path | Should -Be 'on-demand-runners/scripts/image/Install-Tools.sh'
+    }
+
+    It 'a sha256 changed in one copy only is a mismatch that names the file, the asset and the recorded sha256' {
+        $root = New-VmfToolPinRepo
+        $other = 'ffff' + $script:toolSha.Substring(4)
+        Set-Content -LiteralPath (Join-Path $root 'tools' 'setup-runner.ps1') -Value @("`$runnerVersion = '2.300.0'", "`$runnerSha256 = '$other'", "`$jsonschema = 'check-jsonschema==0.30.0'")
+        $f = @((Invoke-VmfLocalCheck $root).Findings)
+        $f.Count | Should -Be 1
+        $f[0].kind | Should -Be 'mismatch'
+        $f[0].key | Should -Be 'tool:actions/runner'
+        $f[0].path | Should -Be 'tools/setup-runner.ps1'
+        $f[0].detail | Should -Match ([regex]::Escape('actions-runner-win-x64-2.300.0.zip'))
+        $f[0].detail | Should -Match $script:toolSha
+    }
+
+    It 'a sha256 recorded for a file that is not there is missing' {
+        $root = New-VmfToolPinRepo
+        Edit-VmfPinFile $root { param($pin) @($pin.parts | Where-Object key -eq 'tool:actions/runner')[0].hashes[0].paths += 'tools/gone.ps1' }
+        $f = @((Invoke-VmfLocalCheck $root).Findings)
+        $f.Count | Should -Be 1
+        $f[0].kind | Should -Be 'missing'
+        $f[0].path | Should -Be 'tools/gone.ps1'
+    }
+
+    It 'a hashes entry with a sha256 that is not one, no file, an asset with no {version}, or no version is refused' {
+        foreach ($break in @(
+                { param($h) $h.sha256 = 'ABC' },
+                { param($h) $h.sha256 = $h.sha256.ToUpperInvariant() },
+                { param($h) $h.paths = @() },
+                { param($h) $h.asset = 'actions-runner.zip' },
+                { param($h) $h.version = '' })) {
+            $root = New-VmfToolPinRepo
+            Edit-VmfPinFile $root { param($pin) & $break @($pin.parts | Where-Object key -eq 'tool:actions/runner')[0].hashes[0] }.GetNewClosure()
+            { Invoke-VmfLocalCheck $root } | Should -Throw '*hashes*' -Because "$break"
+        }
+    }
+
+    It 'a pin moved to another version with the sha256 of the old one is a mismatch in the pin file' {
+        # Every copy of the version moved, and the sha256 stayed in each file:
+        # the sha256 check alone finds nothing, and every new runner's download
+        # then fails its check.
+        $root = New-VmfToolPinRepo
+        Set-Content -LiteralPath (Join-Path $root 'tools' 'setup-runner.ps1') -Value @("`$runnerVersion = '2.301.0'", "`$runnerSha256 = '$($script:toolSha)'", "`$jsonschema = 'check-jsonschema==0.30.0'")
+        Set-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'scripts' 'image' 'Install-Tools.sh') -Value @('runner_version=2.301.0', "printf '%s' '$($script:toolSha)'", "pip install 'check-jsonschema==0.30.0'")
+        Edit-VmfPinFile $root { param($pin) @($pin.parts | Where-Object key -eq 'tool:actions/runner')[0].version = '2.301.0' }
+        $f = @((Invoke-VmfLocalCheck $root).Findings)
+        $f.Count | Should -Be 1
+        $f[0].kind | Should -Be 'mismatch'
+        $f[0].key | Should -Be 'tool:actions/runner'
+        $f[0].path | Should -Be 'infra/part-versions.json'
+        $f[0].detail | Should -Match ([regex]::Escape('is 2.301.0, and the sha256 of actions-runner-win-x64-{version}.zip in hashes was taken for 2.300.0'))
+    }
+
+    It '-UpdateBaseline refuses a part with a sha256 beside its version, and changes nothing' {
+        $root = New-VmfToolPinRepo
+        $before = Get-VmfTreeHash $root
+        { Invoke-VmfToolMove $root 'tool:actions/runner' @{ 'tool:actions/runner' = @('2.300.0', '2.301.0') } } | Should -Throw '*sha256*Nothing was changed*'
+        Get-VmfTreeHash $root | Should -Be $before
+    }
+
+    It '-UpdateBaseline moves a tool with no sha256 in both files, and the check then passes' {
+        $root = New-VmfToolPinRepo
+        Invoke-VmfToolMove $root 'tool:check-jsonschema' @{ 'tool:check-jsonschema' = @('0.30.0', '0.31.0', '0.32.0rc1') } | Out-Null
+        Get-Content -LiteralPath (Join-Path $root 'tools' 'setup-runner.ps1') -Raw | Should -Match "check-jsonschema==0\.31\.0'"
+        Get-Content -LiteralPath (Join-Path $root 'on-demand-runners' 'scripts' 'image' 'Install-Tools.sh') -Raw | Should -Match "check-jsonschema==0\.31\.0'"
+        @((Invoke-VmfLocalCheck $root).Findings) | Should -BeNullOrEmpty
+    }
+
+    # ON-DEMAND-RUNNERS-AUTO-REBUILD-1: files that take the newest release at
+    # each build name the pin as their fallback (newestAtBuild).
+    It 'a newestAtBuild that names referenced files, with a why, passes the check' {
+        $root = New-VmfToolPinRepo
+        Edit-VmfPinFile $root { param($pin) @($pin.parts | Where-Object key -eq 'tool:actions/runner')[0] | Add-Member -NotePropertyName newestAtBuild -NotePropertyValue ([pscustomobject]@{ paths = @('on-demand-runners/scripts/image/Install-Tools.sh'); why = 'test' }) }
+        @((Invoke-VmfLocalCheck $root).Findings | ForEach-Object { "$($_.kind) $($_.key) $($_.path): $($_.detail)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'a newestAtBuild with no files, an empty file, no why, or a file the pin does not reference is refused' {
+        foreach ($case in @(
+                @{ Value = @{ paths = @(); why = 'test' }; Message = '*newestAtBuild with no list of files*' },
+                @{ Value = @{ paths = @('on-demand-runners/scripts/image/Install-Tools.sh', ''); why = 'test' }; Message = '*newestAtBuild with no list of files*' },
+                @{ Value = @{ paths = @('on-demand-runners/scripts/image/Install-Tools.sh'); why = '' }; Message = '*newestAtBuild with no list of files*' },
+                @{ Value = @{ paths = @('tools/other-runner.ps1'); why = 'test' }; Message = '*newestAtBuild that names tools/other-runner.ps1, which is not one of its references*' })) {
+            $root = New-VmfToolPinRepo
+            $value = [pscustomobject]$case.Value
+            Edit-VmfPinFile $root { param($pin) @($pin.parts | Where-Object key -eq 'tool:actions/runner')[0] | Add-Member -NotePropertyName newestAtBuild -NotePropertyValue $value }.GetNewClosure()
+            { Invoke-VmfLocalCheck $root } | Should -Throw $case.Message -Because ($case.Value | ConvertTo-Json -Compress)
+        }
+    }
+
+    It 'a newer release of a part with newestAtBuild is a change that says the pin is the fallback of those files' {
+        $root = New-VmfToolPinRepo
+        Edit-VmfPinFile $root { param($pin) @($pin.parts | Where-Object key -eq 'tool:actions/runner')[0] | Add-Member -NotePropertyName newestAtBuild -NotePropertyValue ([pscustomobject]@{ paths = @('on-demand-runners/scripts/image/Install-Tools.sh'); why = 'test' }) }
+        $provider = { param($part) if ($part.key -eq 'tool:actions/runner') { @('2.300.0', '2.301.0') } else { @($part.version) } }
+        $r = & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -Root $root -VersionProvider $provider -AdvisoryProvider { param($part) @() } 6>$null
+        $runner = @($r.Drifted | Where-Object key -eq 'tool:actions/runner')
+        $runner.Count | Should -Be 1
+        $runner[0].kind | Should -Be 'changed'
+        $runner[0].reason | Should -BeLike '*2.301.0 is released, and the pin is 2.300.0.*on-demand-runners/scripts/image/Install-Tools.sh take the newest release at each build*the pin is the fallback build.'
+        # A part with no newestAtBuild says nothing of a fallback.
+        $root = New-VmfToolPinRepo
+        $r = & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -Root $root -VersionProvider $provider -AdvisoryProvider { param($part) @() } 6>$null
+        @($r.Drifted | Where-Object key -eq 'tool:actions/runner')[0].reason | Should -Not -Match 'fallback'
+    }
+
+    It 'a tool is a kind the bill of materials leaves out: it runs on the CI runners and ships nowhere' {
+        . (Join-Path $script:repoRoot 'tools' '_VmfSbom.ps1')
+        $script:VmfSbomPartKinds['tool'] | Should -Be 'leave'
+    }
+
+    Context 'the PyPI reader (Invoke-RestMethod stood in for)' {
+
+        BeforeAll {
+            $pyState = @{ Asked = [System.Collections.Generic.List[string]]::new(); Answer = $null }
+            Mock Invoke-RestMethod {
+                $pyState.Asked.Add([string]$Uri)
+                if ([string]$Uri -eq 'https://pypi.org/pypi/check-jsonschema/json') { return $pyState.Answer }
+                throw "404 Not Found: $Uri"
+            }
+            function script:New-VmfPypiOnlyRepo {
+                $root = New-VmfToolPinRepo
+                Edit-VmfPinFile $root { param($pin) $pin.parts = @($pin.parts | Where-Object { $_.key -eq 'tool:check-jsonschema' }) }
+                $root
+            }
+        }
+
+        It 'reads the releases PyPI lists, and leaves out a pre-release and a release whose every file is yanked' {
+            $pyState.Answer = [pscustomobject]@{ releases = [pscustomobject]@{
+                    '0.29.0'    = @([pscustomobject]@{ yanked = $false })
+                    '0.30.0'    = @([pscustomobject]@{ yanked = $false }, [pscustomobject]@{ yanked = $true })
+                    '0.31.0'    = @([pscustomobject]@{ yanked = $true })
+                    '0.32.0'    = @()
+                    '0.33.0rc1' = @([pscustomobject]@{ yanked = $false }) } }
+            $r = & $script:driftTool -PinPath (Join-Path (New-VmfPypiOnlyRepo) 'infra' 'part-versions.json') -AdvisoryProvider { param($p) @() } 6>$null
+            @($r.Drifted | ForEach-Object { "$($_.kind) $($_.key): $($_.reason)" }) | Should -BeNullOrEmpty
+            @($pyState.Asked) | Should -Be @('https://pypi.org/pypi/check-jsonschema/json')
+        }
+
+        It 'a newer release on PyPI is a change' {
+            $pyState.Answer = [pscustomobject]@{ releases = [pscustomobject]@{ '0.30.0' = @([pscustomobject]@{ yanked = $false }); '0.34.0' = @([pscustomobject]@{ yanked = $false }) } }
+            $r = & $script:driftTool -PinPath (Join-Path (New-VmfPypiOnlyRepo) 'infra' 'part-versions.json') -AdvisoryProvider { param($p) @() } 6>$null
+            @($r.Drifted).Count | Should -Be 1
+            $r.Drifted[0].kind | Should -Be 'changed'
+            $r.Drifted[0].reason | Should -Match '0\.34\.0'
+        }
+    }
+}
+
+# CI-RUNNER-TOOL-PINS-1: the repository as it stands. The runner scripts do
+# not ship to the public repository, so this skips there. CI-MOVE-TO-ON-DEMAND-1
+# removed the fixed CI runners: the image scripts of the on-demand CI runners
+# are the only files that install these tools.
+Describe 'CI-RUNNER-TOOL-PINS-1: this repository pins every tool the CI runners install at a fixed version' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
+
+    BeforeAll {
+        . (Join-Path $script:repoRoot 'tools' '_VmfPartPins.ps1')
+        $script:pin = Get-Content -LiteralPath $script:pinPath -Raw | ConvertFrom-Json
+        $script:winImage = 'on-demand-runners/scripts/image/Install-WindowsTools.ps1'
+        $script:linuxImage = 'on-demand-runners/scripts/image/Install-LinuxTools.sh'
+    }
+
+    It 'pins <Key> in each file that installs it, and the check finds each copy at the pin' -ForEach @(
+        @{ Key = 'tool:actions/runner'; Files = @('on-demand-runners/scripts/image/Install-LinuxTools.sh', 'on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+        @{ Key = 'tool:PowerShell'; Files = @('on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+        @{ Key = 'tool:node'; Files = @('on-demand-runners/scripts/image/Install-LinuxTools.sh', 'on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+        @{ Key = 'tool:check-jsonschema'; Files = @('on-demand-runners/scripts/image/Install-LinuxTools.sh') }
+        @{ Key = 'psgallery:Az.Compute'; Files = @('on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+        @{ Key = 'psgallery:Az.Network'; Files = @('on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+        @{ Key = 'psgallery:Az.OperationalInsights'; Files = @('on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+        @{ Key = 'psgallery:Az.Resources'; Files = @('on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+        @{ Key = 'psgallery:Az.Storage'; Files = @('on-demand-runners/scripts/image/Install-WindowsTools.ps1') }
+    ) {
+        $part = @($script:pin.parts | Where-Object key -eq $Key)
+        $part.Count | Should -Be 1 -Because "$Key is pinned once"
+        $part[0].releaseNotes | Should -Match '^https://'
+        @($part[0].references.path | Sort-Object -Unique) | Should -Be @($Files | Sort-Object) -Because "$Key is named in these files"
+        $seen = 0
+        foreach ($t in @($part[0].references)) {
+            $src = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot $t.path))
+            $m = @([regex]::Matches($src, (ConvertTo-VmfPartTextPattern $t.text)))
+            $m.Count | Should -BeGreaterThan 0 -Because "$($t.path) names '$($t.text)'"
+            foreach ($x in $m) { $x.Groups['v'].Value | Should -Be $part[0].version -Because "$Key in $($t.path)"; $seen++ }
+        }
+        $seen | Should -BeGreaterOrEqual $Files.Count
+    }
+
+    It 'pins each PowerShell module the Windows image installs, and pins no module the image does not install' {
+        # CI-AZ-MONITOR-PIN-1: the image's module list and the pins that name
+        # it are one set. A module removed from one side only (Az.Monitor,
+        # which no test needs) fails here.
+        $src = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot $script:winImage))
+        $block = [regex]::Match($src, '(?s)\$pinned = \[ordered\]@\{(?<body>.*?)\r?\n\}')
+        $block.Success | Should -BeTrue -Because 'the image lists its modules in $pinned'
+        $installed = @{}
+        foreach ($m in [regex]::Matches($block.Groups['body'].Value, "'(?<n>[^']+)' = '(?<v>[^']+)'")) { $installed[$m.Groups['n'].Value] = $m.Groups['v'].Value }
+        $pinned = @{}
+        foreach ($part in @($script:pin.parts | Where-Object { ([string]$_.key).StartsWith('psgallery:', [System.StringComparison]::Ordinal) })) {
+            foreach ($t in @($part.references | Where-Object path -eq $script:winImage)) {
+                $m = [regex]::Match([string]$t.text, "^'(?<n>[^']+)' = '\{version\}'$")
+                if ($m.Success) { $pinned[$m.Groups['n'].Value] = [string]$part.version }
+            }
+        }
+        $installed.Count | Should -BeGreaterThan 0 -Because 'the module list was read'
+        @($installed.Keys | Sort-Object) | Should -Be @($pinned.Keys | Sort-Object)
+        foreach ($name in $installed.Keys) { $installed[$name] | Should -Be $pinned[$name] -Because "$name is installed at its pin" }
+        $installed.Keys | Should -Not -Contain 'Az.Monitor'
+        @($script:pin.parts | Where-Object { $_.latest.id -eq 'Az.Monitor' }) | Should -BeNullOrEmpty -Because 'no file installs Az.Monitor'
+    }
+
+    It 'names both on-demand image scripts as the files that take the newest runner, with the pin as their fallback' {
+        # ON-DEMAND-RUNNERS-AUTO-REBUILD-1.
+        $runner = @($script:pin.parts | Where-Object key -eq 'tool:actions/runner')[0]
+        @($runner.newestAtBuild.paths | Sort-Object) | Should -Be @($script:linuxImage, $script:winImage)
+        $runner.newestAtBuild.why | Should -Match 'fallback'
+        { Read-VmfPartPins -Path $script:pinPath } | Should -Not -Throw
+    }
+
+    It 'records each sha256 an install script checks beside a version, in every file that has it' {
+        $want = @{
+            'tool:actions/runner' = @{ 'actions-runner-win-x64-{version}.zip' = @($script:winImage); 'actions-runner-linux-x64-{version}.tar.gz' = @($script:linuxImage) }
+            # CI-RUNNER-TOOL-LINE-MOVES-1: PowerShell 7.7 has no MSI, so the
+            # Windows image checks the ZIP package.
+            'tool:PowerShell'     = @{ 'PowerShell-{version}-win-x64.zip' = @($script:winImage) }
+            'tool:node'           = @{ 'node-v{version}-x64.msi' = @($script:winImage); 'node-v{version}-linux-x64.tar.xz' = @($script:linuxImage) }
+        }
+        $checked = 0
+        foreach ($key in $want.Keys) {
+            $part = @($script:pin.parts | Where-Object key -eq $key)[0]
+            @($part.hashes.asset | Sort-Object) | Should -Be @($want[$key].Keys | Sort-Object) -Because $key
+            foreach ($h in @($part.hashes)) {
+                @($h.paths | Sort-Object) | Should -Be @($want[$key][$h.asset] | Sort-Object) -Because "$key $($h.asset)"
+                foreach ($path in @($h.paths)) {
+                    [System.IO.File]::ReadAllText((Join-Path $script:repoRoot $path)).Contains([string]$h.sha256) | Should -BeTrue -Because "$path checks $($h.asset) against it"
+                    $checked++
+                }
+            }
+        }
+        # CI-MOVE-TO-ON-DEMAND-1: five, with the Node.js file of the on-demand Linux image.
+        $checked | Should -Be 5
+        @($script:pin.parts | Where-Object { $_.PSObject.Properties['hashes'] -and $_.key -notin $want.Keys }) | Should -BeNullOrEmpty -Because 'check-jsonschema and the Az modules are installed by version, with no sha256 beside it'
+    }
+}
+
+# ON-DEMAND-RUNNERS-PINS-1: the repository as it stands. Skips where the
+# runners' folder is not (the public repository).
+Describe 'ON-DEMAND-RUNNERS-PINS-1: this repository pins every part of the on-demand CI runners' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners'))) {
+
+    BeforeAll {
+        . (Join-Path $script:repoRoot 'tools' '_VmfPartPins.ps1')
+        . (Join-Path $script:repoRoot 'tools' '_VmfSbom.ps1')
+        $script:pin = Get-Content -LiteralPath $script:pinPath -Raw | ConvertFrom-Json
+        $script:refs = Find-VmfOutsidePartReferences -Root $script:repoRoot
+        $script:runnerRefs = @($script:refs | Where-Object { ([string]$_.path).StartsWith('on-demand-runners/', [System.StringComparison]::Ordinal) })
+    }
+
+    It 'the check reads the runners'' templates and their scaler''s host.json' {
+        @($script:runnerRefs | Where-Object key -like 'bicep:*').Count | Should -BeGreaterThan 15
+        @($script:runnerRefs | Where-Object key -like 'bundle:*').path | Should -Be @('on-demand-runners/src/scaler/host.json')
+    }
+    # Review of ON-DEMAND-RUNNERS-PINS-1: the Windows runner image installs the
+    # test tools the suite pins. Without these references -UpdateBaseline moved
+    # tools/Invoke-VmfTests.ps1 and left the image on the old version.
+    It 'the Windows runner image''s test tools are references of their pins, and the check finds each one' {
+        $image = 'on-demand-runners/scripts/image/Install-WindowsTools.ps1'
+        foreach ($key in 'psgallery:Pester', 'psgallery:PSScriptAnalyzer', 'psgallery:Az.Accounts') {
+            $part = @($script:pin.parts | Where-Object key -eq $key)[0]
+            $texts = @($part.references | Where-Object path -eq $image)
+            $texts.Count | Should -BeGreaterThan 0 -Because "$key is installed by the image"
+            $src = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot $image))
+            foreach ($t in $texts) {
+                $m = @([regex]::Matches($src, (ConvertTo-VmfPartTextPattern $t.text)))
+                $m.Count | Should -BeGreaterThan 0 -Because "the image names '$($t.text)'"
+                foreach ($x in $m) { $x.Groups['v'].Value | Should -Be $part.version -Because "$key in the image" }
+            }
+        }
+        @(@($script:pin.parts | Where-Object key -eq 'psgallery:Pester')[0].references | Where-Object path -eq $image).Count | Should -Be 3 -Because 'the install list, the version test and the import'
+    }
+
+    It 'a part of a kind the install pulls in, that only trees which do not ship name, says which tree with usedOnlyIn: the bill of materials leaves it out' {
+        $notShipped = @((Get-VmfSbomNotShipped -Root $script:repoRoot).Path)
+        $inTree = { param([string]$Path) foreach ($t in $notShipped) { if ($Path.StartsWith("$t/", [System.StringComparison]::Ordinal)) { return $t } }; $null }
+        $checked = 0
+        foreach ($part in @($script:pin.parts | Where-Object { $script:VmfSbomPartKinds[([string]$_.key).Split(':')[0]] -eq 'install' })) {
+            $paths = @($script:refs | Where-Object key -eq $part.key | ForEach-Object path)
+            if (-not $paths.Count) { continue }
+            $trees = @($paths | ForEach-Object { & $inTree $_ })
+            $shipped = @($trees | Where-Object { -not $_ }).Count
+            if ($shipped) { $part.PSObject.Properties['usedOnlyIn'] | Should -BeNullOrEmpty -Because "$($part.key) is named in a file that ships"; continue }
+            $checked++
+            @($trees | Select-Object -Unique).Count | Should -Be 1 -Because "$($part.key) is named in one tree that does not ship"
+            [string]$part.usedOnlyIn | Should -Be $trees[0] -Because "$($part.key) is named only in $($trees[0])"
+        }
+        # ON-DEMAND-RUNNERS-AUTO-REBUILD-1: nine with the role assignment module.
+        $checked | Should -Be 9 -Because 'the runners use nine modules that the product does not'
+    }
+
+    # ON-DEMAND-RUNNERS-PIN-MOVES-1: the scaler's two lines moved to their
+    # pins, and their knownDifferences entries went with them. The check
+    # itself fails an entry no line has (the 'unused' test above); this holds
+    # the scaler to the pin by name, so a move back is seen here too.
+    It 'the scaler deploys the pinned web/site module and names the pinned extension bundle, with no known difference' {
+        $site = @($script:pin.parts | Where-Object key -eq 'bicep:mcr.microsoft.com/bicep/avm/res/web/site')[0]
+        $bundle = @($script:pin.parts | Where-Object key -eq 'bundle:Microsoft.Azure.Functions.ExtensionBundle')[0]
+        $siteRefs = @($script:runnerRefs | Where-Object { $_.key -eq $site.key -and $_.path -eq 'on-demand-runners/infra/modules/scaler.bicep' })
+        $siteRefs.Count | Should -Be 1
+        $siteRefs[0].value | Should -Be $site.version
+        $bundleRefs = @($script:runnerRefs | Where-Object { $_.key -eq $bundle.key -and $_.path -eq 'on-demand-runners/src/scaler/host.json' })
+        $bundleRefs.Count | Should -Be 1
+        $bundleRefs[0].value | Should -Be "[$($bundle.version)]"
+        @($script:pin.knownDifferences | Where-Object { $_ -and (([string]$_.path).StartsWith('on-demand-runners/src/scaler/') -or ([string]$_.path) -eq 'on-demand-runners/infra/modules/scaler.bicep') }) | Should -BeNullOrEmpty
+    }
+
+    # ON-DEMAND-RUNNERS-PIN-MOVES-1 rewrote this test: it asserted at least one
+    # entry, and the last two entries left when the scaler moved to its pins.
+    # An empty list is the normal state; each entry that is there still needs
+    # its open item.
+    It 'each known difference names the item that moves it, and that item is open' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'docs' 'backlog'))) {
+        $script:pin.PSObject.Properties['knownDifferences'] | Should -Not -BeNullOrEmpty -Because 'the list stays in the pin file, empty or not'
+        foreach ($d in @($script:pin.knownDifferences)) {
+            $file = @(Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'docs' 'backlog') -Filter "$(([string]$d.item).ToLowerInvariant())-*.md")
+            $file.Count | Should -Be 1 -Because "the item $($d.item) of the difference at $($d.path)"
+            [System.IO.File]::ReadAllText($file[0].FullName) | Should -Match '(?m)^\*\*OPEN\.\*\*' -Because "$($d.item) is the item that moves $($d.path)"
+        }
     }
 }

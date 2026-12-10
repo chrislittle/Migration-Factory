@@ -9,7 +9,7 @@
 #   2. `C:\actions-runner` became `C:` + a literal BEL where `\a` was meant,
 #      while writing the fix for the release runner - found within a minute,
 #      because the path then did not exist.
-#   3. `'.\vmfadmin'` in tools/Initialize-VmfCiRunner.ps1 held a literal
+#   3. `'.\vmfadmin'` in the Windows CI runner set-up script (since removed) held a literal
 #      VERTICAL TAB where `\v` was meant, and had done since 2026-09-07. It sat
 #      in the COMMENT that tells a person how to register the runner service,
 #      so the instruction was quietly wrong and nothing could ever have failed.
@@ -26,7 +26,7 @@ BeforeAll {
     # Everything this repository writes. Not the manual's images, not anything
     # vendored (docsify ships minified files that legitimately hold odd bytes).
     $script:sourceFiles = @(
-        foreach ($dir in 'src', 'tools', 'tests', 'infra', 'schemas', 'samples', '.github') {
+        foreach ($dir in 'src', 'tools', 'tests', 'infra', 'schemas', 'samples', '.github', 'on-demand-runners') {
             $path = Join-Path $script:repoRoot $dir
             if (Test-Path $path) {
                 Get-ChildItem $path -Recurse -File -Include '*.ps1', '*.psm1', '*.psd1', '*.sh', '*.yml', '*.yaml', '*.json', '*.js', '*.html', '*.css', '*.bicep' |
@@ -92,6 +92,11 @@ Describe 'source hygiene: no control character survives an edit' {
         # The lesson from UX-WAVE-3: a narrow check that finds nothing is not
         # evidence of absence.
         @($script:sourceFiles).Count | Should -BeGreaterThan 200
+    }
+
+    It 'ON-DEMAND-RUNNERS-1: it reads the code of the on-demand CI runners too' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners'))) {
+        $odr = [System.IO.Path]::GetFullPath((Join-Path $script:repoRoot 'on-demand-runners')) + [System.IO.Path]::DirectorySeparatorChar
+        @($script:sourceFiles | Where-Object { $_.FullName.StartsWith($odr, [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -BeGreaterThan 20
     }
 
     It 'no source file holds a control character' {

@@ -232,9 +232,8 @@ module appInsights 'br/public:avm/res/insights/component:0.8.0' = {
     // instrumentation key and no identity, while every store call of the same
     // facade, signed with its managed identity, was admitted. The facade signs
     // its telemetry now (APPLICATIONINSIGHTS_AUTHENTICATION_STRING in
-    // facade-appsettings.bicep, and facadeTelemetryPublisher below), as
-    // infra/ci-schedule/ci-starter.bicep already does. The WORKSPACE keeps its
-    // key: see the pin on module logs.
+    // facade-appsettings.bicep, and facadeTelemetryPublisher below). The
+    // WORKSPACE keeps its key: see the pin on module logs.
     //
     // Signing was not enough while the workspace was in the perimeter: after
     // azd up of this change (lab, 2026-11-06) the perimeter still refused the
@@ -250,7 +249,7 @@ module appInsights 'br/public:avm/res/insights/component:0.8.0' = {
 
 // STORE-LOGS-TELEMETRY-1: the facade's system-assigned identity may send
 // telemetry to its own component - Monitoring Metrics Publisher, scoped to that
-// one component, as ci-starter.bicep grants it. A resource here rather than an
+// one component. A resource here rather than an
 // entry in the component module's roleAssignments: the facade already depends
 // on the component, so the component cannot name the facade's identity
 // without a cycle.
@@ -259,7 +258,7 @@ module appInsights 'br/public:avm/res/insights/component:0.8.0' = {
 // site with a new identity, and so a new assignment rather than a refused
 // update of the old one.
 //
-// KNOWN LIMIT, the same as ci-starter.bicep: the name holds no principal id,
+// KNOWN LIMIT: the name holds no principal id,
 // because bicep needs the name when the deployment starts and the identity
 // exists only after the site does. So if the facade site is deleted and made
 // again under the same name, its new identity gets

@@ -17,8 +17,11 @@ BeforeAll {
 
     # A file can only hold module-scoped mocks if it loads the module.
     # TEST-AZURE-GUARD-2: the facade module too - it calls Azure itself.
+    # ON-DEMAND-RUNNERS-1: every test file, in the folders below too
+    # (tests/unit/OnDemandRunners was the first).
+    $script:unitTestFiles = @(Get-ChildItem $script:unitDir -Filter '*.Tests.ps1' -Recurse)
     $script:needsGuard = @(
-        Get-ChildItem $script:unitDir -Filter '*.Tests.ps1' | Where-Object {
+        $script:unitTestFiles | Where-Object {
             (Get-Content $_.FullName -Raw) -match 'Import-Module .*(VmMigrationFactory|FacadeCore)\.psd1'
         }
     )
@@ -46,6 +49,11 @@ BeforeAll {
 Describe 'TEST-1: no unit test may reach real Azure' {
     It 'there are test files that load the module, or this file is checking nothing' {
         @($script:needsGuard).Count | Should -BeGreaterThan 10
+    }
+
+    It 'ON-DEMAND-RUNNERS-1: it reads the test files in the folders below tests/unit' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot 'OnDemandRunners'))) {
+        $below = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'OnDemandRunners')) + [System.IO.Path]::DirectorySeparatorChar
+        @($script:unitTestFiles | Where-Object { $_.FullName.StartsWith($below, [System.StringComparison]::OrdinalIgnoreCase) }).Count | Should -BeGreaterThan 10
     }
 
     It 'every test file that loads the module turns the guard on' {

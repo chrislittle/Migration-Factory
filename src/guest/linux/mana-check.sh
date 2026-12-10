@@ -1,7 +1,7 @@
 #!/bin/bash
 # mana-check.sh - Linux MANA driver readiness (VmMigrationFactory). Read-only, advisory.
 # Emits ONE JSON object per schemas/guest-output.schema.json. result: READY | NEEDS_PREP
-VMF_VERSION="1.4.0"
+VMF_VERSION="1.5.0"
 SCRIPT_NAME="mana-check.sh"
 
 CHECKS="[]"
@@ -164,6 +164,40 @@ else
     add_check "mana module available" "WARN" "modinfo mana failed - driver not present in this kernel"
 fi
 
+# MELLANOX-DRIVER-READ-1: the Mellanox drivers of the running kernel, as a
+# fact. Microsoft's MANA overview (Compatibility): "VMs run on hardware with
+# both Mellanox and MANA NICs, so existing mlx4 and mlx5 support still needs
+# to be present." The accelerated networking overview names the drivers:
+# mlx4_core and mlx5_core. Each is read as MANA is: modinfo against the running
+# kernel, then modules.builtin. 'none' only when both answers were read: an
+# older modinfo does not report a built-in driver, so without modules.builtin,
+# or without modinfo (exit 127), the answer is 'unknown'. A fact, never a
+# verdict: the engine judges it against the target size.
+MLX_FOUND=""
+MLX_UNSURE=0
+MLX_BUILTIN_FILE="$ROOT/lib/modules/$KVER/modules.builtin"
+for mlx in mlx4_core mlx5_core; do
+    modinfo -F filename "$mlx" >/dev/null 2>&1
+    mlx_rc=$?
+    if [ "$mlx_rc" -eq 0 ]; then
+        MLX_FOUND="$MLX_FOUND $mlx"
+    elif [ -f "$MLX_BUILTIN_FILE" ] && tr -d '\r' < "$MLX_BUILTIN_FILE" 2>/dev/null | grep -qE "(^|/)$mlx\.ko\$"; then
+        MLX_FOUND="$MLX_FOUND $mlx"
+    elif [ "$mlx_rc" -eq 127 ] || [ ! -f "$MLX_BUILTIN_FILE" ]; then
+        MLX_UNSURE=1
+    fi
+done
+MLX_FOUND="${MLX_FOUND# }"
+if [ -n "$MLX_FOUND" ]; then
+    MELLANOX_DRIVERS="$MLX_FOUND"
+elif [ "$MLX_UNSURE" -eq 1 ]; then
+    MELLANOX_DRIVERS="unknown"
+else
+    MELLANOX_DRIVERS="none"
+fi
+add_fact "mellanoxDrivers" "$MELLANOX_DRIVERS"
+add_check "mellanox drivers" "INFO" "$MELLANOX_DRIVERS"
+
 SRIOV_FOUND=0
 # AN-TRAFFIC-VERIFY-1: every virtual function interface, and how many are down.
 VF_IFACES=0
@@ -293,6 +327,6 @@ add_fact "vfTraffic" "$VF_TRAFFIC"
 
 if [ "$FOUND" -eq 1 ]; then emit_result="READY"; else emit_result="NEEDS_PREP"; fi
 os=$(json_escape "$DISTRO_PRETTY")
-printf '{"schema":"vmf.guest/6","script":"%s","version":"%s","os":"%s","result":"%s","checks":%s,"facts":%s,"warnings":[]}\n' \
+printf '{"schema":"vmf.guest/8","script":"%s","version":"%s","os":"%s","result":"%s","checks":%s,"facts":%s,"warnings":[]}\n' \
     "$SCRIPT_NAME" "$VMF_VERSION" "$os" "$emit_result" "$CHECKS" "$FACTS"
 exit 0

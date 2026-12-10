@@ -48,7 +48,17 @@ const REAL = [
   ['retention',       'The daily cleanup deleted the 2 safety copies of this machine. It was migrated 8 days ago, and its wave keeps copies for 7 days.'],
   ['run',             'run stopped by <operator>: <their reason> (4 machines closed out)'],
   ['schedule',        'wave prod-1 scheduled for 2026-09-23 22:00:00Z by <operator>'],
+  // RUNCOMMAND-PROGRESS-LINE-1: the minutes are the point of the line.
+  ['guestWait',       'The product sent the kernel update to the machine 10 minutes ago. It waits for the result from Run Command.'],
 ];
+
+test('a guestWait line keeps its minutes and its warning, whatever the outcome', () => {
+  for (const outcome of ['info', 'warn']) {
+    const detail = 'The product could not renew the hold of the worker on this machine.';
+    eq(stepText({ step: 'guestWait', outcome, vmId: '/subscriptions/x/vm-a', detail }), detail, outcome);
+  }
+  eq(stepText({ step: 'guestWait', outcome: 'info' }), global.UX_STEP.guestWaitStep);
+});
 
 test('the page tables really were lifted, so this cannot pass by reading nothing', () => {
   ok(Object.keys(global.UX_STEP).length > 20, 'UX_STEP');

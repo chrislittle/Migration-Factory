@@ -2,6 +2,26 @@
 
 This file lists the changes of each release of the product. The newest release is first.
 
+## 1.2.0 - 2026-12-10
+
+### Fixes
+
+- When a kernel update cannot give a Linux machine a MANA driver, the stop names the cause, not "Choose Update the kernel".
+- The product now keeps its hold on a machine while a script runs inside it for more than 15 minutes, for example a kernel update.
+- The machine panel, the migration record and the report now say when a rollback or a restore gave a Linux machine its old kernel again.
+- When you save the targets, the activity line now counts a machine whose only change is Update the kernel as changed.
+- A Linux machine stops before the move when its kernel has no mlx4_core or mlx5_core driver and the target size can give the Mellanox adapter.
+- On Oracle Linux 9, Red Hat Enterprise Linux 9 and their rebuilds, a move to v6 or v7 now starts on the default boot kernel.
+- On an Oracle Linux machine on UEK R7, the activity log and the stop say that Microsoft does not list the UEK kernel for MANA.
+- While a kernel update or another script runs inside a machine, the activity shows a line every 5 minutes.
+- If the product cannot renew its hold on a machine during a script, the activity says so one time.
+- Six workload types now have the name of a pattern from the Microsoft v6 and v7 discovery page.
+- The workload type of a machine in an Azure CycleCloud cluster is now Customer-replaceable compute pools, as on the Microsoft discovery page.
+
+### After you update
+
+- Run `azd up` on each installation, because an installation does not update without it.
+
 ## 1.1.1 - 2026-11-27
 
 ### Security

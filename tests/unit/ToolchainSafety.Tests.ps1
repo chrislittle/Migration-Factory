@@ -64,9 +64,9 @@ Describe 'TOOLCHAIN-1: nothing writes through the variable Pester owns' {
     }
 
     # PUBLIC-SYNC-1: this tests this repository's own CI workflows, which run on its own
-    # runners (tools/Initialize-VmfCiRunner.ps1). Neither ships, and the public workflows are
+    # runners (on-demand-runners/). Neither ships, and the public workflows are
     # different files, so there this is skipped.
-    It 'and it pins the version CI installs' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+    It 'and it pins the version CI installs' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
         # Two versions are installed on the development machine and a bare
         # Invoke-Pester takes the newest - which is not what CI runs, so a
         # local pass would prove less than it appears to.
@@ -96,9 +96,9 @@ Describe 'TOOLCHAIN-1: nothing writes through the variable Pester owns' {
     # a pin moved by tools/Test-VmfPartPinDrift.ps1 -UpdateBaseline needs no
     # edit here.
     # PUBLIC-SYNC-1: this tests this repository's own CI workflows, which run on its own
-# runners (tools/Initialize-VmfCiRunner.ps1). Neither ships, and the public workflows are
+# runners (on-demand-runners/). Neither ships, and the public workflows are
 # different files, so there this is skipped.
-    It 'the <Step> step loads <Module> <Version> itself, before it runs' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) -ForEach @(
+    It 'the <Step> step loads <Module> <Version> itself, before it runs' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) -ForEach @(
         $pinParts = (Get-Content (Join-Path $PSScriptRoot '..' '..' 'infra' 'part-versions.json') -Raw | ConvertFrom-Json).parts
         @{ Step = 'Pester unit tests'; Module = 'Pester'; Version = ($pinParts | Where-Object key -eq 'psgallery:Pester').version }
         @{ Step = 'PSScriptAnalyzer'; Module = 'PSScriptAnalyzer'; Version = ($pinParts | Where-Object key -eq 'psgallery:PSScriptAnalyzer').version }

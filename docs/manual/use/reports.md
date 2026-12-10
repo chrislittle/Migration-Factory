@@ -81,7 +81,7 @@ The report has five sections:
 
 - **Results.** How many machines migrated, were restored, or stopped.
 - **Moves.** One row for each size, target and kind of change, with how many machines took it. A machine moved with the preview feature VMTempDiskResizePreview shows **In-place upgrade (Preview)**.
-- **Machines.** Each machine by wave, with its result. Open **Evidence** under a machine to see each reading before and after the move. The report groups machines without a wave under **Not in a wave**. A machine that the plan does not move shows **Not moved**, as on the Migrations page. A machine that you removed from its wave before it started is not in the report.
+- **Machines.** Each machine by wave, with its result. Open **Evidence** under a machine to see each reading before and after the move. The report groups machines without a wave under **Not in a wave**. A machine that the plan does not move shows **Not moved**, as on the Migrations page. A machine that you removed from its wave before it started is not in the report. For a Linux machine whose kernel the product updated, a line says what happened to the update. When a rollback or a restore gave the machine its old kernel again, the line says so.
 - **Exceptions.** Each machine that did not migrate: the reason, who or what stopped it, when, and the next step.
 - **Sign-off.** Each approval: the plan sign-off, each wave approval, each accepted set of wave settings, and the note about machines defined in code. A row names the SQL Server machines of **Before you sign off: SQL Server and the temporary disk**, with who signed off and when.
 
@@ -106,7 +106,7 @@ The migration record is the full record of one migration, for your engineering a
 It holds:
 
 - **Each decision.** Who accepted each wave's settings, who signed off the plan or approved a wave, and who accepted the note about machines defined in code. It also names who checked where tempdb is on the SQL Server machines. Each has its time, its note, and the version it was given for.
-- **Each machine.** Its size and disk controller before, the target, and now, and where the figure for now comes from. Its assessment for the size series it moves to, the other sizes in the plan, the plan notes, and the last step it reached. Every step with its time and result. Every script the product ran inside the machine, with its version and SHA-256. Its safety copies, and a restore with who did it and why. A machine that the plan does not move shows **Not moved**, and the summary counts it apart from **Not started**.
+- **Each machine.** Its size and disk controller before, the target, and now, and where the figure for now comes from. Its assessment for the size series it moves to, the other sizes in the plan, the plan notes, and the last step it reached. Every step with its time and result. Every script the product ran inside the machine, with its version and SHA-256. Its safety copies, and a restore with who did it and why. What happened to a kernel update. A machine that the plan does not move shows **Not moved**, and the summary counts it apart from **Not started**.
 - **The assessment and the quota.** How many machines the assessment scanned, and how many it put in each class. Each quota record: the wave, region, zone, size, quota family, cores needed, quota used of its limit, and state.
 - **All the activity.** Every line of the migration's activity, including each call to Azure, in time order.
 

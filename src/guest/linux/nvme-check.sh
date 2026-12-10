@@ -2,7 +2,7 @@
 # nvme-check.sh - read-only Linux NVMe readiness check (VmMigrationFactory)
 # Runs inside the guest via Azure RunCommand. Emits ONE JSON object on stdout
 # per schemas/guest-output.schema.json. result: READY | NEEDS_PREP | BLOCKED
-VMF_VERSION="1.0.0"
+VMF_VERSION="1.1.0"
 SCRIPT_NAME="nvme-check.sh"
 
 CHECKS="[]"
@@ -63,7 +63,40 @@ case "$DISTRO" in
 esac
 
 # --- 2. nvme_core.io_timeout=240 ---
-if grep -qs "nvme_core.io_timeout=240" /etc/default/grub /etc/grub.conf /boot/grub/grub.cfg /boot/grub2/grub.cfg /proc/cmdline 2>/dev/null; then
+# >>> vmf-grub-arg
+# NVME-FIX-EFI-GRUB-STUB-1: the same text in nvme-check.sh and nvme-fix.sh -
+# a test holds the copies equal. On Red Hat 8 and 9 and their rebuilds, each
+# kernel has its own boot entry in /boot/loader/entries (Boot Loader
+# Specification), with its own kernel arguments, and grubby reads and changes
+# them. Oracle Linux 9 (docs.oracle.com, "About the GRUB 2 Bootloader"):
+# "Persistent kernel command-line changes must be made with grubby.
+# Regenerating /boot/grub2/grub.cfg from /etc/default/grub won't apply those
+# changes." The tests run under a folder of their own; on a machine it is empty.
+GRUB_ROOT="${VMF_TEST_ROOT:-}"
+# yes when grubby is on the machine and the machine has a boot entry file.
+vmf_grub_bls() {
+    command -v grubby >/dev/null 2>&1 || { echo no; return 0; }
+    if ls "$GRUB_ROOT"/boot/loader/entries/*.conf >/dev/null 2>&1; then echo yes; else echo no; fi
+}
+# "<entries> <entries without nvme_core.io_timeout=240>", from grubby.
+vmf_grub_arg_count() {
+    local args all without
+    args=$(grubby --info=ALL 2>/dev/null | grep '^args=')
+    all=$(printf '%s\n' "$args" | grep -c '^args=')
+    without=$(printf '%s\n' "$args" | grep '^args=' | grep -E -v -c '[" ]nvme_core\.io_timeout=240([" ]|$)')
+    echo "$all $without"
+}
+# <<< vmf-grub-arg
+if [ "$(vmf_grub_bls)" = "yes" ]; then
+    read -r bls_all bls_without <<< "$(vmf_grub_arg_count)"
+    if [ "$bls_all" -eq 0 ]; then
+        add_check "nvme_core.io_timeout" "FAIL" "grubby --info=ALL shows no boot entry"
+    elif [ "$bls_without" -eq 0 ]; then
+        add_check "nvme_core.io_timeout" "PASS" "240 configured in each of the $bls_all boot entries"
+    else
+        add_check "nvme_core.io_timeout" "FAIL" "$bls_without of the $bls_all boot entries do not have nvme_core.io_timeout=240"
+    fi
+elif grep -qs "nvme_core.io_timeout=240" "$GRUB_ROOT/etc/default/grub" "$GRUB_ROOT/etc/grub.conf" "$GRUB_ROOT/boot/grub/grub.cfg" "$GRUB_ROOT/boot/grub2/grub.cfg" "$GRUB_ROOT/proc/cmdline" 2>/dev/null; then
     add_check "nvme_core.io_timeout" "PASS" "240 configured"
 else
     add_check "nvme_core.io_timeout" "FAIL" "not set to 240 in grub config"

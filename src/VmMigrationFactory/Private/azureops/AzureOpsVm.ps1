@@ -1,10 +1,142 @@
 # azureops: VM lifecycle operations for the state machine (Path A).
 # Same rules as AzureOps.ps1 - idempotent, mockable, ARM only through here.
 
+# KERNEL-UPDATE-EDGES-1: A RUN COMMAND IS ONE AZURE CALL, AND IT CAN BE LONG.
+# Microsoft's Run Command page (Linux and Windows), Restrictions: "The maximum
+# time a script can run is 90 minutes", and "You can run one script at a
+# time." The wave watchdog takes a machine whose lease heartbeat is older than
+# 900 seconds (Start-VmfWave -LeaseTimeoutSeconds), and a restore's hold ends
+# at the same limit ($script:VmfMachineLeaseTimeoutSeconds). The heartbeat ran
+# only before the call (Invoke-VmfAzOperation), so a kernel update or a
+# package step longer than 15 minutes let a second worker take the machine
+# while the first still waited for its script. So the call runs as Az's own
+# background job (-AsJob, as PERF-TELEMETRY-HUNG-1 sends ARM requests), and
+# the heartbeat ticks while it waits - the EVAL-H1 rule of every other long
+# wait (Start-VmfVm, Wait-VmfVmAgentReady).
+# The wait ends at 95 minutes, past the 90 that Azure gives the script. That
+# error does not say "timed out", so Invoke-VmfAzOperation does not read it as
+# temporary and does not run the script a second time.
+$script:VmfRunCommandAnswerLimitMs = 5700000
+$script:VmfRunCommandPollMs = 15000
+# RUNCOMMAND-PROGRESS-LINE-1: a kernel update ran 26 min 47 s in the lab, and
+# the machine showed "Preparing 25m ago" and nothing else, which reads as a
+# machine that is stuck. Run Command gives the output of a script only at the
+# end, so nothing can say what the script does. While the wait goes on, the
+# caller's -OnWait writes one line every 5 minutes, the first at 5: which
+# script the product sent, and how long ago.
+$script:VmfRunCommandProgressMs = 300000
+
+function Get-VmfRunCommandElapsedMs {
+    <#
+    .SYNOPSIS
+        RUNCOMMAND-PROGRESS-LINE-1: the milliseconds since a Run Command was
+        sent, from its stopwatch. The one clock of the wait: the 95-minute
+        limit and the 5-minute activity lines both read it, and a test mocks it.
+    #>
+    [CmdletBinding()]
+    [OutputType([long])]
+    param([Parameter(Mandatory)][System.Diagnostics.Stopwatch]$Clock)
+    $Clock.ElapsedMilliseconds
+}
+
+function Wait-VmfRunCommandAnswer {
+    <#
+    .SYNOPSIS
+        KERNEL-UPDATE-EDGES-1: the answer of one Run Command sent with -AsJob,
+        with the lease heartbeat renewed while it waits. At the limit the job
+        is stopped and an error is thrown. The job is always removed.
+    .PARAMETER Answer
+        What Invoke-AzVMRunCommand -AsJob gave back. Anything that is not a
+        job (a stand-in that answers at once) is the answer itself.
+    .PARAMETER OnWait
+        RUNCOMMAND-PROGRESS-LINE-1: called as & $OnWait <kind> <value> while
+        the wait goes on, so that the caller (the engine) writes the activity
+        line; azureops writes none. Kinds:
+          elapsed     - every 5 minutes, the first at 5; value: whole minutes
+                        since the command was sent.
+          renewFailed - the first renewal of the lease that failed with an
+                        error that is not a lost lease; value: the message.
+                        Once for each streak of failures.
+          renewed     - the first renewal that worked after such a streak;
+                        value: how many renewals of the streak failed.
+        An error of the call never ends the wait, except a lost lease.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowNull()]$Answer,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter()][scriptblock]$OnWait
+    )
+    if ($Answer -isnot [System.Management.Automation.Job]) { return $Answer }
+    # An error of the caller's line must not reach Invoke-VmfAzOperation as
+    # Azure's: it would send Run Command again while the first script runs.
+    # Each call is sent to $null, so output of the caller never becomes the answer.
+    $tell = {
+        param($Kind, $Value)
+        if (-not $OnWait) { return }
+        try { & $OnWait $Kind $Value }
+        catch { if ($_.Exception.Message -match 'abandon this VM') { throw } }
+    }
+    try {
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $nextLineMs = [long]$script:VmfRunCommandProgressMs
+        $renewFails = 0
+        while (-not $Answer.Finished.WaitOne([int]$script:VmfRunCommandPollMs)) {
+            # A lost lease throws here, and the finally removes the job: the
+            # machine belongs to another worker now.
+            # KERNEL-UPDATE-EDGES-1 review: this runs INSIDE the operation of
+            # Invoke-VmfAzOperation, so an error from the renewal would be read
+            # as Azure's, and Run Command sent again while the first script
+            # still runs in the machine. A lost lease ends the wait and is
+            # thrown (the wrapper never retries it). Any other error of the
+            # renewal (the store did not answer) does not end the wait: the
+            # next poll renews again, well inside the 900-second lease.
+            # RUNCOMMAND-PROGRESS-LINE-1: and that error is said, once when a
+            # streak of failures starts and once when a renewal works again -
+            # never once for each poll.
+            if ($script:VmfOpHeartbeat) {
+                $renewError = $null
+                try { & $script:VmfOpHeartbeat }
+                catch {
+                    if ($_.Exception.Message -match 'abandon this VM') { throw }
+                    $renewError = $_.Exception.Message
+                }
+                if ($null -ne $renewError) {
+                    $renewFails++
+                    if ($renewFails -eq 1) { $null = & $tell 'renewFailed' $renewError }
+                }
+                elseif ($renewFails -gt 0) {
+                    $null = & $tell 'renewed' $renewFails
+                    $renewFails = 0
+                }
+            }
+            $elapsedMs = Get-VmfRunCommandElapsedMs -Clock $clock
+            if ($elapsedMs -ge $nextLineMs) {
+                $null = & $tell 'elapsed' ([int][math]::Floor($elapsedMs / 60000))
+                # A poll late by more than one interval writes one line, not several.
+                while ($nextLineMs -le $elapsedMs) { $nextLineMs += [long]$script:VmfRunCommandProgressMs }
+            }
+            if ($elapsedMs -ge $script:VmfRunCommandAnswerLimitMs) {
+                Stop-Job -Job $Answer
+                throw ("Run Command on '{0}' gave no answer in {1} minutes. Azure ends a Run Command script after 90 minutes." -f
+                    $Name, [int]($script:VmfRunCommandAnswerLimitMs / 60000))
+            }
+        }
+        Receive-Job -Job $Answer -ErrorAction Stop
+    }
+    finally {
+        Remove-Job -Job $Answer -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Invoke-VmfRunCommand {
     <#
     .SYNOPSIS
         Run a script inside a guest via Azure RunCommand; return joined stdout text.
+    .DESCRIPTION
+        KERNEL-UPDATE-EDGES-1: sent with -AsJob where the command takes it,
+        and waited for by Wait-VmfRunCommandAnswer, which renews the lease.
+        RUNCOMMAND-PROGRESS-LINE-1: -OnWait goes to Wait-VmfRunCommandAnswer.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -14,13 +146,16 @@ function Invoke-VmfRunCommand {
         [Parameter(Mandatory)][ValidateSet('RunPowerShellScript', 'RunShellScript')][string]$CommandId,
         [Parameter(Mandatory)][string]$ScriptString,
         # VOLUMES-ONLINE-WINDOWS-1: the script's parameters, as name and value.
-        [Parameter()][hashtable]$Parameter
+        [Parameter()][hashtable]$Parameter,
+        [Parameter()][scriptblock]$OnWait
     )
 
     $more = @{}
     if ($Parameter -and $Parameter.Count) { $more.Parameter = $Parameter }
-    $result = Invoke-AzVMRunCommand -ResourceGroupName $ResourceGroupName -VMName $Name `
+    if (Test-VmfCommandCanRunAsJob -ParameterName @((Get-Command Invoke-AzVMRunCommand -ErrorAction SilentlyContinue).Parameters.Keys)) { $more.AsJob = $true }
+    $answer = Invoke-AzVMRunCommand -ResourceGroupName $ResourceGroupName -VMName $Name `
         -CommandId $CommandId -ScriptString $ScriptString -ErrorAction Stop @more
+    $result = Wait-VmfRunCommandAnswer -Answer $answer -Name $Name -OnWait $OnWait
     if ($null -eq $result -or $null -eq $result.Value -or @($result.Value).Count -eq 0) {
         throw "RunCommand on '$Name' returned no result - verify the VM is running and permissions allow RunCommand."
     }

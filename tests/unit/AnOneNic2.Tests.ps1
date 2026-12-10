@@ -285,7 +285,8 @@ Describe 'AN-MANA-DRIVER-RULE-1: GUEST_PREP has nothing to ask again' {
     # the size again: a kernel with no driver stops for it, untouched; a kernel
     # with one goes on.
     It '<Case>' -ForEach @(
-        @{ Case = 'the kernel has no driver: the driver stop, untouched, and the size is not read again'; Plan = '18.04'; Module = 'absent';  Release = '18.04'; Next = 'NEEDS_DECISION'; Reason = 'driverBelowFloor' }
+        # DRIVER-FLOOR-ADVICE-THIRD-PATH-1: Ubuntu 18.04 is not listed for MANA, so the stop says so (releaseNotListedForMana), not driverBelowFloor.
+        @{ Case = 'the kernel has no driver: the driver stop, untouched, and the size is not read again'; Plan = '18.04'; Module = 'absent';  Release = '18.04'; Next = 'NEEDS_DECISION'; Reason = 'releaseNotListedForMana' }
         @{ Case = 'the release was upgraded since the scan: the move goes on, the size is not read again'; Plan = '18.04'; Module = 'present'; Release = '22.04'; Next = 'STOPPED'; Reason = $null }
         @{ Case = 'a listed release with the driver: the move goes on';                                   Plan = '22.04'; Module = 'present'; Release = '22.04'; Next = 'STOPPED'; Reason = $null }
     ) {

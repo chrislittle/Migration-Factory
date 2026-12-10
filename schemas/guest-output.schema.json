@@ -14,8 +14,8 @@
   "additionalProperties": false,
   "properties": {
     "schema": {
-      "enum": ["vmf.guest/2", "vmf.guest/3", "vmf.guest/4", "vmf.guest/5", "vmf.guest/6", "vmf.guest/7"],
-      "description": "vmf.guest/3 (VERIFY-FP-1) declares the Instance Metadata Service facts; vmf.guest/4 (CLUSTER-DETECT-1) declares the cluster facts; vmf.guest/5 (ORACLE-UEK-UPDATE-1) declares uekRepositories; vmf.guest/6 (KERNEL-OFFER-EDGES-1, KERNEL-FLOOR-UPLOAD-1) declares releaseverLock and kernelPackageVersion; vmf.guest/7 (VF-UNMANAGED-CONFIG-1) declares the facts of the unmanaged network setting. A v2 to v6 output is a valid v7 one without them."
+      "enum": ["vmf.guest/2", "vmf.guest/3", "vmf.guest/4", "vmf.guest/5", "vmf.guest/6", "vmf.guest/7", "vmf.guest/8"],
+      "description": "vmf.guest/3 (VERIFY-FP-1) declares the Instance Metadata Service facts; vmf.guest/4 (CLUSTER-DETECT-1) declares the cluster facts; vmf.guest/5 (ORACLE-UEK-UPDATE-1) declares uekRepositories; vmf.guest/6 (KERNEL-OFFER-EDGES-1, KERNEL-FLOOR-UPLOAD-1) declares releaseverLock and kernelPackageVersion; vmf.guest/7 (VF-UNMANAGED-CONFIG-1) declares the facts of the unmanaged network setting; vmf.guest/8 (MELLANOX-DRIVER-READ-1) declares mellanoxDrivers. A v2 to v7 output is a valid v8 one without them."
     },
     "script": {
       "type": "string",
@@ -225,6 +225,10 @@
         "nmUnmanagedDevices": {
           "type": "string",
           "description": "VF-UNMANAGED-CONFIG-1 (Linux): each unmanaged-devices value of NetworkManager, as '<file>: <value>', joined by ' ;; '; none when there is no value."
+        },
+        "mellanoxDrivers": {
+          "type": "string",
+          "description": "MELLANOX-DRIVER-READ-1 (Linux, mana-check.sh): the Mellanox drivers the running kernel has, of mlx4_core and mlx5_core, read with modinfo and then modules.builtin, separated by one space, for example 'mlx4_core mlx5_core'; 'none' when both were read and neither is there; 'unknown' when modinfo is not there or modules.builtin cannot be read and modinfo finds neither. The engine stops a move whose target can give the Mellanox adapter only on 'none' (Get-VmfMellanoxDriverVerdict)."
         }
       }
     }

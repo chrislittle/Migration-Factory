@@ -759,9 +759,9 @@ Describe 'SBOM-1: tools/Publish-VmfRelease.ps1 publishes only a release that has
 }
 
 # PUBLIC-SYNC-1: this tests this repository's own CI workflows, which run on its own
-# runners (tools/Initialize-VmfCiRunner.ps1). Neither ships, and the public workflows are
+# runners (on-demand-runners/). Neither ships, and the public workflows are
 # different files, so there this is skipped.
-Describe 'SBOM-1: the release workflow makes the document and attaches it' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'tools' 'Initialize-VmfCiRunner.ps1'))) {
+Describe 'SBOM-1: the release workflow makes the document and attaches it' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'on-demand-runners' 'config' 'runners.json'))) {
 
     BeforeAll {
         # RELEASE-FLOW-RESTORE-1: one job again, after the CI check and the tag.
@@ -852,7 +852,7 @@ Describe 'SBOM-SHIPPED-ONLY-1: the list names only what ships, and each part onc
             $paths = @($out.Path)
             # PUBLIC-SYNC-1: a docs folder that does not ship to the public
             # repository is not there to list; the loop below reads each that is.
-            foreach ($tree in @('.git', '.github', '.claude', 'tests', 'lab', 'infra/ci-schedule', 'docs/backlog', 'docs/research', 'docs/architecture').Where({
+            foreach ($tree in @('.git', '.github', '.claude', 'tests', 'lab', 'on-demand-runners', 'docs/backlog', 'docs/research', 'docs/architecture').Where({
                         $_ -notlike 'docs/*' -or (Test-Path (Join-Path $script:repoRoot $_)) })) {
                 $paths | Should -Contain $tree
             }
@@ -907,7 +907,7 @@ Describe 'SBOM-SHIPPED-ONLY-1: the list names only what ships, and each part onc
             & $script:sbomTool -Version '1.2.3' -OutFile $out -Root $root -PinPath (Join-Path $root 'infra' 'part-versions.json') -Executable $syft.Path 6>$null | Out-Null
             $a = @((Get-Content -LiteralPath $syft.Record -Raw | ConvertFrom-Json).args)
             $excluded = @(for ($i = 0; $i -lt $a.Count - 1; $i++) { if ($a[$i] -eq '--exclude') { $a[$i + 1] } })
-            foreach ($tree in '.git', '.github', '.claude', 'tests', 'lab', 'infra/ci-schedule', 'docs/backlog') {
+            foreach ($tree in '.git', '.github', '.claude', 'tests', 'lab', 'on-demand-runners', 'docs/backlog') {
                 $excluded | Should -Contain "./$tree/**"
             }
             $excluded | Should -Not -Contain './docs/manual/**'
@@ -1002,14 +1002,14 @@ Describe 'SBOM-SHIPPED-ONLY-1: the list names only what ships, and each part onc
         It 'a file in a tree that does not ship is a finding, in either kind of slash; one in the manual is not' -ForEach @(
             @{ Name = './lab/fleet.json'; Finding = $true }
             @{ Name = '/tests/unit/x.json'; Finding = $true }
-            @{ Name = '.\infra\ci-schedule\host.json'; Finding = $true }
+            @{ Name = '.\infra\nested-tree\host.json'; Finding = $true }
             @{ Name = './docs/manual/vendor/x.js'; Finding = $false }
             @{ Name = './src/dashboard/lab-view.js'; Finding = $false }
             @{ Name = './src/contests/x.js'; Finding = $false }
         ) {
             $doc = Read-VmfFixture
             $doc.files = @([ordered]@{ fileName = $Name; SPDXID = 'SPDXRef-File-x'; checksums = @(@{ algorithm = 'SHA1'; checksumValue = ('0' * 40) }) })
-            $found = @(Test-VmfSbomDocument -Document $doc -NotShipped @('lab', 'tests', 'infra/ci-schedule', 'docs/backlog'))
+            $found = @(Test-VmfSbomDocument -Document $doc -NotShipped @('lab', 'tests', 'infra/nested-tree', 'docs/backlog'))
             if ($Finding) { ($found -join ' ') | Should -Match 'does not ship' } else { $found | Should -BeNullOrEmpty }
         }
 
@@ -1051,5 +1051,29 @@ Describe 'SBOM-SHIPPED-ONLY-1: the list names only what ships, and each part onc
             @(Get-VmfPackage $doc 'azure/login').Count | Should -Be 1
             $r.Packages | Should -Be @($doc.packages).Count
         }
+    }
+}
+# ON-DEMAND-RUNNERS-PINS-1, 2026-12-04: the pin file also pins the on-demand CI
+# runners' modules, which no release ships and no install uses. A part that only
+# a tree which does not ship uses says so (usedOnlyIn), and the bill of
+# materials leaves it out, in this repository and in the public one alike.
+Describe 'ON-DEMAND-RUNNERS-PINS-1: a part only a tree that does not ship uses is not in the bill of materials' {
+
+    It 'a part with usedOnlyIn on-demand-runners is left out, and the parts beside it stay' {
+        $root = New-VmfSbomRepo
+        $pin = Read-VmfTestPin $root
+        $pin.parts += [pscustomobject]@{ key = 'bicep:mcr.microsoft.com/bicep/avm/res/key-vault/vault'; name = 'Runner template module avm/res/key-vault/vault'; version = '0.14.3'
+            usedOnlyIn = 'on-demand-runners'; latest = [pscustomobject]@{ source = 'mcr'; repository = 'bicep/avm/res/key-vault/vault' }; why = 'test' }
+        $doc = Add-VmfSbomParts -Document (Read-VmfFixture) -Pin $pin -Root $root -ToolVersion '1.2.3'
+        @(Get-VmfPackage $doc 'mcr.microsoft.com/bicep/avm/res/key-vault/vault') | Should -BeNullOrEmpty
+        @(Get-VmfPackage $doc 'mcr.microsoft.com/bicep/avm/res/web/site').Count | Should -Be 1
+    }
+
+    It 'a usedOnlyIn that names a tree the release ships is refused: the document must not leave out a part the install uses' {
+        $root = New-VmfSbomRepo
+        $pin = Read-VmfTestPin $root
+        $pin.parts += [pscustomobject]@{ key = 'bicep:mcr.microsoft.com/bicep/avm/res/key-vault/vault'; name = 'Template module avm/res/key-vault/vault'; version = '0.14.3'
+            usedOnlyIn = 'infra'; latest = [pscustomobject]@{ source = 'mcr'; repository = 'bicep/avm/res/key-vault/vault' }; why = 'test' }
+        { Add-VmfSbomParts -Document (Read-VmfFixture) -Pin $pin -Root $root -ToolVersion '1.2.3' } | Should -Throw '*usedOnlyIn*infra*'
     }
 }

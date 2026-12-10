@@ -14,7 +14,7 @@
 # in a Consumption plan" - the service is a WINDOWS function app on both plans.
 #
 # WHY A HOOK AND NOT THE TEMPLATE. The service is deployed by the Azure
-# Verified Module web/site 0.24.0, the newest there is, and it has no
+# Verified Module web/site 0.24.1, the version infra/platform.bicep pins, and it has no
 # parameter for this site property and passes none through; the published
 # Microsoft.Web/sites 2025-03-01 schema does not list it either. Azure returns
 # it at every api-version from 2023-12-01 to 2025-05-01 (read on the lab

@@ -1,43 +1,50 @@
 # DETECT-PATTERNS-1: each machine's WORKLOAD TYPE, and the evidence for it.
 #
 # Microsoft's v6/v7 modernization guide ("Discover", "Workload modernization
-# categories") sorts workloads into seven patterns, and the pattern decides how
-# a machine moves. The names and the ORDER below are the ones a separate
-# lifecycle planner tool proved with test builds (2026-10-09 to 2026-10-17):
+# categories") sorts workloads into seven lettered patterns, and the pattern
+# decides how a machine moves. The ORDER below is the one a separate lifecycle
+# planner tool proved with test builds (2026-10-09 to 2026-10-17). The keys
+# are the product's; the titles in assessment-reasons.json are the pattern
+# names of the pinned discovery page (WORKLOAD-NAMES-1), WITHOUT the page's
+# letter: a letter means nothing to an operator (WORKLOAD-NAMES-NO-LETTERS-1).
+# The letters below only map each key to its section of the page:
 #
-#   1. Vendor appliance        - a network virtual appliance (Microsoft's MANA
+#   1. vendor-appliance (G)    - a network virtual appliance (Microsoft's MANA
 #                                NVA policy list), a storage or backup
 #                                appliance (our own list), or a machine in an
 #                                Azure managed application. Judged FIRST: a
 #                                machine in a managed application is a vendor
 #                                appliance even when it is also a session host.
-#   2. Managed by a service    - its resource group is managed by a service
-#                                that is not a node pool (Databricks, ...),
-#                                or it is a node of an Azure CycleCloud
-#                                cluster, by the tags CycleCloud documents
-#                                (BATCH-CYCLECLOUD-SIGNAL-1).
-#   3. Node pool or scale set  - AKS or Azure Red Hat OpenShift manage its
-#                                group, or it is a scale set member.
-#   4. Pooled AVD host         - a session host of a Pooled host pool. A
-#                                Personal host moves as a standalone machine.
-#   5. Cluster or database     - SQL Server, an availability group, a shared
+#   2. managed-by-a-service (C) - its resource group is managed by a service
+#                                that is not a node pool (Databricks, ...).
+#                                A service that fixes the size at creation is
+#                                pattern D; its meaning says so.
+#   3. node-pool-or-scale-set (A) - AKS or Azure Red Hat OpenShift manage its
+#                                group, it is a scale set member, or it is a
+#                                node of an Azure CycleCloud cluster, by the
+#                                tags CycleCloud documents
+#                                (BATCH-CYCLECLOUD-SIGNAL-1; the page puts
+#                                CycleCloud node arrays in pattern A).
+#   4. pooled-avd-host (B)     - a session host of a Pooled host pool. A
+#                                Personal host moves as a standalone machine
+#                                (the page: persistent desktops are pattern E).
+#   5. cluster-or-database (F) - SQL Server, an availability group, a shared
 #                                disk, SAP.
-#   -  May be a cluster node   - CLUSTER-DETECT-1: a hint fired (a load
+#   -  may-be-cluster-node (E or F) - CLUSTER-DETECT-1: a hint fired (a load
 #                                balancer backend pool, more than one IP
 #                                configuration, the SQL IaaS Agent extension)
 #                                and no fact above did. A hint is not proof,
-#                                so it is not Cluster or database; and it is
-#                                never Standalone machine. Not Microsoft's.
-#   6. Standalone machine      - every machine that is in no other type. So
+#                                so it is not F alone; and it is never
+#                                standalone-vm.
+#   6. standalone-vm (E)       - every machine that is in no other type. So
 #                                EVERY signal must be known to say it.
-#   -  Type not checked        - a signal the scan could not read. Unknown is
-#                                never Standalone machine, never a refusal.
-#                                It wins over May be a cluster node, and the
+#   -  not-checked (no pattern) - a signal the scan could not read. Unknown is
+#                                never standalone-vm, never a refusal.
+#                                It wins over may-be-cluster-node, and the
 #                                hints are shown with it.
-#   (The planner says 'Standalone VM'; this product says machine, never VM.)
-#   (Microsoft's pattern D, a cluster in a service, is compute that is not in
-#    the customer's subscription at all: no machine in a scan ever has it, so
-#    it is not a type here. WORKLOAD-TYPE-D-1 tracks it.)
+#   (Microsoft's pattern D alone, a cluster in a service such as HDInsight, is
+#    compute that is not in the customer's subscription at all: no machine in
+#    a scan ever has it, so it is not a type here. WORKLOAD-TYPE-D-1 tracks it.)
 #
 # EACH TYPE CARRIES ITS EVIDENCE: the Azure field and the value that decided
 # it, so a person can check the answer in the portal. A signal that was not
@@ -139,9 +146,11 @@ function Get-VmfWorkloadType {
     }
     # BATCH-CYCLECLOUD-SIGNAL-1: a CycleCloud node, by the tags CycleCloud
     # documents - before the scale set, so a node array member says CycleCloud.
+    # WORKLOAD-NAMES-1: Microsoft's discovery page puts Azure CycleCloud node
+    # arrays in pattern A, the customer-replaceable compute pools.
     if ($Facts.CycleCloud -and $Facts.CycleCloud.IsNode) {
         foreach ($e in @($Facts.CycleCloud.Evidence)) { & $add $e.field $e.value }
-        return (& $result 'managed-by-a-service')
+        return (& $result 'node-pool-or-scale-set')
     }
     if ($ownerKind -eq 'node-pool') {
         & $add 'resourceGroup.managedBy' $owner

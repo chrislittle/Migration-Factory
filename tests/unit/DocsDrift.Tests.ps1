@@ -102,6 +102,31 @@ BeforeAll {
         & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $script:pageMd) }) -TocProvider $script:onlyA -UpdateBaseline 6>$null | Out-Null
         $bl
     }
+
+    # DRIFT-2: every page the product's data cites, with the file that cites it.
+    $dataDir = Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'data'
+    $script:cited = @(Get-ChildItem $dataDir -Filter '*.json' | ForEach-Object {
+            $file = $_.Name
+            # VENDOR-PAGES-DRIFT-1: Oracle's documentation pages too. The
+            # check cannot read them (Oracle answers HTML, not markdown), so
+            # each one the data cites must be excused by name.
+            [regex]::Matches((Get-Content $_.FullName -Raw), 'https://(learn\.microsoft\.com|docs\.oracle\.com)/[^\s"''<>)\]]+') | ForEach-Object {
+                [pscustomobject]@{ Url = (($_.Value -replace '[#?].*$', '') -replace '/en-us/', '/'); File = $file }
+            }
+        } | Sort-Object Url -Unique)
+    $script:excused = @($script:baseline.notWatched)
+    # A citation is a Learn path; a watched page is a folder path plus a name.
+    $script:isWatched = {
+        param([string]$Url)
+        $rest = ($Url -replace '^https://learn\.microsoft\.com/', '').TrimEnd('/')
+        if (-not $rest.Contains('/')) { return $false }
+        $dir = $rest.Substring(0, $rest.LastIndexOf('/'))
+        $leaf = $rest.Substring($rest.LastIndexOf('/') + 1)
+        foreach ($folder in @($script:baseline.folders)) {
+            if ($folder.path -eq $dir -and @($folder.pages.name) -contains $leaf) { return $true }
+        }
+        $false
+    }
 }
 
 Describe 'UPST-3: the pinned docs baseline is well-formed' {
@@ -752,28 +777,8 @@ Describe 'DRIFT-2: folders in different Learn sections read their own table of c
 # THE CLASS: every Microsoft page the product's data cites is either watched or
 # named as not watched, with the reason. A new citation must choose.
 Describe 'DRIFT-2: every Microsoft page the product cites is watched, or excused by name' {
-    BeforeAll {
-        $dataDir = Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'data'
-        $script:cited = @(Get-ChildItem $dataDir -Filter '*.json' | ForEach-Object {
-                $file = $_.Name
-                [regex]::Matches((Get-Content $_.FullName -Raw), 'https://learn\.microsoft\.com/[^\s"''<>)\]]+') | ForEach-Object {
-                    [pscustomobject]@{ Url = (($_.Value -replace '[#?].*$', '') -replace '/en-us/', '/'); File = $file }
-                }
-            } | Sort-Object Url -Unique)
-        $script:excused = @($script:baseline.notWatched)
-        # A citation is a Learn path; a watched page is a folder path plus a name.
-        $script:isWatched = {
-            param([string]$Url)
-            $rest = ($Url -replace '^https://learn\.microsoft\.com/', '').TrimEnd('/')
-            if (-not $rest.Contains('/')) { return $false }
-            $dir = $rest.Substring(0, $rest.LastIndexOf('/'))
-            $leaf = $rest.Substring($rest.LastIndexOf('/') + 1)
-            foreach ($folder in @($script:baseline.folders)) {
-                if ($folder.path -eq $dir -and @($folder.pages.name) -contains $leaf) { return $true }
-            }
-            $false
-        }
-    }
+    # The cited pages, the excuses and the watched test are set in the file's
+    # BeforeAll: VENDOR-PAGES-DRIFT-1 below reads the same ones.
 
     It 'the data cites Microsoft pages, so this cannot pass by finding none' {
         $script:cited.Count | Should -BeGreaterThan 10
@@ -796,6 +801,97 @@ Describe 'DRIFT-2: every Microsoft page the product cites is watched, or excused
 
     It 'the MANA table - the page that went unwatched - is watched' {
         & $script:isWatched 'https://learn.microsoft.com/azure/virtual-network/accelerated-networking-overview' | Should -BeTrue
+    }
+}
+
+# VENDOR-PAGES-DRIFT-1, 2026-12-09. The stop for an Oracle Linux machine on UEK
+# R7 (uekKernelNotListedForMana) names the UEK R8 repository from two Oracle
+# pages. Oracle answers those pages as HTML even when asked for markdown
+# (measured 2026-12-09), so Test-DocsDrift.ps1 would report them unreachable
+# every day, and no other watcher reads a page's text. They are excused by
+# name, and the excuse says they are read by hand before each release.
+Describe 'VENDOR-PAGES-DRIFT-1: the Oracle pages behind the UEK stop are excused by name' {
+    BeforeAll {
+        $floors = Get-Content (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'data' 'driver-floors.json') -Raw | ConvertFrom-Json -Depth 20
+        $script:uekSources = @($floors.mana.linux.uekR8.sources)
+        $script:uekIndexes = @($floors.mana.linux.uekR8.releaseIndexes.urls)
+        $script:uekIndexNote = [string]$floors.mana.linux.uekR8.releaseIndexes.note
+        $script:uekRepos = @($floors.mana.linux.uekR8.repositories)
+        $script:oracleSources = @($floors.sources | Where-Object { [string]$_.url -like 'https://docs.oracle.com/*' })
+    }
+
+    It 'the UEK R8 rule cites two Oracle pages, so this cannot pass by finding none' {
+        $script:uekSources.Count | Should -Be 2
+        foreach ($u in $script:uekSources) { [string]$u | Should -BeLike 'https://docs.oracle.com/*' }
+    }
+
+    It 'each Oracle page the UEK R8 rule cites is in the sources list, with the date it was read' {
+        foreach ($u in $script:uekSources) {
+            $entry = @($script:oracleSources | Where-Object { $_.url -eq $u })
+            $entry.Count | Should -Be 1 -Because "$u must be in the sources list once"
+            [string]$entry[0].retrievedUtc | Should -Match '^\d{4}-\d{2}-\d{2}$' -Because 'the review before each release writes the date it read the page'
+        }
+    }
+
+    It 'each one is named as not watched, with a reason that says it is read by hand before each release' {
+        foreach ($u in $script:uekSources) {
+            $excuse = @($script:baseline.notWatched | Where-Object { $_.url -eq $u })
+            $excuse.Count | Should -Be 1 -Because "$u must be excused once"
+            [string]$excuse[0].reason | Should -Match 'uekR8'
+            [string]$excuse[0].reason | Should -Match 'before each release'
+        }
+    }
+
+    It 'the check counts each one as cited, so its excuse is held to the data' {
+        foreach ($u in $script:uekSources) { @($script:cited.Url) | Should -Contain $u }
+    }
+
+    It 'the check does not count one as watched' {
+        foreach ($u in $script:uekSources) { & $script:isWatched $u | Should -BeFalse }
+    }
+
+    # Review, 2026-12-09: Oracle writes a new set of release notes for each
+    # release (relnotes8.1 answers 200 beside relnotes8.0), so a source pinned
+    # to one release always agrees when read again. Each such source needs the
+    # list of release notes of its product, where a newer release shows.
+    It 'each source pinned to one release has the list of release notes of its product' {
+        $indexes = @($script:uekIndexes)
+        $indexes.Count | Should -Be 3
+        $pinned = 0
+        foreach ($u in $script:uekSources) {
+            if ([string]$u -notmatch '/relnotes[0-9.]+/') { continue }
+            $pinned++
+            $product = [string]$u -replace '/relnotes[0-9.]+/.*$', '/'
+            # UEK pages sit under uek/<major>/; their list is the uek/ page.
+            if ($product -match '/uek/[0-9]+/$') { $product = $product -replace '[0-9]+/$', '' }
+            $indexes | Should -Contain $product -Because "$u is pinned to one release"
+        }
+        $pinned | Should -Be 2
+    }
+
+    It 'every Oracle Linux release with a UEK R8 repository has its list of release notes' {
+        @($script:uekRepos).Count | Should -BeGreaterOrEqual 2
+        foreach ($r in @($script:uekRepos)) {
+            @($script:uekIndexes) | Should -Contain "https://docs.oracle.com/en/operating-systems/oracle-linux/$($r.versionId)/"
+        }
+    }
+
+    It 'each list is excused by name, with a reason that says it is read before each release' {
+        foreach ($u in $script:uekIndexes) {
+            $excuse = @($script:baseline.notWatched | Where-Object { $_.url -eq $u })
+            $excuse.Count | Should -Be 1 -Because "$u must be excused once"
+            [string]$excuse[0].reason | Should -Match 'releaseIndexes'
+            [string]$excuse[0].reason | Should -Match 'before each release'
+            @($script:cited.Url) | Should -Contain $u
+            & $script:isWatched $u | Should -BeFalse
+        }
+    }
+
+    It 'the note of the lists says which releases were read, so the next review sees a newer one' {
+        $script:uekIndexNote | Should -Match 'Read on \d{4}-\d{2}-\d{2}'
+        foreach ($product in 'UEK up to \d', 'Oracle Linux 9 up to 9\.\d', 'Oracle Linux 10 up to 10\.\d') {
+            $script:uekIndexNote | Should -Match $product
+        }
     }
 }
 
