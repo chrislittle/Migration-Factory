@@ -22,7 +22,7 @@ Sam signs in. The Overview page shows **Start here**. He creates the project **C
 
 ## Step 4: read and accept
 
-Pat opens the Assessments page and the report. Four machines can migrate now. One, the report server, has a system-assigned identity with a role on a key vault. Its move is the in-place upgrade (Preview), which keeps that identity. One, the old database server, was made from a Windows Server 2016 image. The report counts it under **Some targets only**: v6 and v7 need Windows Server 2019, and v5 takes Windows Server 2016. Pat writes a note, **database server to v5**, and selects **I have reviewed this**. See [Read an assessment](../use/read-an-assessment.md).
+Pat opens the Assessments page and the report. Four machines can migrate now. One, the report server, has a system-assigned managed identity with a role on a key vault. Its move is the in-place upgrade (Preview), which keeps that identity. One, the old database server, was made from a Windows Server 2016 image. The report counts it under **Some targets only**: v6 and v7 need Windows Server 2019, and v5 takes Windows Server 2016. Pat writes a note, **database server to v5**, and selects **I have reviewed this**. See [Read an assessment](../use/read-an-assessment.md).
 
 ## Step 5: plan
 
@@ -48,7 +48,7 @@ At 22:00 the wave starts on its own. Sam watches the migration's page. The wave 
 
 The web team confirms the three servers work. Sam accepts the settings of `web-report-db`, and Pat approves it. Its subscription has the preview feature VMTempDiskResizePreview registered, so the report server takes the in-place upgrade (Preview). He starts the wave the same way. The database server moves to v5 in this wave, as a resize that keeps the SCSI disk controller.
 
-The report server moves in place, as the same machine. It keeps its system-assigned identity, so its role assignment on the key vault stays. See [The in-place upgrade (Preview)](../use/plan.md#the-in-place-upgrade-preview).
+The report server moves in place, as the same machine. It keeps its system-assigned managed identity, so its role assignment on the key vault stays. See [The in-place upgrade (Preview)](../use/plan.md#the-in-place-upgrade-preview).
 One web server shows **Rolled back**: its network check failed after the move, and the product rolled it back to its original size. The panel says which check failed. Sam finds an old kernel and has it patched. He tries the machine again in the next window. It migrates. See [Restore a machine](../use/put-back.md).
 
 ## Step 10: finish and report

@@ -188,6 +188,34 @@ test('Details: the kind of change says In-place upgrade, with Preview where it i
   }
 });
 
+// DASH-ROLLBACK-WORDS-1 (2026-12-11): a rollback is automatic, on a failure,
+// and it can stop before it completes (six stop reasons). "Yes." read as a
+// promise. And "the links from other services" is not a name Azure uses: the
+// machine keeps its resource ID. RUN: the facts table and the Details rows
+// the page paints, for both kinds of change.
+test('DASH-ROLLBACK-WORDS-1: the facts table and Details say the rollback is automatic, on a failure, and the machine keeps its resource ID', () => {
+  resetT(); registered(SUB_APPS);
+  eq(UX.vRollbackInPlace, 'Automatic, on a failure. Back to the original size, same machine.');
+  eq(UX.vRollbackPreview, 'Automatic, on a failure. Back to the original size, same machine, while the preview feature stays registered.');
+  eq(UX.tMethodFacts['in-place'].carries, 'The machine, its resource ID and its extensions.');
+  eq(UX.tMethodFacts.preview.carries, 'The machine, its resource ID and its extensions.');
+  tHelp.add('method');
+  const help = fns.tMethodHelpHtml();
+  const cells = (label) => {
+    const row = help.split('<tr>').find(r => r.startsWith(`<td>${esc(label)}</td>`));
+    ok(row, `the row ${label}`);
+    return [...row.matchAll(/<td>([^<]*)<\/td>/g)].map(m => m[1]).slice(1);
+  };
+  eq(cells(UX.tMethodHead.rollback), [esc(UX.vRollbackInPlace), esc(UX.vRollbackPreview)]);
+  eq(cells(UX.tMethodHead.carries), [esc(UX.tMethodFacts['in-place'].carries), esc(UX.tMethodFacts.preview.carries)]);
+  ok(!/links from other services/i.test(help), help);
+  ok(!/<td>Yes\./.test(help), 'no Yes. in a cell: ' + help);
+  const pv = new Map(fns.advDetailRows(win, 'v6', '', undefined, 'current'));
+  eq(pv.get(UX.dRollback), 'Automatic, on a failure. Back to the original size, same machine, while the preview feature stays registered.');
+  const ip = new Map(fns.advDetailRows(win, 'v5', '', undefined, 'extended'));
+  eq(ip.get(UX.dRollback), 'Automatic, on a failure. Back to the original size, same machine.');
+});
+
 test('the counts name the in-place upgrade and the Preview, and never a rebuild; the facts table has two columns', () => {
   resetT(); registered(SUB_APPS);
   const html = fns.tMethodCountsHtml([win, lin]);

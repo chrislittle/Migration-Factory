@@ -46,7 +46,7 @@ A move to v5 changes the least from every starting series, because nothing insid
 
 ## When to choose v5
 
-v5 is the size series that changes the least. A move to v5 is a resize that keeps the SCSI disk controller. The product does not prepare the operating system for NVMe, and it does not change the disk controller.
+v5 is a target in its own right. Microsoft fully supports v5, and calls it the smoothest transition for existing workloads. A move to v5 is a resize that keeps the SCSI disk controller. See [Microsoft: modernize to the v5 series](https://learn.microsoft.com/azure/virtual-machines/sizes/lifecycle/sizes-v5-modernization-overview). The product does not prepare the operating system for NVMe, and it does not change the disk controller.
 
 Choose v5 for a machine when one of these is true:
 
@@ -60,14 +60,14 @@ Windows older than Windows Server 2016 gets no target. It has PowerShell 4.0 or 
 Know what v5 does not give you:
 
 - **No NVMe disks.** The disks stay on SCSI, so the disk gains of v6 and v7 do not apply.
-- **A lifecycle stage that may not change.** Microsoft puts v6 and v7 in its Current stage and v5 in its Extended stage. A move from v4 to v5 stays in Extended. A move from v3 or older leaves End of Life. Microsoft retires D, Ds, Dv2 and Dsv2 on 1 May 2028. Av2, Amv2, B v1, F, Fs and Fsv2 retire on 15 November 2028. Dv3, Dsv3, Ev3 and Esv3 retire on 15 November 2029. From one day before the retirement date, the product does not move a machine on such a size. Resize it yourself to a size that Microsoft supports, then assess it again.
+- **The Current stage.** Microsoft puts v6 and v7 in its Current stage and v5 in its Extended stage. Microsoft fully supports both stages. A move from v4 to v5 stays in Extended. A move from v3 or older leaves End of Life. Microsoft retires D, Ds, Dv2 and Dsv2 on 1 May 2028. Av2, Amv2, B v1, F, Fs and Fsv2 retire on 15 November 2028. Dv3, Dsv3, Ev3 and Esv3 retire on 15 November 2029. From one day before the retirement date, the product does not move a machine on such a size. Resize it yourself to a size that Microsoft supports, then assess it again.
 - **No move back from v6 or v7.** A machine on v6 or v7 cannot move to v5.
 
 On the network, the Intel D-family and E-family v5 sizes require accelerated networking. An Intel v5 host gives MANA or the Mellanox adapter, and this differs by region and by host. An AMD v5 size never gives MANA.
 
 ## What the product does
 
-The product does that work for you, at the scale of an estate. It follows the four phases Microsoft recommends and adds what an operations team needs around them.
+The product does that work for you, at the scale of an estate. It follows the phases of Microsoft's modernization guidance on Microsoft Learn, and adds what an operations team needs around them. Where this manual and Microsoft Learn differ, follow Microsoft Learn.
 
 1. **Assess.** It finds every virtual machine in the places you allow it to look. For each machine it gives one group: Current, Can migrate, Some targets only, Cannot yet, or Not eligible. A machine that can migrate after preparation counts under Can migrate. It says which size series each machine can move to. It says why, in words, with a link to the Microsoft page that explains the reason.
 2. **Plan.** You choose the machines that move, and the size series for each machine. The product chooses the size in that series, and the way the machine moves. It groups the machines into waves, which are groups that move together. You arrange the waves and choose how each one runs. It verifies the quota for every machine, and names any size the region restricts. A wave does not start until its machines pass.
@@ -77,19 +77,20 @@ The product does that work for you, at the scale of an estate. It follows the fo
    - The Instance Metadata Service answers on the primary network interface and reports the target size. A machine that the service did not answer before the move does not fail this check.
    - The security type and the secure boot setting are as before.
    - Every network interface is there again, in the same order, with the same primary.
-   - The system-assigned identity has the same object ID.
+   - The system-assigned managed identity has the same object ID.
    - Accelerated networking runs on the Microsoft Azure Network Adapter (MANA) or on Mellanox, when it is on. A move to v5, v6, v7 or Bsv2 turns it on.
    - A script inside the machine confirms it starts from the disk controller the plan names. That is an NVMe disk for v6 and v7, and a SCSI disk for v5 and Bsv2.
 
    A machine that fails a check is rolled back to its original size.
 5. **Report.** It writes a report of what moved, what did not, and the evidence behind each answer.
 
-Two rules shape everything. Nothing changes a machine until a person approves it. The product can roll back every machine, from a safety copy taken before anything was touched.
+Two rules shape everything. Nothing changes a machine until a person approves it. On a failure, the product rolls the machine back automatically, from a safety copy taken before anything changed. A rollback can stop before it completes: see [When a rollback stops](safety-copies.md#when-a-rollback-stops).
 
 ## What it does not do
 
 The [support matrix](../reference/support-matrix.md) names each machine that the product does not migrate, and why. Other things the product does not do:
 
+- It does not redeploy a machine from an image. For a machine that you can rebuild, Microsoft recommends that method. The product does the in-place upgrade, for a machine that you cannot practically rebuild.
 - It does not move a machine with Azure Disk Encryption to v6 or v7, or by the in-place upgrade (Preview). A v5 in-place upgrade keeps Azure Disk Encryption. The Choose each target step does not offer v5 to an encrypted Windows machine whose move to v5 changes the kind of temporary disk.
 - Of the drivers inside the guest, it reads only the NVMe and network drivers that the move needs. On Windows, it adds the MANA driver when the driver store has none. On Linux, it updates the kernel only when a person chose **Update the kernel** for that machine. Then only a kernel with no MANA driver, or older than the minimum Microsoft lists, is updated. It does not read the drivers of other products. Antivirus, backup and monitoring products install low-level drivers, and the product cannot tell you whether yours are current.
 - It does not know whether your software vendor supports the target size.

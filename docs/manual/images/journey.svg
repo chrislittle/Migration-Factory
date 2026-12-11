@@ -24,7 +24,7 @@
 
   <rect class="band" x="0" y="0" width="1400" height="70" rx="0"/>
   <text class="band-text" x="32" y="32">A migration from start to finish</text>
-  <text class="band-sub" x="32" y="55">Ten steps. A person approves every one that changes a machine. The product can roll back every machine.</text>
+  <text class="band-sub" x="32" y="55">Ten steps. A person approves every one that changes a machine. On a failure, the product rolls the machine back.</text>
 
   <!-- phase bands -->
   <rect class="phase" x="32" y="96" width="384" height="26" rx="13"/><text class="phase-text" x="224" y="114" text-anchor="middle">SET UP, ONCE</text>

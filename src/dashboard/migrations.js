@@ -274,7 +274,7 @@ const UX_LEVER = {
   // gives it, on this dialog and at Run it. The longer answer is helper text
   // under the value (the ...Hint strings), never a second name.
   safetyCopyAlways:'Always taken',
-  safetyCopyHint:  'Any failure rolls the machine back to exactly how it was.',
+  safetyCopyHint:  'On a failure, the product rolls the machine back automatically, from the first safety copy.',
   capacityGate:    'On-demand capacity reservation for this wave',
   // WORDS-1, 2026-09-21: On-demand is the Azure name for a capacity
   // RESERVATION, so it names the option that makes one. WAVE-WORDS-3: the

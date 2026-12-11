@@ -346,10 +346,10 @@ const UX = {
   tMethodAbout: 'About the in-place upgrade and the Preview',
   tMethodHead: { what: 'What happens', carries: 'What carries over', when: 'When', rollback: 'Rollback' },
   tMethodFacts: {
-    'in-place': { what: 'The existing machine is changed where it stands.', carries: 'The machine, its extensions and the links from other services.', when: 'The kind of temporary disk stays the same, the machine runs Linux, or it moves between no temporary disk and an NVMe one.' },
+    'in-place': { what: 'The existing machine is changed where it stands.', carries: 'The machine, its resource ID and its extensions.', when: 'The kind of temporary disk stays the same, the machine runs Linux, or it moves between no temporary disk and an NVMe one.' },
     // TEMP-DISK-PREVIEW-1: the in-place upgrade with the preview feature.
     preview: { what: 'The existing machine is changed where it stands, from a SCSI temporary disk to another kind of temporary disk.',
-      carries: 'The machine, its extensions and the links from other services.',
+      carries: 'The machine, its resource ID and its extensions.',
       when: 'A Windows machine changes the kind of temporary disk. The preview feature VMTempDiskResizePreview must be registered on the subscription.' },
   },
   // TEMP-DISK-PREVIEW-1: the in-place upgrade with the preview feature
@@ -521,9 +521,9 @@ const UX = {
   dAn: 'Accelerated networking',
   dLife: 'Lifecycle',
   dRollback: 'Rollback',
-  vRollbackInPlace: 'Yes. Back to the original size, same machine.',
+  vRollbackInPlace: 'Automatic, on a failure. Back to the original size, same machine.',
   // TEMP-DISK-PREVIEW-1: the rollback to the original size needs the feature too (measured).
-  vRollbackPreview: 'Yes. Back to the original size, same machine, while the preview feature stays registered.',
+  vRollbackPreview: 'Automatic, on a failure. Back to the original size, same machine, while the preview feature stays registered.',
 
   dApproval: 'Approval',
   dCores: 'vCPUs and memory',

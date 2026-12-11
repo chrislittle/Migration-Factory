@@ -21,7 +21,7 @@ You choose the size series for each machine in the **Choose each target** step. 
 | CPU performance | Full, all the time | Full, all the time | Full, all the time | Burstable, with CPU credits |
 | Azure Disk Encryption | Kept by an in-place upgrade that keeps the kind of temporary disk. The Choose each target step does not offer the in-place upgrade (Preview) when the scan finds encryption, and Checking stops one. | Not available | Not available | As on v5. The step does not offer Bsv2 when the move to it changes the kind of temporary disk. |
 
-A move to v5 changes the least. See **When to choose v5** in [What this product does](../understand/what-it-does.md).
+v5 is a target in its own right, and Microsoft fully supports it. A move to v5 keeps the SCSI disk controller. See **When to choose v5** in [What this product does](../understand/what-it-does.md).
 
 ## A wave
 

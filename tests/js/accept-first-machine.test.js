@@ -136,6 +136,15 @@ test('the wave-wide settings name no machine, and a wave where every machine fol
   for (const label of [UX_LEVER.capacityGate, UX_LEVER.requireApproval, UX_LEVER.atOnce]) { eq(ownRows(rowOf(own, label)), [], label); }
 });
 
+// DASH-ROLLBACK-WORDS-1 (2026-12-11): the safety copy row said "Any failure
+// rolls the machine back to exactly how it was." A rollback is automatic, on
+// a failure, from the first safety copy, and it can stop before it completes.
+test('DASH-ROLLBACK-WORDS-1: the safety copy row says the rollback is automatic, from the first safety copy, and promises no exact outcome', async () => {
+  const row = rowOf(await dialog([mk('a'), mk('b')]), UX_LEVER.safetyCopy);
+  ok(row.includes(esc('On a failure, the product rolls the machine back automatically, from the first safety copy.')), row);
+  ok(!/exactly|any failure/i.test(row), row);
+});
+
 test('the dialog offers no button for a machine: it shows, it changes nothing', async () => {
   const desc = await dialog(FIRST_OWN());
   ok(!/data-ownreset|data-resetvm|<button/.test(desc), desc);

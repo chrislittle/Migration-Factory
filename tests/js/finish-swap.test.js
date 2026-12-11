@@ -78,6 +78,22 @@ test('no swap left: no finish, and Restore as before', () => {
   eq(ctl(d), { busy: false, restore: true, finish: null }, 'as before');
 });
 
+/* SWAP-UNRECORDED-FINISH-WORDS-1: the stop dataDiskSwapRefused whose record
+ * could not be written has no swapPending. Its words send the operator to
+ * Restore this machine with the copy Before the migration, so the panel must
+ * offer that restore there, and no finish: after the second copy, and on a
+ * rollback before it (only the first copy). */
+test('a data disk stop with no record of the disks: Restore is offered, and no finish', () => {
+  seen([]);
+  for (const safety of [{ snapshotId: 'snap-1', pristineSnapshotId: 'snap-0' }, { pristineSnapshotId: 'snap-0' }]) {
+    const d = leftByRollback(); delete d.swapPending;
+    d.safety = safety;
+    d.history[0].detail = 'The product could not write its record of these data disks (The store did not answer.).';
+    eq(ctl(d), { busy: false, restore: true, finish: null }, `restore, from ${Object.keys(safety).join(' and ')}`);
+    eq(retryHeld(d), true, 'and Try this machine again is held, so the words do not offer it');
+  }
+});
+
 test('only for a person who may change machines, and never while a job holds the machine', () => {
   seen([]);
   eq(ctl(leftByRollback(), false).finish, null, 'a viewer');

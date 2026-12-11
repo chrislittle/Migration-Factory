@@ -655,11 +655,11 @@ A step failed after the move changed the size. Azure refused the original size w
 
 ## Azure did not swap a data disk back
 
-The rollback put the disks back from the first safety copy. Azure refused to swap one or more data disks, also when the product tried again. Or a swap stopped between its two changes, and Azure did not attach the disk made from the copy to the empty LUN. So the machine is stopped, and it does not start with disks from two moments. The error names each disk that is back and each disk that is not.
+The rollback put the disks back from the first safety copy. Azure refused to swap one or more data disks, also when the product tried again. Or a swap stopped between its two changes, and Azure did not attach the disk made from the copy to the empty LUN. So the machine is stopped, and it does not start with disks from two moments. The error names each data disk that is not back. If the product cannot write its record of these disks, the error says so.
 
 **The machine:** changed
 
-**What to do:** Read the error first. Then use Finish the rollback on this machine. It swaps only the data disks that are left, then starts the machine. Do not run this machine again first.
+**What to do:** Read the error first. If the error says that the product could not write its record of these data disks, use Restore this machine. Before the restore, examine each LUN that the error says has no disk, or that the product did not read. If the Azure portal shows no disk on that LUN, attach the disk that the error names for it. Then choose the safety copy Before the migration in Restore this machine. If the error does not say that the product could not write its record, use Finish the rollback. It swaps only the data disks that are left, then starts the machine.
 
 **Try again?** If you do not correct the cause first, the machine can stop again for the same reason.
 
