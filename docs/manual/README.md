@@ -1,6 +1,6 @@
 # Migration Factory manual
 
-Migration Factory moves Azure virtual machines from older sizes to current sizes, in waves, with a safety copy of each machine.
+Migration Factory moves Azure virtual machines from older sizes to modern sizes, in waves, with a safety copy of each machine.
 
 ## What the product moves
 
@@ -20,7 +20,7 @@ What changes for a machine that moves to v6 or v7:
 - **Network.** Accelerated networking can use the Microsoft Azure Network Adapter (MANA) in place of the Mellanox adapter.
 - **Lifecycle.** Microsoft puts v6 and v7 in its Current lifecycle stage. It retires older size series on dates that it announces.
 
-The product also moves machines to v5. A move to v5 is a resize that keeps the SCSI disk controller, so it changes the least. v5 takes Generation 1 machines and Windows Server 2016, which v6 and v7 do not. See **When to choose v5** in [What this product does](understand/what-it-does.md).
+The product also moves machines to v5. v5 is a target in its own right, and Microsoft fully supports it. A move to v5 is a resize that keeps the SCSI disk controller. v5 takes Generation 1 machines and Windows Server 2016, which v6 and v7 do not. See **When to choose v5** in [What this product does](understand/what-it-does.md).
 
 ## Why a resize is not enough
 
@@ -37,14 +37,16 @@ A move to v5 is a resize on SCSI, so the NVMe row does not apply to it. For a ma
 
 ## What the Migration Factory is
 
-The Migration Factory does that work for you, at the scale of an estate. It follows the four phases Microsoft recommends, and adds what an operations team needs around them:
+The Migration Factory does that work for you, at the scale of an estate. It follows the phases of Microsoft's modernization guidance on Microsoft Learn, and adds what an operations team needs around them:
 
 - **Assess.** It finds every machine you allow it to see. It says which can move, which need preparation, and which cannot move yet. Each answer comes with the reason and the fix.
 - **Plan.** You choose the size series for each machine, and the product chooses the size in that series. It groups machines into waves you control, verifies the quota, and names any size the region restricts.
 - **Migrate.** It moves one wave at a time: safety copy, preparation, shutdown, move, start, checks. Several machines at once. Every step recorded.
 - **Validate.** It verifies every machine on its new size, and rolls back any machine that does not pass.
 
-Two rules shape everything. **Nothing changes a machine until a person approves it.** **The product can roll back every machine**, from a safety copy taken before anything was touched.
+Where this manual and Microsoft Learn differ, follow Microsoft Learn.
+
+Two rules shape everything. **Nothing changes a machine until a person approves it.** **On a failure, the product rolls the machine back automatically**, from a safety copy taken before anything changed. A rollback can stop before it completes: see [When a rollback stops](understand/safety-copies.md#when-a-rollback-stops).
 
 It runs inside your own Azure subscription, from a web page called the dashboard. The product sends no record outside your subscription. See [Where it runs](understand/what-it-does.md#where-it-runs).
 

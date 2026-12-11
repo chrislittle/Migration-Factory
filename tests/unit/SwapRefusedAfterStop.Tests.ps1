@@ -338,10 +338,46 @@ Describe 'SWAP-REFUSED-AFTER-STOP-1: the rollback never starts a machine with di
         $doc.state | Should -Be 'FAILED_NEEDS_ATTENTION'
         @($doc.history)[-1].reasonCode | Should -Be 'dataDiskSwapRefused'
         @($doc.history)[-1].machineState | Should -Be 'changed'
-        @($doc.history)[-1].detail | Should -Match 'could not be written'
+        @($doc.history)[-1].detail | Should -Match 'could not write its record of these data disks'
         @($doc.history)[-1].detail | Should -Match "LUN 1 keeps 'vm1-data1'"
     }
 
+    It 'SWAP-UNRECORDED-FINISH-WORDS-1: the reason keys each way on the error - Finish the rollback with the record, Restore this machine without it (<Way>)' -ForEach @(
+        @{ Way = 'record kept' }, @{ Way = 'record not written' }) {
+        # One reason code for both branches, so its "what to do" (the panel, Why
+        # a machine stopped and the report show it) must be true in each. It
+        # keys on words of the error that every reader sees - a Reader sees no
+        # Finish button, and the report has no panel.
+        $global:sw.refuse = @(0, 1)
+        if ($Way -eq 'record not written') { Mock -ModuleName VmMigrationFactory Set-VmfSwapPending { throw 'The store did not answer.' } }
+        $doc = InModuleScope VmMigrationFactory -Parameters @{ c = (SwCtx $script:rp 'A') } {
+            param($c)
+            Set-VmfRollbackPending -Context $c -Kind 'disks' -State 'CONVERTING' -ReasonCode 'rolledBack' -Detail 'the resize failed'
+            Complete-VmfRollback -Context $c
+        }
+        $last = @($doc.history)[-1]
+        $last.reasonCode | Should -Be 'dataDiskSwapRefused'
+        $todo = [string](InModuleScope VmMigrationFactory { Get-VmfStopGuidance -Code 'dataDiskSwapRefused' }).whatToDo
+        # The condition the reason names, read from the reason itself.
+        $cond = [regex]::Match($todo, 'If the error says that the product (could not write [^,]+), use Restore this machine\.')
+        $cond.Success | Should -BeTrue -Because 'the reason says when to use Restore this machine'
+        # RESTORE-EMPTY-LUN-UNSEEN-1: Restore this machine leaves a LUN with no disk as it is, so a disk goes on it first.
+        $todo | Should -Match ([regex]::Escape('use Restore this machine. Before the restore, examine each LUN that the error says has no disk, or that the product did not read. If the Azure portal shows no disk on that LUN, attach the disk that the error names for it. Then choose the safety copy Before the migration in Restore this machine.'))
+        $todo | Should -Match ([regex]::Escape('If the error does not say that the product could not write its record, use Finish the rollback. It swaps only the data disks that are left, then starts the machine.'))
+        $todo | Should -Not -Match 'Attach each disk|Do not run this machine again'
+        if ($Way -eq 'record kept') {
+            $doc.swapPending | Should -Not -BeNullOrEmpty
+            $last.detail | Should -Not -Match ([regex]::Escape($cond.Groups[1].Value)) -Because 'the operator takes Otherwise: Finish the rollback'
+            $last.detail | Should -Match 'Use Finish the rollback on this machine'
+        }
+        else {
+            # No record, so the panel has no Finish the rollback.
+            $doc.PSObject.Properties['swapPending'] | Should -BeNullOrEmpty
+            $last.detail | Should -Match ([regex]::Escape($cond.Groups[1].Value)) -Because 'the error says the words the reason keys on'
+            $last.detail | Should -Match ([regex]::Escape('Before Restore this machine, examine each LUN that this error says has no disk, or that the product did not read. If the Azure portal shows no disk on that LUN, attach the disk that this error names for it. Then use Restore this machine, and choose the safety copy Before the migration.'))
+            $last.detail | Should -Not -Match 'Attach each disk|then start the machine'
+        }
+    }
     It 're-check: two refused batches, the first record written and the second <How> - never Finish, never started' -ForEach @(
         @{ How = 'refused by the store' }, @{ How = 'silently lost' }) {
         Mock -ModuleName VmMigrationFactory Get-VmfSwapBatches { @(@($Swaps) | Sort-Object { [int]$_.lun } | ForEach-Object { [pscustomobject]@{ Swaps = @($_) } }) }
@@ -371,7 +407,7 @@ Describe 'SWAP-REFUSED-AFTER-STOP-1: the rollback never starts a machine with di
         $global:sw.calls | Should -Not -Contain 'start'
         $last = @($doc.history)[-1]
         $last.reasonCode | Should -Be 'dataDiskSwapRefused'
-        $last.detail | Should -Match 'could not be written'
+        $last.detail | Should -Match 'could not write its record of these data disks'
         $last.detail | Should -Match "LUN 0 keeps 'vm1-data0'"
         $last.detail | Should -Match "LUN 1 keeps 'vm1-data1'"
         $last.detail | Should -Not -Match 'It swaps only the disks that are left' -Because 'Finish cannot see every disk, so it is not offered'
@@ -821,9 +857,12 @@ Describe 'ROLLBACK-EMPTY-LUN-1: a rollback that Azure, or a stopped worker, leav
         $global:sw.calls | Should -Not -Contain 'start'
         $last = @($doc.history)[-1]
         $last.reasonCode | Should -Be 'dataDiskSwapRefused'
-        $last.detail | Should -Match 'could not be written'
+        $last.detail | Should -Match 'could not write its record of these data disks'
         $last.detail | Should -Match 'LUN 0 has no disk'
         $last.detail | Should -Not -Match 'LUN 0 keeps'
+        # SWAP-UNRECORDED-FINISH-WORDS-1: the error names a disk for the empty LUN, and says to attach it before the restore.
+        $last.detail | Should -Match "LUN 0 had the disk 'vm1-data0'"
+        $last.detail | Should -Match ([regex]::Escape('If the Azure portal shows no disk on that LUN, attach the disk that this error names for it.'))
     }
 
     It 'Resolve-VmfRollbackSwapLuns: each LUN judged by the disk on it now - after a swap that threw, and on a resume' {

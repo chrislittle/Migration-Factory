@@ -201,3 +201,75 @@ Describe 'the README is a front door, not a second manual' {
         $script:readme | Should -Match "(?i)\[The manual\]\(docs/manual/README\.md\) is the product's"
     }
 }
+
+# BLOG-README-1: a review of the blog post that announces the product asked the
+# repository to say three things on its front door. The words were approved as
+# written; these tests hold each one, so a later edit cannot drop it unseen.
+Describe 'BLOG-README-1: the front door says what the product is and is not' {
+
+    BeforeAll {
+        $script:imageDir = Join-Path $script:repoRoot 'docs' 'images' 'readme'
+        function Get-VmfReadmeAlt([string]$Name) {
+            [regex]::Match($script:readme, '<img alt="([^"]*)" src="docs/images/readme/' + [regex]::Escape($Name) + '"').Groups[1].Value
+        }
+        # The README text after the banner picture and before the first heading.
+        $script:intro = [regex]::Match($script:readme, '(?s)banner-light\.svg.*?</picture>\s*</p>(.*?)\n## ').Groups[1].Value
+    }
+
+    It 'the banner and its alt text say modern sizes, not current sizes' {
+        # v5 is in the Extended stage, not Current. Microsoft calls the Current
+        # and Extended stages together modern sizes.
+        $alt = Get-VmfReadmeAlt 'banner-light.svg'
+        $alt | Should -Be 'Migration Factory. It moves Azure virtual machines to modern sizes, one wave at a time, in your own subscription.'
+        foreach ($f in 'banner-light.svg', 'banner-dark.svg') {
+            $svg = [System.IO.File]::ReadAllText((Join-Path $script:imageDir $f))
+            $svg | Should -Not -Match 'current sizes'
+            ([xml]$svg).DocumentElement.GetAttribute('aria-label') | Should -Be $alt
+            $svg | Should -Match '>It moves Azure virtual machines to modern sizes, one wave at a time,<'
+        }
+    }
+
+    It 'says it is a community tool, first, and links the disclaimer' {
+        $script:intro | Should -Not -BeNullOrEmpty
+        $first = ($script:intro.Trim() -split '\r?\n\r?\n')[0] -replace '\s+', ' '
+        $first | Should -Match '^\*\*A community tool\.\*\* Migration Factory is not an official Microsoft product\. Microsoft does not support, sponsor or endorse it\.'
+        $first | Should -Match '\]\(docs/manual/understand/disclaimer\.md\)'
+    }
+
+    It 'says that Microsoft recommends Redeploy from image, and that the product does the in-place upgrade' {
+        $second = ($script:intro.Trim() -split '\r?\n\r?\n')[1] -replace '\s+', ' '
+        $second | Should -Match '^\*\*Redeploy first\.\*\* For a machine that you can rebuild, Microsoft recommends Redeploy from image'
+        $second | Should -Match 'This product does the other method that Microsoft names, the in-place upgrade\.'
+        $second | Should -Match '\(https://learn\.microsoft\.com/azure/virtual-machines/sizes/lifecycle/sizes-v6-v7-modernization-modernize\)'
+    }
+
+    It 'the phases picture and its alt text promise a rollback on a failure only' {
+        $alt = Get-VmfReadmeAlt 'phases-light.svg'
+        $alt | Should -Not -Match 'roll back every machine'
+        $alt | Should -Match 'On a failure, the product rolls the machine back from the first safety copy\."?$'
+        foreach ($f in 'phases-light.svg', 'phases-dark.svg') {
+            $svg = [System.IO.File]::ReadAllText((Join-Path $script:imageDir $f))
+            $svg | Should -Not -Match 'roll back every machine'
+            # Nothing blank at the foot: the picture ends 7.5 below its lowest
+            # shape, as it did before the line came out.
+            $doc = [xml]$svg
+            $height = [double](($doc.DocumentElement.GetAttribute('viewBox') -split ' ')[3])
+            $bottoms = @($doc.SelectNodes("//*[local-name()='rect']") | ForEach-Object { [double]$_.GetAttribute('y') + [double]$_.GetAttribute('height') })
+            ($bottoms | Measure-Object -Maximum).Maximum + 7.5 | Should -Be $height
+            [double]$doc.DocumentElement.GetAttribute('height') | Should -Be $height
+        }
+    }
+
+    It 'the scope line says modern sizes too: <Name>' -TestCases @(
+        # PUBLIC-SYNC-1: the agent files do not ship to the public repository,
+        # so there they are not read. A first form of this check read them
+        # there, and failed the suite of the public copy (BLOG-README-1).
+        @{ Name = 'CLAUDE.md'; Rel = 'CLAUDE.md'; Want = '\*\*To\*\* modern sizes'; Absent = -not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'CLAUDE.md')) }
+        @{ Name = 'AGENTS.md'; Rel = 'AGENTS.md'; Want = 'to modern ones \(D, Dl and E'; Absent = -not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'AGENTS.md')) }
+        @{ Name = 'the architecture document'; Rel = 'docs/architecture/architecture.html'; Want = '<strong>To</strong> modern sizes' }
+    ).Where({ -not $_['Absent'] }) {
+        $text = (Get-Content (Join-Path $script:repoRoot $Rel) -Raw) -replace '\s+', ' '
+        $text | Should -Match $Want -Because 'the scope line must be found, or this proves nothing'
+        $text | Should -Not -Match 'current ones|\bcurrent sizes'
+    }
+}

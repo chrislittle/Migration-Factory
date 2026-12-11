@@ -61,11 +61,11 @@ It runs only its own guest scripts, through Azure Run Command. The product keeps
 
 On Windows, when the driver store has no MANA driver, a script downloads one pinned driver package from Microsoft. It installs the package only when the SHA-256 hash matches and Microsoft signed each driver file. On Linux, the product updates the kernel only when a person chose **Update the kernel** for that machine. On a Red Hat Enterprise Linux pay-as-you-go machine, the product first updates the RHUI client package from the Microsoft repository. See [How a machine moves](../understand/how-a-machine-moves.md).
 
-## Does a move delete a machine or its system-assigned identity?
+## Does a move delete a machine or its system-assigned managed identity?
 
-No. Every move is the in-place upgrade or the in-place upgrade (Preview): the product stops the machine, changes it and starts it again. No rollback and no restore rebuilds a machine. So the system-assigned identity keeps its object ID, and its role assignments stay in place.
+No. Every move is the in-place upgrade or the in-place upgrade (Preview): the product stops the machine, changes it and starts it again. No rollback and no restore rebuilds a machine. So the system-assigned managed identity keeps its object ID, and its role assignments stay in place.
 
-The Verifying step checks the identity. A system-assigned identity with a new object ID fails the step, and the engine rolls the machine back. See [How a machine moves, in detail](machine-state-machine.md). The product does not find, or give again, the access of a managed identity. See [Security](security.md#what-the-product-does-not-look-at).
+The Verifying step checks the identity. A system-assigned managed identity with a new object ID fails the step, and the engine rolls the machine back. See [How a machine moves, in detail](machine-state-machine.md). The product does not find, or give again, the access of a managed identity. See [Security](security.md#what-the-product-does-not-look-at).
 
 ## What is the smallest place for each role?
 

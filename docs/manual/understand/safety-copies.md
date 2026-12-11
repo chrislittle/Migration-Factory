@@ -6,12 +6,27 @@ A safety copy is a snapshot of a machine's disks. The product takes two of them 
 
 | Copy | When it is taken | What it is for |
 |---|---|---|
-| First copy | Before anything is changed, with the machine stopped for a moment | Rolls the machine back to exactly how it was, as if the migration never started. Every rollback uses this copy. |
+| First copy | Before anything is changed, with the machine stopped for a moment | Puts the disks back as they were before the migration started, and the machine back on its original size. Every rollback uses this copy. |
 | Second copy | After the operating system is prepared and the machine is stopped | Restores the machine and keeps it on its current size, when you choose **Just before the resize** in **Restore this machine** |
 
 Each copy is a snapshot of every disk of the machine: the operating system disk and each data disk. The copies live in the same resource group as the machine.
 
 A rollback restores every disk from the first copy, in the zone of the machine. It swaps a new disk onto the machine for each disk. The new disks do not have the data written after the first copy. The rollback keeps the disks that it detached, and that data stays on them. They cost money until you delete them. The machine's panel lists them under **Original disks, not in use**, and **Delete these disks** deletes them. See [Delete the original disks](../use/put-back.md#delete-the-original-disks). The activity of the machine names each disk a rollback makes, as soon as Azure makes it, also when the rollback then fails.
+
+## When a rollback stops
+
+A rollback starts automatically when a step fails after the product changed the machine. It needs Azure to do each step, so it can stop before it completes. When a rollback stops, the machine waits for a person. The product keeps the safety copies and the old disks.
+
+| What stopped it | The machine | What you do |
+|---|---|---|
+| Azure has no capacity for the original size | It is on its original size, with each disk back from the first copy. It is stopped. | Start it when Azure has capacity, or select **Change to v5**. |
+| Azure refuses the original size | It is stopped on its new size. Its disks are as the move left them. | Read the error from Azure. If Azure restricts the size for your subscription, open an Azure support request to remove the restriction. Then use **Restore this machine** with the copy **Before the migration**. To move to v5 instead, select **Change to v5** before the restore. |
+| Azure does not swap a data disk back | It is stopped. Each other disk is back from the first copy. | Read the error. If the error says that the product could not write its record of these data disks, use **Restore this machine** with the copy **Before the migration**. Before the restore, examine each LUN that the error says has no disk, or that the product did not read. If the Azure portal shows no disk on that LUN, attach the disk that the error names for it. If the error does not say that the product could not write its record, use **Finish the rollback**. |
+| The preview feature VMTempDiskResizePreview is not registered | It is on its new size. | Register the feature again, then use **Restore this machine** with the copy **Before the migration**. |
+| A volume is not mounted after the rollback | It shows **Needs attention**. | Mount the volume inside the machine, then select **Try this machine again**. |
+| Another step of the rollback fails | It is not as it was. | Read both errors. Then use **Restore this machine** with the copy **Before the migration**. |
+
+[Why a machine stopped](../reference/stop-reasons.md) gives each reason in full.
 
 ## Rollback disks
 
@@ -58,9 +73,10 @@ The product makes each disk before it stops the machine. It can swap a data disk
 If Azure still refuses, the machine is never started with disks from two moments. The same applies when a restore swaps some data disks and Azure does not swap the others. It also applies when the product cannot show that a data disk is back. For example, a restore can stop at one data disk before it gets to the next. Or a data disk swap can fail, and then Azure does not tell the product which disk is on a LUN. The machine stays stopped. Every other disk is back from the copy. A rollback deletes no disk, and nor does a restore that gives the new disks new names. A restore that deletes the current disks has deleted the current disk of each LUN that is back. This applies to a rollback and to **Restore this machine**.
 
 - **The record names each disk.** The machine's record and the reason name each disk that is back. For each disk that is not back, they name the disk that is still on the LUN and the disk made from its copy. If the product did not read a LUN, they say so, and they name the disk made from its copy. They also give the words of Azure.
-- **A rollback** stops with the reason **Azure did not swap a data disk back**, and the machine needs attention. The row shows **Stopped: finish the rollback**.
+- **A rollback** stops with the reason **Azure did not swap a data disk back**, and the machine needs attention. If the product has its record of the disks, the row shows **Stopped: finish the rollback**.
 - **A restore** stops with an error that says the machine is stopped. The row shows **Stopped: finish the restore**. The Reports page and the report count the machine as a machine that needs attention, not as a restored machine.
 - **The machine's panel** shows **Finish the rollback** or **Finish the restore**. It does not show **Restore this machine** or **Try this machine again**, and the product refuses each of them.
+- **If the product cannot write the record**, a rollback removes any part of the record that it wrote. The error says that the product could not write its record of these data disks. The row shows **Needs attention**. The panel does not show **Finish the rollback**, but it shows **Restore this machine**. Restore this machine changes only the LUNs that have a disk in Azure. So first examine each LUN that the error says has no disk, or that the product did not read. If the Azure portal shows no disk on that LUN, attach the disk that the error names for it. Then use **Restore this machine** with the copy **Before the migration**.
 - **The disks made from the copies are kept.** The daily cleanup does not delete them, because the finish needs them. You pay for each of them until the finish puts it on the machine.
 
 To finish, open the machine's panel and select **Finish the rollback** or **Finish the restore**. The dialog names each disk that is left. Write a short note, then select the button. **Cancel** or Escape closes the dialog and changes nothing. You need the operator role.

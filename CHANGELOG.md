@@ -2,6 +2,21 @@
 
 This file lists the changes of each release of the product. The newest release is first.
 
+## 1.2.1 - 2026-12-11
+
+### Fixes
+
+- The manual says that a rollback starts automatically on a failure, and it lists each case where a rollback stops, with what to do.
+- The manual lists what a move keeps, for example the resource ID and each private IP address, and what can change.
+- The README says that the product is a community tool, that Microsoft recommends Redeploy from image, and that a rollback starts on a failure.
+- The manual says that v5 is a target that Microsoft fully supports, and that Microsoft fully supports a size series in the Extended stage.
+- The Choose each target step and the wave settings no longer promise that a rollback completes, and say it is automatic on a failure.
+- If Azure does not swap a data disk back and the product has no record of it, the stop says to use Restore this machine.
+
+### After you update
+
+- Run `azd up` on each installation, because an installation does not update without it.
+
 ## 1.2.0 - 2026-12-10
 
 ### Fixes

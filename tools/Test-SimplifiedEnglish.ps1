@@ -103,6 +103,10 @@ $script:TechnicalNames = @(
     # the workload type of a standalone machine carries word for word. A bare
     # VM stays 'machine' below.
     'Customer-managed application and infrastructure VMs',
+    # BLOG-MANUAL-1: Azure's names for the two public IP address SKUs, as
+    # Microsoft's public IP address page writes them. 'SKU' alone stays
+    # engine vocabulary; only these whole names are approved.
+    'Basic SKU public IP address', 'Standard SKU public IP address',
     'NVMe', 'SCSI', 'Generation 1', 'Generation 2', 'managed disk', 'managed disks',
     'accelerated networking', 'Storage Blob Data Reader', 'Storage Blob Data Contributor',
     'Storage Spaces', 'page file', 'temporary disk', 'resource group', 'subscription',

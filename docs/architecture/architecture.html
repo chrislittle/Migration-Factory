@@ -377,7 +377,7 @@
 <header class="masthead">
   <p class="eyebrow">Architecture · VmMigrationFactory (Migration Factory)</p>
   <h1>VM Migration Factory</h1>
-  <p class="lede">Migration Factory moves Azure virtual machines from older size series to current ones. It moves many machines at a time, in waves that a person plans and approves. It assesses each machine and chooses a target size by its shape. It moves the machine with Microsoft's in-place upgrade and checks it after the move. If anything fails, it puts the machine back as it was. This document says how the system works today.</p>
+  <p class="lede">Migration Factory moves Azure virtual machines from older size series to modern ones. It moves many machines at a time, in waves that a person plans and approves. It assesses each machine and chooses a target size by its shape. It moves the machine with Microsoft's in-place upgrade and checks it after the move. If anything fails, it puts the machine back as it was. This document says how the system works today.</p>
   <div class="meta">
     <span>Describes: the system as it is on main</span>
     <span>Scope: D, Dl, E, A v2, B v1 and F machines, v1 to v5, moved to D, Dl and E on v5, v6 and v7, or Bsv2</span>
@@ -402,7 +402,7 @@
 
 <section id="s1">
   <h2><span class="no">1</span> What the product is</h2>
-  <p class="kicker">VmMigrationFactory (on screen: Migration Factory) moves Azure virtual machines from old size series to current ones, many machines at a time. A customer installs it in their own subscription. They then scan an estate, plan the moves, approve them, and the product does each move and rolls it back if a step fails.</p>
+  <p class="kicker">VmMigrationFactory (on screen: Migration Factory) moves Azure virtual machines from old size series to modern ones, many machines at a time. A customer installs it in their own subscription. They then scan an estate, plan the moves, approve them, and the product does each move and rolls it back if a step fails.</p>
 
   <p>The product does not create new machines and does not copy data to new machines. Each move is Microsoft's in-place upgrade of the same machine: the product stops it, changes its size (and, when needed, its disk controller), and starts it again. The OS disk, the data disks, the network interfaces and the machine's identity stay. Section 5 describes one move.</p>
 
@@ -429,7 +429,7 @@
   <p>The data file <span class="mono">src/VmMigrationFactory/data/target-families.json</span> holds the approved targets, with the Microsoft pages they come from. The planner reads it; nothing in the code lists a target by hand.</p>
   <ul>
     <li><strong>From</strong> older sizes: the A v2, B v1, D, Dl, E and F families, v1 to v5, Intel and AMD, Generation 1 and Generation 2.</li>
-    <li><strong>To</strong> current sizes, chosen per machine by its shape (vCPUs and memory): D, Dl and E on v5, v6 and v7; Bsv2 for a B v1 machine.</li>
+    <li><strong>To</strong> modern sizes, chosen per machine by its shape (vCPUs and memory): D, Dl and E on v5, v6 and v7; Bsv2 for a B v1 machine.</li>
     <li>A move to v6 or v7 also changes the disk controller from SCSI to NVMe, and needs Generation 2.</li>
     <li>A move to v5 or to Bsv2 is a resize that stays on SCSI.</li>
     <li>A machine keeps its processor maker: Intel stays Intel and AMD stays AMD.</li>
@@ -1153,7 +1153,7 @@
 
 <p>The engine moves each machine with a <strong>state machine</strong>: a fixed list of steps. After each step, the engine writes the result to the machine's <strong>state document</strong> in the run store (section 3). This written result is the <strong>checkpoint</strong>. If the engine stops at any time, the next worker reads the checkpoint and continues from there.</p>
 
-<p>Every move is Microsoft's <strong>in-place upgrade</strong>: the machine is stopped, resized and started again. The product never deletes a machine and never builds one again. The machine keeps its resource id, its disks, its extensions and its system-assigned identity.</p>
+<p>Every move is Microsoft's <strong>in-place upgrade</strong>: the machine is stopped, resized and started again. The product never deletes a machine and never builds one again. The machine keeps its resource id, its disks, its extensions and its system-assigned managed identity.</p>
 
 <h3>5.1 How the engine drives one machine</h3>
 
@@ -1353,7 +1353,7 @@
   <li>The Instance Metadata Service answers inside the machine and reports the target size. A machine that could not reach it before the move is never failed for it.</li>
   <li>Every network interface is back, in the same order, with the same primary interface.</li>
   <li>The security settings (security type, secure boot, vTPM, encryption at host) match the capture.</li>
-  <li>The system-assigned identity has the same object ID, and the machine settings match the capture.</li>
+  <li>The system-assigned managed identity has the same object ID, and the machine settings match the capture.</li>
   <li>Every data disk is on its own LUN with its own cache setting.</li>
   <li>Accelerated networking matches the decision Preparing saved. Where the move expects an accelerated adapter, the adapter is bound. A first read with no adapter is read again every 30 seconds for up to 15 minutes.</li>
   <li>Every extension is present and healthy.</li>
@@ -1471,7 +1471,7 @@
 <p>Rules that every rollback follows:</p>
 <ul>
   <li><strong>Data disks swap in two updates.</strong> Azure knows a data disk by its LUN and refuses a swap in one update. So the product detaches the disks, then attaches the new disks on the same LUNs with the same caching. If the attach is refused, the old disks go back.</li>
-  <li><strong>A refused swap never starts the machine.</strong> The product tries the swap 3 times, 15 and 30 seconds apart. Still refused, the machine stays stopped and the record names each LUN that waits (<code class="inline">swapPending</code>). The stop is <code class="inline">dataDiskSwapRefused</code>, and the machine panel offers <em>Finish the rollback</em>.</li>
+  <li><strong>A refused swap never starts the machine.</strong> The product tries the swap 3 times, 15 and 30 seconds apart. Still refused, the machine stays stopped and the record names each LUN that waits (<code class="inline">swapPending</code>). The stop is <code class="inline">dataDiskSwapRefused</code>, and the machine panel offers <em>Finish the rollback</em>. If that record cannot be written or read back, the product removes any part of it, the panel offers no finish, and the stop says that the product could not write its record of these data disks and tells the operator to attach a disk to each LUN that has no disk in Azure, then to use <em>Restore this machine</em> with the copy Before the migration.</li>
   <li><strong>A disk the rollback cannot restore exactly is named.</strong> A shared disk is never swapped, because other machines use it. Each disk left by design is on the record with the reason.</li>
   <li><strong>No capacity for the first size.</strong> An allocation failure of the start is tried 4 times, 120 seconds apart. Still no capacity, the stop is <code class="inline">rollbackNoCapacity</code>: every disk is back and the machine is stopped on its first size.</li>
   <li><strong>Azure refuses the first size.</strong> The rollback stops before any disk swap. The stop is <code class="inline">rollbackSizeRefused</code>: the machine is stopped on its new size, and the stop lists what already went back.</li>

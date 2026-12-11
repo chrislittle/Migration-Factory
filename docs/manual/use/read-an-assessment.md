@@ -43,6 +43,8 @@ Select the name of an assessment in the list. The report opens in a panel on the
 
 ## What the report shows
 
+An assessment says which targets a machine can take. It does not say that the machine can move today. Quota, capacity and the checks at Checking decide that, when the wave runs.
+
 **The counts.** One count for each group: **Can migrate**, **Some targets only**, **Cannot yet**, **Current** and **Not eligible**. A group with no machines is not shown.
 
 **Current.** The machines whose size Microsoft puts in the Current lifecycle stage, as a grey card. Each machine has one line, for example **Standard_D2ds_v6 is in the Current lifecycle stage.** These machines are not in any other card, and they do not count under **Cannot yet**.

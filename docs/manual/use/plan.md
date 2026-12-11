@@ -70,7 +70,7 @@ Some Linux releases are not on Microsoft's MANA list, such as Ubuntu 18.04. When
 
 What each series does:
 
-- **v5** keeps the SCSI disk controller. Nothing inside the machine changes for NVMe, so it changes the least. A machine whose size has a temporary disk gets a v5 size with one, when the region has it. The Intel D-family and E-family v5 sizes require accelerated networking. When a machine has it off, the wave's settings name the machine, and accepting them turns it on. An Intel v5 host gives the Microsoft Azure Network Adapter (MANA) or Mellanox. An AMD v5 size never gives MANA.
+- **v5** is a target in its own right, and Microsoft fully supports it. v5 keeps the SCSI disk controller, and nothing inside the machine changes for NVMe. A machine whose size has a temporary disk gets a v5 size with one, when the region has it. The Intel D-family and E-family v5 sizes require accelerated networking. When a machine has it off, the wave's settings name the machine, and accepting them turns it on. An Intel v5 host gives the Microsoft Azure Network Adapter (MANA) or Mellanox. An AMD v5 size never gives MANA.
 - **v6** moves the machine to the NVMe disk controller, in every region that has any of this hardware. Every v3 size has a temporary disk. So a v3 machine gets the v6 or v7 size with a temporary disk that Microsoft names, such as D4s_v3 to D4ds_v6. Every Dav4, Dasv4, Eav4 and Easv4 size has a temporary disk too. So a machine on one of these AMD sizes gets the AMD size with a temporary disk, such as D4as_v4 to D4ads_v6. Its other choice is the AMD size without one. Each machine gets the size with a temporary disk only when the region has it. Every Intel D and E size on v6 and v7 has an s after its number. So a machine on a Dv4, Dv5, Ev4 or Ev5 size gets the size with an s, such as E8_v5 to E8s_v6. A machine on a Ddv4, Ddv5, Edv4 or Edv5 size keeps its temporary disk, such as D4d_v5 to D4ds_v6. Every v6 size requires accelerated networking. When a machine has it off, the wave's settings name the machine, and accepting them turns it on.
 - **v7** is the newest, in fewer regions. Microsoft supports accelerated networking on v7 and does not require it. The product turns it on for every v7 size, because v7 gives the MANA adapter.
 - **Bsv2** is for a machine on a B v1 size only. Bsv2 is a burstable size with CPU credits, as B v1 is. It keeps the SCSI disk controller and takes Generation 1, as v5 does. So the step offers it on v5, and the **Series and kind of change** list shows **Bsv2** in place of v5. Microsoft supports accelerated networking on Bsv2 and does not require it. The product turns it on, because a Bsv2 host can give the MANA adapter. Bsv2 has no temporary disk. So a Windows machine on a B v1 size, which has a SCSI temporary disk, moves to Bsv2 by the in-place upgrade (Preview). Bsv2 is Intel, as B v1 is. The product does not offer Basv2, which is AMD.
@@ -91,6 +91,15 @@ The machines are in two areas, by how the target is chosen. The title of each ar
 | **Choose a family and size** | Generation 1 machines, and machines on older sizes that have no v5 size of the same name: B v1, A v1, Av2, Amv2, D v1, DS v1, Dv2, DSv2, F, Fs and Fsv2. A Generation 2 machine on one of these sizes is here too. The **?** next to the title of the area lists them. |
 
 Each row shows the machine's **Region** and its **Generation**: Generation 1, Generation 2, or Unknown when Azure does not report it. Change any machine with its **Series and kind of change** list, which shows only the options that machine can take. v6 and v7 need Generation 2.
+
+Every target size passes these checks. If a size does not pass, the step does not offer it, and **Details** say why:
+
+- The size has at least the vCPUs and the memory of the machine. A constrained vCPU size has fewer active vCPUs on purpose, and it keeps the memory.
+- The size holds the network interfaces and the data disks of the machine.
+- The size takes the generation of the machine. v6 and v7 take Generation 2 only.
+- The region offers the size.
+
+If Azure does not report a limit of a size, the product does not refuse the size for that limit. Checking reads the number of network interfaces and data disks of the target size again, before it changes the machine.
 
 Some machines have no target. **Details** say why:
 
@@ -120,7 +129,7 @@ In **Choose a family and size**, a size with an s after its number takes Premium
 
 **Details** on a row shows what changes on the target you picked, before and after. It covers the size, the kind of change, the disk controller, the temporary disk, accelerated networking, the lifecycle stage and rollback.
 
-The **Kind of change** row names the way the machine moves, with the words of the list. An example is **In-place upgrade (Recommended)**, or **In-place upgrade (Preview)**. The **Rollback** row says **Yes. Back to the original size, same machine.** for an in-place upgrade. For an in-place upgrade (Preview) it says **Yes. Back to the original size, same machine, while the preview feature stays registered.** See [How a machine moves](../understand/how-a-machine-moves.md).
+The **Kind of change** row names the way the machine moves, with the words of the list. An example is **In-place upgrade (Recommended)**, or **In-place upgrade (Preview)**. The **Rollback** row says **Automatic, on a failure. Back to the original size, same machine.** for an in-place upgrade. For an in-place upgrade (Preview) it says **Automatic, on a failure. Back to the original size, same machine, while the preview feature stays registered.** See [How a machine moves](../understand/how-a-machine-moves.md).
 
 The **Accelerated networking** row says **On** after the move when the move turns it on for the primary network interface. A Bsv2 size does not require it, and the move turns it on there too. When the size requires it, the row says **On (required)**. The row says **Unknown** when the product cannot tell, for example when the scan did not read the network interfaces. A move never turns accelerated networking off. When the step cannot read the Linux release, the **Accelerated networking** row says **Start the machine, then assess again.**
 
@@ -136,7 +145,7 @@ To choose the series of the machines again after planning, choose again here and
 
 ### In-place upgrade or in-place upgrade (Preview)
 
-Every machine moves by an in-place upgrade. The product changes the existing machine where it stands. The machine keeps its machine definition, its system-assigned identity, its extensions and the links from other services. The product does not rebuild a machine. An **In-place upgrade (Preview)** is an in-place upgrade that needs the preview feature VMTempDiskResizePreview on the subscription. It is the move of a Windows machine whose target has another kind of temporary disk. A Linux machine never needs the feature.
+Every machine moves by an in-place upgrade. The product changes the existing machine where it stands. The machine keeps its resource ID, its system-assigned managed identity and its extensions. The product does not rebuild a machine. An **In-place upgrade (Preview)** is an in-place upgrade that needs the preview feature VMTempDiskResizePreview on the subscription. It is the move of a Windows machine whose target has another kind of temporary disk. A Linux machine never needs the feature.
 
 The **Series and kind of change** list of each machine names the series and the kind of change of each option. The words in brackets tell you more, without colour:
 
@@ -153,16 +162,16 @@ Above the tables, a line counts the machines of each kind of change, for example
 | | In-place upgrade | In-place upgrade (Preview) |
 |---|---|---|
 | What happens | The existing machine is changed where it stands. | The existing machine is changed where it stands, from a SCSI temporary disk to another kind of temporary disk. |
-| What carries over | The machine, its extensions and the links from other services. | The machine, its extensions and the links from other services. |
+| What carries over | The machine, its resource ID and its extensions. | The machine, its resource ID and its extensions. |
 | When | The kind of temporary disk stays the same, the machine runs Linux, or it moves between no temporary disk and an NVMe one. | A Windows machine changes the kind of temporary disk. The preview feature VMTempDiskResizePreview must be registered on the subscription. |
-| Rollback | Yes. Back to the original size, same machine. | Yes. Back to the original size, same machine, while the preview feature stays registered. |
+| Rollback | Automatic, on a failure. Back to the original size, same machine. | Automatic, on a failure. Back to the original size, same machine, while the preview feature stays registered. |
 
 The save keeps the kind of change of each machine. The target options can change after a save. When the kind of change of a target is then not the saved one, the product does not plan the migration. It names the machines, and you choose their targets again. In the wave editor and on the step **Run it**, each wave names its machines that take the in-place upgrade (Preview).
 
 A Windows machine whose move changes the kind of temporary disk has no target in two cases. The first case is a machine whose generation the scan did not read. Its option says that, and **Scan the machine again**. The second case is a change that the product does not make, such as an NVMe temporary disk to a SCSI one. The option says so. A machine with no temporary disk can move to a size with an NVMe temporary disk, or back. That move needs no preview feature, because Azure moves it as a normal in-place upgrade.
 ### The in-place upgrade (Preview)
 
-Azure resizes a Windows machine in place from a SCSI temporary disk to another kind of temporary disk only with a preview feature. The feature is VMTempDiskResizePreview, registered on the subscription. Without it, Azure refuses that resize. With the feature, the machine keeps its machine definition, its system-assigned identity, its extensions and the links from other services. The product uses it for a Windows Generation 2 machine with a SCSI temporary disk, to v5, v6, v7 and Bsv2. It uses it for a Windows Generation 1 machine with a SCSI temporary disk, to a size with no temporary disk on v5 or Bsv2. Microsoft publishes no terms, limits or date of general availability for this preview.
+Azure resizes a Windows machine in place from a SCSI temporary disk to another kind of temporary disk only with a preview feature. The feature is VMTempDiskResizePreview, registered on the subscription. Without it, Azure refuses that resize. With the feature, the machine keeps its resource ID, its system-assigned managed identity and its extensions. The product uses it for a Windows Generation 2 machine with a SCSI temporary disk, to v5, v6, v7 and Bsv2. It uses it for a Windows Generation 1 machine with a SCSI temporary disk, to a size with no temporary disk on v5 or Bsv2. Microsoft publishes no terms, limits or date of general availability for this preview.
 
 The product reads the feature on each subscription. It never registers the feature. A notice above the tables shows each subscription where the target of a machine is the in-place upgrade (Preview). It shows **Preview**, a sentence about the feature, a **?** and **Check again**. The notice shows one time for each subscription, not on each row. When the subscription does not have the feature, or the product cannot read it, the notice is amber and tells you what to do. The **Series and kind of change** list says **(Preview, feature needed)**.
 

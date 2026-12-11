@@ -16,7 +16,7 @@
       "use": "'rollback disk' for a disk made from the first safety copy; 'rollback', or 'a rollback or a restore', for the act",
       "source": "RENAME-WAY-BACK-1 (2026-11-12): the disks are rollback disks; the way back is not their name.",
       "examples": [ "The product could not make the disks for the way back.", "Safety copies and the way back", "Every machine has a way back." ],
-      "allowed": [ "The product could not make the rollback disks.", "Safety copies and rollback", "The product can roll back every machine." ]
+      "allowed": [ "The product could not make the rollback disks.", "Safety copies and rollback" ]
     },
     {
       "pattern": "\\bgeneral[ -]capacity\\b",

@@ -17,7 +17,7 @@ Six checks in full, and two in part.
 | Hard-coded disk paths are rewritten | On Linux, guest preparation rewrites `/etc/fstab` to use disk identifiers that survive the change of controller. LVM can use a devices file. That file names each disk by its device ID. If LVM uses that file, the product installs a task. The task runs at the first start after the move. It writes the new device ID of each physical volume in the devices file. The product also installs this task for a move to v5 or Bsv2. |
 | The temporary disk is handled | The assessment reads the disk architecture of both sizes. On Windows, guest preparation moves the page file off the temporary disk before the machine moves. |
 | A copy exists to roll back to | The product takes its own copies before it touches the machine. See [Safety copies and rollback](../understand/safety-copies.md). |
-| Rollback is planned and approved | Rollback is automatic. Any failure after the product touches a machine rolls the machine back to its original size from the first safety copy. |
+| Rollback is planned and approved | Rollback is automatic. On a failure after the product changed the machine, the product rolls the machine back to its original size from the first safety copy. A rollback can stop before it completes: see [When a rollback stops](../understand/safety-copies.md#when-a-rollback-stops). |
 
 ## What stays yours
 
@@ -43,6 +43,7 @@ The table holds the checks from Microsoft's guide. More things stay yours too. T
 
 ### After the move
 
+- Your application, its dependencies and its service levels. The product checks the machine: for example its disks, volumes, network interfaces, system-assigned managed identity and size. It does not check the workload that runs on it.
 - Infrastructure code that defines a machine: Terraform, Bicep, Pulumi, ARM templates or Ansible. Update each definition, or the next apply can undo the migration. See [Finish a migration](../use/finish.md).
 
 ### What Azure decides

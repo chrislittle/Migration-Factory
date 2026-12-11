@@ -79,7 +79,7 @@ Describe 'FILE-RACE-LOAD-1: the wait for a held file' {
         $code | Should -Not -Match 'UtcNow\s+-ge\s+\$deadline' -Because 'a clock-only bound gives a thread that missed the wait ONE try'
         $code | Should -Not -Match 'UtcNow\s+-gt\s+\$deadline'
         $code | Should -Not -Match '\$attempt\s+-le\s+5' -Because 'the log append used to give up after 5 tries with no wait under test'
-        ([regex]::Matches($code, 'Test-VmfFileRetryLeft\s+-')).Count | Should -Be 7 -Because 'read, replace, delete, aside move, put-back (ASIDE-PUTBACK-ONE-TRY-1), log append and lock take'
+        ([regex]::Matches($code, 'Test-VmfFileRetryLeft\s+-')).Count | Should -Be 8 -Because 'read, replace, delete, aside move, put-back (ASIDE-PUTBACK-ONE-TRY-1), log append, and the lock take for a held lock and for a delete-pending one (FILE-LOCK-DENIED-FLAKE-1)'
         ([regex]::Matches($code, 'Wait-VmfFileRetry\b(?!\s*\{)')).Count | Should -BeGreaterOrEqual 6
     }
 }
@@ -202,6 +202,81 @@ Describe 'FILE-RACE-LOAD-1: a thread that missed the whole wait still tries agai
         $lock.Outcome | Should -Be 'busy'
         $global:FrlTries | Should -Be 4
         [System.IO.File]::ReadAllText("$doc.lock") | Should -Be 'other'
+    }
+}
+
+# FILE-LOCK-DENIED-FLAKE-1: on Windows, a lock file that its writer has just
+# removed (Exit-VmfDocumentFileLock) while another handle still has it open is
+# "delete pending": the name stays until the last handle closes, and a
+# CreateNew of it throws UnauthorizedAccessException ("Access to the path ...
+# is denied"), not IOException. The lock take did not catch that, so one writer
+# of the reservation race test in Odcr.Tests.ps1 failed in CI on 2026-12-10.
+# These tests make that state for real: hold the lock with delete sharing,
+# delete it, and let go after a set number of tries. Linux removes the name at
+# once, so the state cannot be made there.
+Describe 'FILE-LOCK-DENIED-FLAKE-1: a lock file that is delete pending' -Skip:(-not $IsWindows) {
+    BeforeEach {
+        $script:rp = FrlRun
+        $global:FrlHandle = $null
+        $global:FrlRelease = $null
+        $global:FrlTries = 0
+        $global:FrlReleaseAt = 3
+        InModuleScope VmMigrationFactory { $script:VmfFileWaitMilliseconds = 0; $script:VmfFileMinAttempts = 5 }
+        Mock -ModuleName VmMigrationFactory Wait-VmfFileRetry {
+            $global:FrlTries++
+            if ($global:FrlReleaseAt -gt 0 -and $global:FrlTries -ge $global:FrlReleaseAt -and $global:FrlRelease) { & $global:FrlRelease; $global:FrlRelease = $null }
+        }
+        # A lock file another writer has just removed, still open in a handle.
+        # File.Delete on a current Windows 11 removes the name at once (POSIX
+        # delete), so the state is made with a delete-on-close handle that is
+        # closed while a second handle stays open: the name stays, delete
+        # pending, until FrlRelease closes the second handle (measured
+        # 2026-12-10 on NTFS: Exists True, CreateNew UnauthorizedAccessException).
+        function script:FrlPendingDelete([string]$Lock) {
+            [System.IO.File]::WriteAllText($Lock, 'other')
+            $owner = [System.IO.FileStream]::new($Lock, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]'ReadWrite, Delete', 4096, [System.IO.FileOptions]::DeleteOnClose)
+            try { FrlHold $Lock 'ReadWrite, Delete' }
+            finally { $owner.Dispose() }
+        }
+    }
+    AfterEach {
+        if ($global:FrlHandle) { $global:FrlHandle.Dispose(); $global:FrlHandle = $null }
+        InModuleScope VmMigrationFactory -Parameters @{ w = $script:wasWait; t = $script:wasTries } { param($w, $t) $script:VmfFileWaitMilliseconds = $w; $script:VmfFileMinAttempts = $t }
+    }
+
+    It 'the state is real: a create of the name is refused with access denied, not as a file in use' {
+        $doc = Join-Path $script:rp 'leases' 'p0.lease'
+        FrlPendingDelete "$doc.lock"
+        $err = $null
+        try { [System.IO.File]::Open("$doc.lock", [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None).Dispose() }
+        catch { $err = $_.Exception }
+        while ($err -is [System.Management.Automation.MethodInvocationException] -and $err.InnerException) { $err = $err.InnerException }
+        $err | Should -BeOfType ([System.UnauthorizedAccessException])
+    }
+
+    It 'the lock take waits for the last handle to close and then takes the lock' {
+        $doc = Join-Path $script:rp 'leases' 'p1.lease'
+        [System.IO.File]::WriteAllText($doc, '{}')
+        FrlPendingDelete "$doc.lock"
+        $lock = InModuleScope VmMigrationFactory -Parameters @{ d = $doc } { param($d) Enter-VmfDocumentFileLock -Path $d -WaitMilliseconds 0 }
+        try {
+            $lock.Outcome | Should -Be 'held'
+            $global:FrlTries | Should -Be 3
+            [System.IO.File]::ReadAllText("$doc.lock") | Should -Be $lock.Token
+        }
+        finally { InModuleScope VmMigrationFactory -Parameters @{ l = $lock } { param($l) Exit-VmfDocumentFileLock -Lock $l } }
+    }
+
+    It 'a refusal that lasts for every try is the error itself, not a lock that is taken or a busy answer' {
+        $global:FrlReleaseAt = 0
+        $doc = Join-Path $script:rp 'leases' 'p2.lease'
+        FrlPendingDelete "$doc.lock"
+        $err = $null
+        try { $null = InModuleScope VmMigrationFactory -Parameters @{ d = $doc } { param($d) Enter-VmfDocumentFileLock -Path $d -WaitMilliseconds 0 } }
+        catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty -Because 'a real denial (a permission) must not be hidden as "another writer holds it"'
+        $err.Exception.Message | Should -Match 'denied'
+        $global:FrlTries | Should -Be 4 -Because 'five tries have four pauses between them'
     }
 }
 

@@ -1,9 +1,17 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/banner-dark.svg">
-  <img alt="Migration Factory. It moves Azure virtual machines to current sizes, one wave at a time, in your own subscription." src="docs/images/readme/banner-light.svg" width="880">
+  <img alt="Migration Factory. It moves Azure virtual machines to modern sizes, one wave at a time, in your own subscription." src="docs/images/readme/banner-light.svg" width="880">
 </picture>
 </p>
+
+**A community tool.** Migration Factory is not an official Microsoft product. Microsoft does not
+support, sponsor or endorse it. See the [disclaimer](docs/manual/understand/disclaimer.md).
+
+**Redeploy first.** For a machine that you can rebuild, Microsoft recommends Redeploy from image: a
+new machine from a current image. This product does the other method that Microsoft names, the
+in-place upgrade. Use it for a machine that you cannot practically rebuild. See
+[Microsoft: modernize to v6 and v7](https://learn.microsoft.com/azure/virtual-machines/sizes/lifecycle/sizes-v6-v7-modernization-modernize).
 
 Microsoft retires older Azure virtual machine sizes on dates that it announces, and the v6 and
 v7 sizes run on its newest hardware. Each machine that moves to a newer size must be assessed,
@@ -15,7 +23,7 @@ Migration Factory does this work as a production line, inside your own Azure sub
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/phases-dark.svg">
-  <img alt="Assess: it reads your estate and says which machines can move. Plan: you choose a target for each machine, and it makes waves and checks the quota. A person approves. Migrate: it takes safety copies of the disks, then prepares, moves and starts each machine. Validate: it checks each machine on its new size, and rolls back a machine that does not pass. Nothing changes a machine until a person approves it. The product can roll back every machine." src="docs/images/readme/phases-light.svg" width="880">
+  <img alt="Assess: it reads your estate and says which machines can move. Plan: you choose a target for each machine, and it makes waves and checks the quota. A person approves. Migrate: it takes safety copies of the disks, then prepares, moves and starts each machine. Validate: it checks each machine on its new size, and rolls back a machine that does not pass. Nothing changes a machine until a person approves it. On a failure, the product rolls the machine back from the first safety copy." src="docs/images/readme/phases-light.svg" width="880">
 </picture>
 
 ## Support matrix (summary)
@@ -208,7 +216,7 @@ pull requests from outside contributors yet.
 ---
 ## Version
 
-Version **1.2.0**. See [Releases](https://github.com/chrislittle/Migration-Factory/releases)
+Version **1.2.1**. See [Releases](https://github.com/chrislittle/Migration-Factory/releases)
 for what each one changed.
 
 ---

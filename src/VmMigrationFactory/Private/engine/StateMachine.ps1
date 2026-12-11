@@ -596,7 +596,13 @@ function Complete-VmfRollback {
     # Re-check: whatever part of the record a first write left (a later batch
     # whose write failed), it does not hold every disk - so it is removed and
     # Finish the rollback is not offered: it would start the machine with the
-    # rest on their old disks.
+    # rest on their old disks. SWAP-UNRECORDED-FINISH-WORDS-1: the way out is
+    # Restore this machine from the first copy, as for rollbackFailed; the
+    # reason's "what to do" keys on the words "could not write its record of
+    # these data disks", which every reader of the stop sees. A LUN can have
+    # no disk here, and Restore this machine reads the disks on the machine,
+    # so it would leave that LUN empty (RESTORE-EMPTY-LUN-UNSEEN-1): the words
+    # ask for that disk to be attached first.
     if ($failure -and $failure.Exception.Data['vmfSwapLeftUnrecorded']) {
         if ($leftIsOurs) {
             try { Set-VmfSwapPending -RunPath $Context.RunPath -VmId $Context.VmId -Record $null }
@@ -604,8 +610,10 @@ function Complete-VmfRollback {
         }
         return Add-VmfStateTransition @end -NewState 'FAILED_NEEDS_ATTENTION' -ReasonCode 'dataDiskSwapRefused' -MachineState 'changed' `
             -Detail ("The $stepWord step failed, and the rollback did not finish. Azure did not swap these data disks back: $($failure.Exception.Data['vmfSwapLeftWords']). " +
-                "The record of them could not be written ($($failure.Exception.Message)), so the machine is left stopped and $(Get-VmfFinishActionName -Kind 'rollback') cannot see them. " +
-                "Attach each disk made from its copy to its LUN, then start the machine. Original error: $why")
+                "The product could not write its record of these data disks ($($failure.Exception.Message)), so the machine is left stopped and $(Get-VmfFinishActionName -Kind 'rollback') cannot see them. " +
+                "Before Restore this machine, examine each LUN that this error says has no disk, or that the product did not read. " +
+                "If the Azure portal shows no disk on that LUN, attach the disk that this error names for it. " +
+                "Then use Restore this machine, and choose the safety copy Before the migration. Original error: $why")
     }
     if (-not $failure -or $leftIsOurs) {
         # MANA-LINUX-KERNEL-1: the put-back after a failed kernel update is

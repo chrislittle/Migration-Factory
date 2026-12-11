@@ -16,7 +16,7 @@ The new disks do not have the data written after the snapshot. If you keep the c
 1. Open the migration and select the machine's row.
 2. Select **Restore this machine**. The dialog **Restore** *machine* **from a safety copy** opens.
 3. Under **Which safety copy?**, choose the copy. Each copy shows the size and disk controller that the record of the machine gives for it. When the record does not give a size, the copy shows none:
-   - **Before the migration.** The first copy. The machine returns to the size and disk controller it had before the migration. Accelerated networking also returns to how it was. Select **?** beside the copy to read this in the dialog. The restore changes the machine in place. It does not delete the machine in Azure, so the machine keeps its extensions and its system-assigned identity.
+   - **Before the migration.** The first copy. The machine returns to the size and disk controller it had before the migration. Accelerated networking also returns to how it was. Select **?** beside the copy to read this in the dialog. The restore changes the machine in place. It does not delete the machine in Azure, so the machine keeps its extensions and its system-assigned managed identity.
 
    A machine with the Site Recovery extension: the dialog says that a restore that swaps disks stops the replication. After the restore, disable replication and enable it again.
    - **Just before the resize.** The second copy, taken after the operating system was prepared. The machine keeps its current size and disk controller.

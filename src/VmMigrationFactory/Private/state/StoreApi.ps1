@@ -1506,6 +1506,16 @@ function Enter-VmfDocumentFileLock {
             return [pscustomobject]@{ Outcome = 'held'; Path = $lock; Token = $token }
         }
         catch [System.IO.DirectoryNotFoundException] { return [pscustomobject]@{ Outcome = 'gone'; Path = $lock; Token = $null } }
+        catch [System.UnauthorizedAccessException] {
+            # FILE-LOCK-DENIED-FLAKE-1: the lock another writer has just
+            # removed while a handle still has it open is "delete pending" on
+            # Windows, and CreateNew of it is refused as access denied, not as
+            # an IOException. Try again like a held lock, with no stale
+            # takeover (it is going away). A refusal that lasts for every try
+            # is a real denial: throw it, never answer 'busy' for it.
+            if (-not (Test-VmfFileRetryLeft -Deadline $deadline -Attempt $attempt)) { throw }
+            Wait-VmfFileRetry -Milliseconds 50
+        }
         catch [System.IO.IOException] {
             # Asked first, on every pass: a stale lock that cannot be taken
             # over (the mutation run found this spinning for ever) must still

@@ -214,16 +214,19 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         # STORE-TIMEOUT-TEST-MARGIN-1: the headers get 1.5 s, not 0.3 s - on a
         # busy CI runner the local server once took longer than 0.3 s to answer.
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1500; $script:VmfStoreServiceRequestMs = 3000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 15000 }
-        # Seven bytes, one each 600 ms after the first: 3.6 s of body, past both limits.
-        $script:svc.TrickleMs = 600
+        # STORE-TIMEOUT-TEST-MARGIN-4: 3 s, not 1.5 s - on 2026-12-11 a loaded
+        # CI group took longer than 1.5 s, and a second attempt was sent. The
+        # body is longer to match, so it still runs past both limits.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 3000; $script:VmfStoreServiceRequestMs = 5000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 15000 }
+        # Seven bytes, one each 1000 ms after the first: 6 s of body, past both limits.
+        $script:svc.TrickleMs = 1000
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $r = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc2.json') } { Invoke-VmfStorageRequest -Method GET -Uri $u }
         $clock.Stop()
         $r.StatusCode | Should -Be 200
         ($r.Content | ConvertFrom-Json).n | Should -Be 2
-        $script:svc.Requests | Should -Be 1 -Because 'the limit of 1.5 s covers only the wait for the headers, never the body'
-        $clock.ElapsedMilliseconds | Should -BeGreaterOrEqual 3500
+        $script:svc.Requests | Should -Be 1 -Because 'the limit of 3 s covers only the wait for the headers, never the body'
+        $clock.ElapsedMilliseconds | Should -BeGreaterOrEqual 5900
     }
 
     It 'a body that stops coming ends at the body limit, and the request is sent again as before' {
@@ -277,8 +280,11 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
     }
     It 'reads sent together finish a slow body past the attempt limit' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1500; $script:VmfStoreServiceRequestMs = 3000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 15000 }
-        $script:svc.TrickleMs = 600
+        # STORE-TIMEOUT-TEST-MARGIN-4: the headers get 3 s, not 1.5 s, as in the
+        # test of one read above - three reads at once wait at least as long on
+        # a loaded CI group. The body (6 s) still runs past the attempt limit.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 3000; $script:VmfStoreServiceRequestMs = 5000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 15000 }
+        $script:svc.TrickleMs = 1000
         $out = InModuleScope VmMigrationFactory -Parameters @{ u = @(1..3 | ForEach-Object { & $script:Uri "doc$_.json" }) } { Invoke-VmfStorageGetMany -Uri $u }
         @($out | ForEach-Object { ($_.Content | ConvertFrom-Json).n }) | Should -Be @(1, 2, 3)
         $script:svc.Requests | Should -Be 3

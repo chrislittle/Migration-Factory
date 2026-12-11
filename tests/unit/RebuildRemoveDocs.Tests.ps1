@@ -17,6 +17,10 @@
 # Linux start-up image, which the product rebuilds in the guest (dracut,
 # update-initramfs) - a different thing with the same verb.
 #
+# BLOG-MANUAL-1: and Microsoft's own words for the machine a CUSTOMER can
+# rebuild from an image (its Redeploy from image method), which the manual
+# names to say that the product does the other method, the in-place upgrade.
+#
 # OLD-VERSION-READERS-REMOVE-1: reference/stop-reasons.md is read with every
 # other page. Its two stops for a rebuild an earlier version planned or
 # started are gone with the code that wrote them.
@@ -44,7 +48,7 @@ BeforeAll {
             }
         }
     }
-    $script:allowed = '(?i)earlier version|does not rebuild|not rebuild a machine|no (new )?(move|restore|plan) (is a rebuild|rebuilds)|no rebuild|start-up image'
+    $script:allowed = '(?i)earlier version|does not rebuild|not rebuild a machine|no (new )?(move|restore|plan) (is a rebuild|rebuilds)|no rebuild|start-up image|^For a machine that you can rebuild, Microsoft recommends that method\.$|^The product does the in-place upgrade, for a machine that you cannot practically rebuild\.$'
 
     $script:pages = @(Get-ChildItem -Path $script:manual -Recurse -Filter '*.md' |
         Where-Object { $_.FullName -notmatch '[\\/]vendor[\\/]' })

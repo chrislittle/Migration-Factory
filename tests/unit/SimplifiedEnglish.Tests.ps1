@@ -636,3 +636,32 @@ Describe 'STE-1: one vocabulary, not eight copies' {
         $ci | Should -Match 'Test-SimplifiedEnglish' -Because 'wording drifts back the moment nothing checks it'
     }
 }
+
+Describe 'BLOG-MANUAL-1: the public IP address SKU names are Azure names, and SKU alone is not' {
+    BeforeAll {
+        $script:skuProbe = {
+            param([string[]]$Sentences)
+            $fake = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-sku-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+            $dash = Join-Path $fake 'src' 'dashboard'
+            New-Item -ItemType Directory -Path $dash -Force | Out-Null
+            $lines = for ($i = 0; $i -lt $Sentences.Count; $i++) { "  s${i}: '$($Sentences[$i])'," }
+            $probe = @('<script>', '// UX-STRINGS-BEGIN', 'const UX = {') + $lines + @('};', '// UX-STRINGS-END', '</script>')
+            [System.IO.File]::WriteAllText((Join-Path $dash 'probe.html'), ($probe -join "`n"))
+            try { @((& $script:tool -Path $fake -Source 'probe' 6>$null).Findings) }
+            finally { Remove-Item $fake -Recurse -Force }
+        }
+    }
+
+    It 'accepts each of the two names: <Sentence>' -TestCases @(
+        @{ Sentence = 'Every Standard SKU public IP address is static.' }
+        @{ Sentence = 'A Basic SKU public IP address can change when the machine stops.' }
+    ) {
+        $r = & $script:skuProbe @($Sentence)
+        @($r | Where-Object { $_.Rule -eq 'jargon' }) | Should -BeNullOrEmpty
+    }
+
+    It 'still refuses SKU on its own' {
+        $r = & $script:skuProbe @('The SKU of the machine changes during the move.')
+        @($r | Where-Object { $_.Rule -eq 'jargon' -and $_.Detail -match "'SKU'" }).Count | Should -Be 1
+    }
+}

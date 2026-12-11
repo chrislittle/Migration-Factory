@@ -82,7 +82,7 @@ This version keeps no request log of the run store. The activity log and the rec
 
 The product does not read your directory to find what a machine identity is used for. It does not ask for the permission `AuditLog.Read.All`. It cannot read Azure role assignments or Key Vault access policies.
 
-No move rebuilds a machine, so no move deletes its system-assigned identity. No restore rebuilds a machine either: a restore changes the machine in place, so it keeps its identity. The product does not find, or give again, the access of a managed identity. No identity of the product can read or write role assignments.
+No move rebuilds a machine, so no move deletes its system-assigned managed identity. No restore rebuilds a machine either: a restore changes the machine in place, so it keeps its identity. The product does not find, or give again, the access of a managed identity. No identity of the product can read or write role assignments.
 
 ## What is recorded
 

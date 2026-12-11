@@ -38,10 +38,10 @@ The dashboard and the product's records use each of these words for one thing.
 | Accelerated networking | A setting on a network interface. It gives the machine a direct path to the network hardware of the host. Microsoft requires it on every v6 size and on the Intel D-family and E-family v5 sizes. |
 | MANA | The Microsoft Azure Network Adapter. It carries accelerated networking on the v6 and v7 sizes and on some Intel v5 and Bsv2 hosts. An AMD v5 size never gives it. |
 | Mellanox | The adapter that carries accelerated networking on the older sizes and on some Intel v5 hosts. The product accepts it after a move as it accepts MANA. |
-| Lifecycle stage | Microsoft's name for where a size series is in its life: Current, Extended, End of Life or Retired. Microsoft puts v6 and v7 in Current, v4 and v5 in Extended, and v1 to v3 in End of Life. Microsoft does not name the stage of Bsv2, the burstable series, and the product treats it as Current. A series in End of Life has a retirement date. |
+| Lifecycle stage | Microsoft's name for where a size series is in its life: Current, Extended, End of Life or Retired. Microsoft puts v6 and v7 in Current, v4 and v5 in Extended, and v1 to v3 in End of Life. Microsoft does not name the stage of Bsv2, the burstable series, and the product treats it as Current. A series in End of Life has a retirement date. Microsoft fully supports a series in Current or Extended, and calls both of them modern sizes. |
 | Generation 1 | The older kind of Azure machine. It can move to v5 when a v5 size fits it. v6 and v7 take Generation 2 machines only. |
 | Generation 2 | The kind of machine the v6 and v7 sizes require. A Generation 1 machine cannot move to v6 or v7. The v5 sizes take Generation 1 and Generation 2 machines. |
-| System-assigned identity | An identity Azure gives a machine, so the machine can reach a key vault or a storage account without a password. A move keeps it, because every move is in place. |
+| System-assigned managed identity | An identity Azure gives a machine, so the machine can reach a key vault or a storage account without a password. A move keeps it, because every move is in place. |
 | Run store | The storage account that holds every record the product writes. |
 | Dashboard | The web page you use the product from. |
 | Service | The part of the product behind the dashboard. It records your decisions and starts the engine. |
