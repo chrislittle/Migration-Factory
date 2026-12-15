@@ -11,8 +11,8 @@
     {
       "name": "Install-ManaDriver.ps1",
       "os": "windows",
-      "version": "1.1.0",
-      "sha256": "d0197073739e465f7791c11925eb40300e54280e7da2dc793cb5d69da7ad83d7"
+      "version": "1.2.0",
+      "sha256": "fd29911bb0ac47accbffbdf22638773ded96f73accbf734e31617934254a2837"
     },
     {
       "name": "Install-TempDiskInit.ps1",
@@ -71,14 +71,14 @@
     {
       "name": "Test-Imds.ps1",
       "os": "windows",
-      "version": "1.1.0",
-      "sha256": "d680a37da03e224bdb287f8a394dbf3243ead3ef793d08c2c47371ac23afd235"
+      "version": "1.2.1",
+      "sha256": "4b71baaa81d1ec3d211d8d9d3277a629fa9b6f7ac7de704b7c9fb2ecfeca8108"
     },
     {
       "name": "Test-ManaReady.ps1",
       "os": "windows",
-      "version": "1.4.0",
-      "sha256": "62731e4dca38b9201d54fd787c3b61057cbb4d4d4882cbdcfbaba0ba46b816b8"
+      "version": "1.5.0",
+      "sha256": "d8181d0d72b751c3244c0e106b93e37031546675af8b2f973e216c1393cd3e98"
     },
     {
       "name": "Test-NvmeReady.ps1",
@@ -119,14 +119,14 @@
     {
       "name": "imds-check.sh",
       "os": "linux",
-      "version": "1.1.0",
-      "sha256": "87177a12a7166ff346e2cd2daae50b18d9fa417bc6013881e0091f9dd4297a9e"
+      "version": "1.2.1",
+      "sha256": "0115d3279f36455ba2a7e99c7b05635d1153a71a1b2ac365af2387286a01ba38"
     },
     {
       "name": "kernel-update.sh",
       "os": "linux",
-      "version": "1.3.0",
-      "sha256": "14dbb440b8b9fb36e569ef597a5c5f7c59f2f64006efc01af51bbd8f1bc67958"
+      "version": "1.4.0",
+      "sha256": "4483e9c69b80ee225d04c3f491c0e5f938611c758f0af55dfc7e36facb3eb590"
     },
     {
       "name": "lvm-devices-refresh.sh",
@@ -143,8 +143,8 @@
     {
       "name": "mana-check.sh",
       "os": "linux",
-      "version": "1.5.0",
-      "sha256": "56b09c17355a994582442e5294b3f9ac140f2c213603f4ed253fc0c6b8887822"
+      "version": "1.6.0",
+      "sha256": "b20095267b4d9d7e1541a2bbff0a07a6b8e85363073357f0dbc128f3be91281e"
     },
     {
       "name": "neutral-mark.sh",

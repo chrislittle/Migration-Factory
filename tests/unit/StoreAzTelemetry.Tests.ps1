@@ -155,7 +155,7 @@ Describe 'FACADE-PASS-SHARE-1: a timer pass through the real Az.Accounts module,
         $script:noAz = $script:azVersion.Count -eq 0
     }
 
-    It 'answers the pass''s store calls in milliseconds and keeps the thread pool free' -Skip:$script:noAz {
+    It 'answers the pass''s store calls in milliseconds and keeps the thread pool free' -Tag 'TimeBound' -Skip:$script:noAz {
         $version = @(Get-Module -ListAvailable -Name Az.Accounts | Where-Object { $_.Version.Major -ge 5 } | Sort-Object Version -Descending | Select-Object -First 1)[0].Version.ToString()
         $hole = [VmfBlackHole]::new()
         # Import-Module Az.Accounts waits about 100 s for a request to the real

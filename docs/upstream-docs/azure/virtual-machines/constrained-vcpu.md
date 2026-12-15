@@ -1,4 +1,4 @@
-# Constrained vCPU sizes - Azure Virtual Machines | Microsoft Learn
+# Constrained vCPU sizes - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets ✔️ Uniform scale sets
 

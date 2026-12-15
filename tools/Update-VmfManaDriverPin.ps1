@@ -23,7 +23,7 @@
     It changes files in this repository only. Nothing reaches a machine until
     the change is reviewed, merged and installed.
 
-    WHEN TO RUN IT: when the daily drift check says Microsoft's link moved, or
+    WHEN TO RUN IT: when the weekly drift check says Microsoft's link moved, or
     that the pinned file changed - and after reading what changed. Then run the
     unit tests and record the new version in the work item.
 

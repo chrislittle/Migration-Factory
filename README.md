@@ -216,7 +216,7 @@ pull requests from outside contributors yet.
 ---
 ## Version
 
-Version **1.2.1**. See [Releases](https://github.com/chrislittle/Migration-Factory/releases)
+Version **1.2.2**. See [Releases](https://github.com/chrislittle/Migration-Factory/releases)
 for what each one changed.
 
 ---

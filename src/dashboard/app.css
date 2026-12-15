@@ -318,15 +318,15 @@ body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--font)
 .kpi .sub { color:var(--muted);font-size:12px;margin-top:3px; }
 /* PAGE-SCALE-OVERVIEW-1: a count tile is a .kpi that is a real button, and
    selecting it shows its rows in the one list below (VmfHelp.listMount). The
-   selected tile carries a heavier border in its own tone, so the choice reads
-   without colour too (aria-pressed says it to a screen reader). */
+   selected tile carries a heavier border in the brand colour, the same on
+   every tile: the weight makes the choice read without colour too
+   (aria-pressed says it to a screen reader). OVERVIEW-TILE-COLOR-1: never in the tile's own tone - a
+   red border on a box that held 0 read as "act now". */
 button.kpi.vmf-tile { display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;width:100%;min-height:44px;cursor:pointer;color:var(--ink);border-width:2px; }
 button.kpi.vmf-tile:hover { background:var(--card-2); }
 button.kpi.vmf-tile[aria-pressed="true"] { border-color:var(--brand);background:var(--card-2); }
 button.kpi.vmf-tile.t-bad .val { color:var(--bad); }
 button.kpi.vmf-tile.t-warn .val { color:var(--warn); }
-button.kpi.vmf-tile.t-bad[aria-pressed="true"] { border-color:var(--bad); }
-button.kpi.vmf-tile.t-warn[aria-pressed="true"] { border-color:var(--warn); }
 .vmf-list .ch { flex-wrap:wrap; }
 .vmf-ctls { display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center; }
 .vmf-ctls .vmf-ctl { display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px; }
@@ -351,7 +351,6 @@ button.kpi.vmf-tile.t-warn[aria-pressed="true"] { border-color:var(--warn); }
 .vmf-lead .cardbody { border-bottom:1px solid var(--line); }
 .vmf-lead p { margin:0 0 6px; }
 button.kpi.vmf-tile.t-good .val { color:var(--good); }
-button.kpi.vmf-tile.t-good[aria-pressed="true"] { border-color:var(--good); }
 /* TILE-COUNT-READING-1: words in place of a count while the page reads, or after a read that failed. */
 button.kpi.vmf-tile .val.vmf-waiting { font-size:15px;font-weight:600;letter-spacing:0;line-height:30px;color:var(--muted); }
 .vmf-sub { font-size:11.5px;margin-top:2px;overflow-wrap:anywhere; }

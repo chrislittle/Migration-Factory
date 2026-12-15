@@ -53,7 +53,10 @@ test('the deadline fires, so a page that is never answered says so', async () =>
     pollMs: 5, timeoutMs: 80, readLines: async () => [], scan: () => null,
   });
   eq(verdict, null);
-  ok(Date.now() - t0 < 600, 'stopped near the deadline rather than spinning');
+  // TIMING-TESTS-SWEEP-1: a guard against a watch with no deadline, which
+  // spins until the 60 s limit of the test. The bound is far from the 80 ms
+  // deadline, so a busy runner does not reach it.
+  ok(Date.now() - t0 < 5000, 'stopped near the deadline rather than spinning');
 });
 
 test('onTick answers before the log is read', async () => {

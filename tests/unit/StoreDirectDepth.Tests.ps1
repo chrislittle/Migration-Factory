@@ -107,6 +107,7 @@ BeforeAll {
         'FacadeCore.psm1|[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Header))' = 'the sign-in principal header from App Service'
         'AzureOps.ps1|$body'                                                  = 'the body of an Azure error answer'
         'QuotaRequestAnswer.ps1|$Content'                                     = 'the Quota Request Status answer from Azure (Get-VmfQuotaRequestState), QUOTA-REQUEST-POLL-1'
+        'AzureOpsCapacity.ps1|Invoke-VmfPriceListRequest -Uri $uri'           = 'the answer of the Azure retail price list (Invoke-VmfPriceListRequest), CAPACITY-PRICE-DEADLINE-1'
 
         'AzureOpsToken.ps1|[System.Text.Encoding]::UTF8.GetString([byte[]]$answer.Content)' = 'the token answer from IDENTITY_ENDPOINT'
         'ConvertFrom-VmfGuestOutput.ps1|$t'                                   = 'the guest script output from RunCommand (guest-output, read at 12; checked below)'

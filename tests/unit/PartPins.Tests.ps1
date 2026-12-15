@@ -14,7 +14,7 @@
 #     the repository has no outside part the pin file does not list. Without
 #     the second half the watch covers only the parts that existed on the day
 #     it was written.
-#   - tools/Test-VmfPartPinDrift.ps1 (the daily upstream-drift run): a newer
+#   - tools/Test-VmfPartPinDrift.ps1 (the weekly upstream-drift run): a newer
 #     version of each pinned part, and a GitHub advisory that names a pinned
 #     version, go into the issue that run keeps open. A read that fails is
 #     "not checked", never "current" (UPST-4).
@@ -840,7 +840,7 @@ Describe 'SBOM-1: each saved third-party file has a row, and the row agrees with
         $dompurify[0].version | Should -Be '3.4.12'
         $dompurify[0].license | Should -Be '(MPL-2.0 OR Apache-2.0)'
         $msal = @(@($pin.parts | Where-Object key -eq 'npm:@azure/msal-browser')[0].files | Where-Object path -eq 'src/dashboard/msal-browser.min.js')[0]
-        @($msal.contains | Where-Object name -eq '@azure/msal-common')[0].version | Should -Be '16.17.0'
+        @($msal.contains | Where-Object name -eq '@azure/msal-common')[0].version | Should -Be '16.18.0'
     }
 
     It 'the manifest takes in every file a browser loads as code, a style, a font or a picture in vector form' {
@@ -1835,11 +1835,11 @@ Describe 'MERMAID-CONTENTS-1: the lock file that proves the libraries built into
 }
 
 # PUBLIC-SYNC-1: this repository's workflows do not ship to the public one.
-Describe 'DEPS-CURRENT-1: the daily upstream-drift run reports the pinned parts in its one issue' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.yml'))) {
+Describe 'DEPS-CURRENT-1: the weekly upstream-drift run reports the pinned parts in its one issue' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.md'))) {
 
     BeforeAll {
         . (Join-Path $PSScriptRoot '_PageSource.ps1')
-        $script:wf = Get-Content (Join-Path $script:workflowDir 'upstream-drift.yml') -Raw
+        $script:wf = Get-Content (Join-Path $script:workflowDir 'upstream-drift.md') -Raw
         $m = [regex]::Match($script:wf, '(?ms)^\s+id: check\s*$.*?^\s+run: \|\s*$(?<body>.*?)^\s{6}- name:')
         $script:checkStep = (($m.Groups['body'].Value -split "`r?`n") | ForEach-Object { if ($_.Length -ge 10) { $_.Substring(10) } else { $_.TrimStart() } }) -join "`n"
 
@@ -1955,6 +1955,25 @@ Describe 'PIN-RUNTIME-1: the service takes one version of its module and of its 
             foreach ($hostFile in (Join-Path $script:facadeApp 'host.json'), (Join-Path $script:repoRoot 'on-demand-runners' 'src' 'scaler' 'host.json')) {
                 (Get-Content -LiteralPath $hostFile -Raw | ConvertFrom-Json).extensionBundle.version | Should -Be "[$($bundle[0].version)]" -Because $hostFile
             }
+        }
+
+        # DRIFT-EXT-BUNDLE-1: the bundle moved 4.41.2 -> 4.41.4 after its release
+        # notes were read against the triggers both apps use (HTTP and timer,
+        # which the Functions host carries). The test above holds the files to
+        # the pin; this one holds the pin to the version whose notes were read,
+        # so the next move must change it on purpose and read the notes again.
+        It 'the extension bundle pin is 4.41.4, and both host.json files name it' {
+            $bundle = @($script:rtPin.parts | Where-Object key -eq 'bundle:Microsoft.Azure.Functions.ExtensionBundle')
+            $bundle.Count | Should -Be 1
+            $bundle[0].version | Should -Be '4.41.4'
+            $bundle[0].why | Should -Match 'DRIFT-EXT-BUNDLE-1' -Because 'the pin says which item read the release notes of this version'
+            $checked = 0
+            foreach ($hostFile in (Join-Path $script:facadeApp 'host.json'), (Join-Path $script:repoRoot 'on-demand-runners' 'src' 'scaler' 'host.json')) {
+                (Get-Content -LiteralPath $hostFile -Raw | ConvertFrom-Json).extensionBundle.version | Should -Be '[4.41.4]' -Because $hostFile
+                $checked++
+            }
+            $checked | Should -Be 2
+            @($script:rtPin.knownDifferences | Where-Object { $_ -and $_.key -eq 'bundle:Microsoft.Azure.Functions.ExtensionBundle' }) | Should -BeNullOrEmpty
         }
     }
 
@@ -2254,6 +2273,57 @@ Describe 'PIN-ACTIONS-1: each GitHub Action is pinned to a full commit id' {
             @($ghState.Asked.Uri) | Should -Contain 'https://api.github.com/repos/azure/login/git/tags/053f7285eb20bf5469ef084617b0b24d3cec53fc'
         }
 
+        # DRIFT-GH-AW-SOURCE-1: an action whose versions are the releases of
+        # another repository (the gh aw CLI on github/gh-aw sets the version
+        # of github/gh-aw-actions/setup). The releases come from
+        # latest.repository; the tag of the pinned version, and its commit,
+        # come from the action's own repository, the one the key names.
+        It 'reads the releases from latest.repository and the tag from the repository the key names' {
+            $root = New-VmfActionOnlyRepo
+            Edit-VmfPinFile $root { param($pin) foreach ($part in @($pin.parts | Where-Object key -eq 'action:azure/login')) { $part.latest.repository = 'azure/login-cli' } }
+            $ghState.Answers.Remove('https://api.github.com/repos/azure/login/releases*')
+            $ghState.Answers['https://api.github.com/repos/azure/login-cli/releases*'] = , @([pscustomobject]@{ tag_name = 'v3.1.0'; draft = $false; prerelease = $false })
+            $r = & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -AdvisoryProvider { param($p) @() } 6>$null
+            @($r.Drifted | ForEach-Object { "$($_.kind) $($_.key): $($_.reason)" }) | Should -BeNullOrEmpty
+            @($ghState.Asked.Uri) | Should -Contain 'https://api.github.com/repos/azure/login-cli/releases?per_page=100'
+            @($ghState.Asked.Uri) | Should -Contain 'https://api.github.com/repos/azure/login/git/ref/tags/v3.1.0'
+            @($ghState.Asked.Uri | Where-Object { $_ -like 'https://api.github.com/repos/azure/login-cli/git/*' }) | Should -BeNullOrEmpty
+        }
+
+        It 'a moved tag names the action''s own repository, not the repository of its releases' {
+            $root = New-VmfActionOnlyRepo
+            Edit-VmfPinFile $root { param($pin) foreach ($part in @($pin.parts | Where-Object key -eq 'action:azure/login')) { $part.latest.repository = 'azure/login-cli' } }
+            $ghState.Answers['https://api.github.com/repos/azure/login-cli/releases*'] = , @([pscustomobject]@{ tag_name = 'v3.1.0'; draft = $false; prerelease = $false })
+            $ghState.Answers['https://api.github.com/repos/azure/login/git/tags/053f7285eb20bf5469ef084617b0b24d3cec53fc'] = [pscustomobject]@{ object = [pscustomobject]@{ type = 'commit'; sha = $script:newCommit } }
+            $r = & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -AdvisoryProvider { param($p) @() } 6>$null
+            @($r.Drifted).Count | Should -Be 1
+            $r.Drifted[0].reason | Should -Match 'The tag v3\.1\.0 of azure/login now names'
+            $r.Drifted[0].url | Should -Be 'https://github.com/azure/login/releases/tag/v3.1.0'
+        }
+
+        It 'a tag that cannot be read names the action''s own repository, and links its tag there' {
+            $root = New-VmfActionOnlyRepo
+            Edit-VmfPinFile $root { param($pin) foreach ($part in @($pin.parts | Where-Object key -eq 'action:azure/login')) { $part.latest.repository = 'azure/login-cli' } }
+            $ghState.Answers['https://api.github.com/repos/azure/login-cli/releases*'] = , @([pscustomobject]@{ tag_name = 'v3.1.0'; draft = $false; prerelease = $false })
+            $ghState.Answers.Remove('https://api.github.com/repos/azure/login/git/ref/tags/v3.1.0')
+            $r = & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -AdvisoryProvider { param($p) @() } 6>$null
+            @($r.Drifted).Count | Should -Be 1
+            $r.Drifted[0].kind | Should -Be 'unreachable'
+            $r.Drifted[0].reason | Should -Match 'could not read the tag v3\.1\.0 of azure/login: '
+            $r.Drifted[0].url | Should -Be 'https://github.com/azure/login/releases/tag/v3.1.0'
+        }
+
+        It 'an action key with no owner and repository is one unreachable entry, and the other actions are still checked' {
+            $root = New-VmfActionOnlyRepo
+            Edit-VmfPinFile $root { param($pin) foreach ($part in @($pin.parts | Where-Object key -eq 'action:actions/checkout')) { $part.key = 'action:checkout' } }
+            $r = & $script:driftTool -PinPath (Join-Path $root 'infra' 'part-versions.json') -AdvisoryProvider { param($p) @() } 6>$null
+            @($r.Drifted).Count | Should -Be 1
+            $r.Drifted[0].key | Should -Be 'action:checkout'
+            $r.Drifted[0].kind | Should -Be 'unreachable'
+            $r.Drifted[0].reason | Should -Match 'not an action key'
+            @($ghState.Asked.Uri) | Should -Contain 'https://api.github.com/repos/azure/login/git/ref/tags/v3.1.0'
+        }
+
         It 'a newer release is reported by its version, with no v' {
             $ghState.Answers['https://api.github.com/repos/azure/login/releases*'] = , @([pscustomobject]@{ tag_name = 'v3.2.0'; draft = $false; prerelease = $false }, [pscustomobject]@{ tag_name = 'v3.1.0'; draft = $false; prerelease = $false })
             $r = & $script:driftTool -PinPath (Join-Path (New-VmfActionOnlyRepo) 'infra' 'part-versions.json') -AdvisoryProvider { param($p) @() } 6>$null
@@ -2327,6 +2397,58 @@ Describe 'PIN-ACTIONS-1: each GitHub Action is pinned to a full commit id' {
             }
         }
 
+        # DRIFT-AI-TRIAGE-1: a gh aw workflow's .md file names the actions of
+        # its own steps by hand, and gh aw compile copies each line into the
+        # lock file. -UpdateBaseline moves the .md line with the lock line, or
+        # the next compile puts the old commit back in the lock file.
+        It 'moves an action named in the front matter of a gh aw workflow file, and leaves its instructions alone' {
+            $root = New-VmfPinRepo
+            $md = Join-Path $root '.github' 'workflows' 'agentic.md'
+            Set-Content -LiteralPath $md -Value @('---', 'jobs:', '  a:', '    steps:', "      - uses: actions/checkout@$($script:checkoutCommit) # v7.0.1", '---', '', "uses: actions/checkout@$($script:checkoutCommit) # v7.0.1 is text the agent reads.")
+            $answer = $script:newCommit
+            $commits = { param($part, $version) $answer }.GetNewClosure()
+            $null = Invoke-VmfMove $root 'action:actions/checkout' @{ 'action:actions/checkout' = @('7.0.1', '7.1.0') } -Commits $commits
+            $lines = [System.IO.File]::ReadAllLines($md)
+            $lines[4] | Should -Be "      - uses: actions/checkout@$($script:newCommit) # v7.1.0"
+            $lines[7] | Should -Be "uses: actions/checkout@$($script:checkoutCommit) # v7.0.1 is text the agent reads." -Because 'only the front matter holds steps'
+        }
+    }
+
+    Context 'a gh aw workflow file (DRIFT-AI-TRIAGE-1)' {
+
+        It 'an action in the front matter of a workflow .md file is checked against its pin' {
+            $root = New-VmfPinRepo
+            Set-Content -LiteralPath (Join-Path $root '.github' 'workflows' 'agentic.md') -Value @('---', 'steps:', '  - uses: actions/checkout@v7', '---', 'The instructions.')
+            $f = @((Invoke-VmfLocalCheck $root).Findings)
+            @($f.kind) | Should -Be @('unpinned')
+            $f[0].path | Should -Be '.github/workflows/agentic.md'
+            $f[0].detail | Should -Match 'Line 3'
+        }
+
+        It 'the public repository workflow .md files are read too' {
+            $root = New-VmfPinRepo
+            $dir = Join-Path $root 'public' '.github' 'workflows'
+            $null = New-Item -ItemType Directory -Path $dir -Force
+            Set-Content -LiteralPath (Join-Path $dir 'agentic.md') -Value @('---', 'steps:', '  - uses: actions/checkout@v7', '---')
+            @((Invoke-VmfLocalCheck $root).Findings | Where-Object path -eq 'public/.github/workflows/agentic.md').Count | Should -Be 1
+        }
+
+        It 'a uses: line in the instructions after the front matter, and a .md file elsewhere under .github, are not read' {
+            $root = New-VmfPinRepo
+            Set-Content -LiteralPath (Join-Path $root '.github' 'workflows' 'agentic.md') -Value @('---', 'on: push', '---', '  - uses: actions/checkout@v7')
+            Set-Content -LiteralPath (Join-Path $root '.github' 'notes.md') -Value @('---', 'steps:', '  - uses: actions/checkout@v7', '---')
+            @((Invoke-VmfLocalCheck $root).Findings) | Should -BeNullOrEmpty
+        }
+
+        It 'the front matter ends at the first --- after the first line: a --- in the instructions does not open it again' {
+            $root = New-VmfPinRepo
+            Set-Content -LiteralPath (Join-Path $root '.github' 'workflows' 'agentic.md') -Value @('---', 'on: push', '---', 'The instructions.', '---', '  - uses: actions/checkout@v7', '---')
+            @((Invoke-VmfLocalCheck $root).Findings) | Should -BeNullOrEmpty -Because 'the uses: line is in the text after the front matter'
+        }
+    }
+
+    Context '-UpdateBaseline, a line that is wrong' {
+
         It 'a line that does not name the pinned commit is refused, and nothing changes' {
             $root = New-VmfPinRepo
             Set-VmfCiLine $root "actions/checkout@$($script:checkoutCommit) # v7.0.1" 'actions/checkout@v7'
@@ -2349,6 +2471,30 @@ Describe 'PIN-ACTIONS-1: each GitHub Action is pinned to a full commit id' {
             $part[0].why | Should -Match 'PIN-ACTIONS-1'
         }
         @($pin.updatesItself.key | Where-Object { $_ -like 'action:*' }) | Should -BeNullOrEmpty
+    }
+
+    # DRIFT-GH-AW-SOURCE-1: the weekly drift report of 2026-12-12 said "The pin
+    # is 1.4.8, which is newer than the latest release, 1.2.2". The newest
+    # release of github/gh-aw-actions was v1.2.2; the gh aw CLI publishes its
+    # releases on github/gh-aw, and the action commit and the lock files come
+    # from one CLI release.
+    It 'the gh-aw setup action takes its versions from the gh aw CLI releases on github/gh-aw' {
+        $pin = Get-Content -LiteralPath $script:pinPath -Raw | ConvertFrom-Json
+        $part = @($pin.parts | Where-Object key -eq 'action:github/gh-aw-actions/setup')
+        $part.Count | Should -Be 1
+        $part[0].latest.source | Should -Be 'github'
+        $part[0].latest.repository | Should -Be 'github/gh-aw'
+        $part[0].releaseNotes | Should -Be 'https://github.com/github/gh-aw/releases'
+        $part[0].why | Should -Match 'weekly check reads the releases of github/gh-aw, where the gh aw CLI is published'
+        $part[0].why | Should -Not -Match 'reports a new release of github/gh-aw-actions'
+    }
+
+    It 'the tag of an action is read from the owner and repository of its key, a path after them left out' {
+        . (Join-Path $script:repoRoot 'tools' '_VmfPartPins.ps1')
+        Get-VmfActionRepository ([pscustomobject]@{ key = 'action:github/gh-aw-actions/setup' }) | Should -BeExactly 'github/gh-aw-actions'
+        Get-VmfActionRepository ([pscustomobject]@{ key = 'action:actions/checkout' }) | Should -BeExactly 'actions/checkout'
+        { Get-VmfActionRepository ([pscustomobject]@{ key = 'npm:@azure/msal-browser' }) } | Should -Throw '*not an action key*'
+        { Get-VmfActionRepository ([pscustomobject]@{ key = 'action:checkout' }) } | Should -Throw '*not an action key*'
     }
 }
 # ON-DEMAND-RUNNERS-PINS-1, 2026-12-04: the on-demand CI runners' outside parts
@@ -2925,5 +3071,47 @@ Describe 'ON-DEMAND-RUNNERS-PINS-1: this repository pins every part of the on-de
             $file.Count | Should -Be 1 -Because "the item $($d.item) of the difference at $($d.path)"
             [System.IO.File]::ReadAllText($file[0].FullName) | Should -Match '(?m)^\*\*OPEN\.\*\*' -Because "$($d.item) is the item that moves $($d.path)"
         }
+    }
+}
+
+# DRIFT-ENGINE-IMAGE-17-1-1 (2026-12-12): the engine base image is also the
+# set of Az modules the engine calls, and the tag names the Az release, not
+# its modules. The pin of the image records the module versions read from the
+# image of its version (azModules), so a pin moved by -UpdateBaseline fails
+# here until a person reads the new image's modules. And the CI runner's
+# Az.Accounts, the test tool the unit tests mock, is the one the image carries
+# (the part-pins skill: "with the CI runner on the same Az.Accounts").
+Describe 'DRIFT-ENGINE-IMAGE-17-1-1: the engine image pin records the Az modules of its version' {
+
+    BeforeAll {
+        $script:imgPin = Get-Content -LiteralPath $script:pinPath -Raw | ConvertFrom-Json
+        $script:image = @($script:imgPin.parts | Where-Object key -eq 'image:mcr.microsoft.com/azure-powershell')
+    }
+
+    It 'the image pin has one record of the Az modules, read from the image of the pinned version' {
+        $script:image.Count | Should -Be 1
+        $az = $script:image[0].PSObject.Properties['azModules']
+        $az | Should -Not -BeNullOrEmpty -Because 'the Az modules the engine calls come with the image'
+        [string]$az.Value.imageVersion | Should -Be ([string]$script:image[0].version) -Because 'a moved pin needs a new reading of the image'
+        [string]$az.Value.readFrom | Should -Match '^/usr/local/share/powershell/Modules' -Because 'the record says where in the image it was read'
+        [string]$az.Value.read | Should -Match '^\d{4}-\d{2}-\d{2}$'
+    }
+
+    It 'the record names each Az module the engine imports, with one version' {
+        $mods = @($script:image[0].azModules.modules)
+        foreach ($name in 'Az.Accounts', 'Az.Compute', 'Az.Network', 'Az.Resources', 'Az.Storage') {
+            $row = @($mods | Where-Object name -eq $name)
+            $row.Count | Should -Be 1 -Because "$name is a module the engine calls"
+            [string]$row[0].version | Should -Match '^\d+\.\d+\.\d+$' -Because $name
+        }
+        @($mods.name | Sort-Object -Unique).Count | Should -Be $mods.Count -Because 'one row for each module'
+    }
+
+    It 'the CI runner takes the Az.Accounts version the engine image carries' {
+        $runner = @($script:imgPin.parts | Where-Object key -eq 'psgallery:Az.Accounts')
+        $runner.Count | Should -Be 1
+        $inImage = @($script:image[0].azModules.modules | Where-Object name -eq 'Az.Accounts')
+        $inImage.Count | Should -Be 1
+        [string]$runner[0].version | Should -Be ([string]$inImage[0].version)
     }
 }

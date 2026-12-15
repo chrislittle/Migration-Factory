@@ -1,4 +1,4 @@
-# Resize a virtual machine - Azure Virtual Machines | Microsoft Learn
+# Resize a virtual machine - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets
 

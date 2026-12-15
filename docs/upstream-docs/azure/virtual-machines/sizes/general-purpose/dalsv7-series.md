@@ -1,4 +1,4 @@
-# Dalsv7 size series - Azure Virtual Machines | Microsoft Learn
+# Dalsv7 size series - Azure Virtual Machines
 
 Dalsv7-series VMs utilize AMD's 5th Generation EPYC™ 9005 processors that can achieve a boosted maximum frequency of up to 4.5 GHz. These virtual machines offer up to 160 vCPU and 320 GiB of RAM. These VM sizes can reduce cost when running non-memory intensive applications. The new VMs with no local disk provide a better value proposition for workloads that don't require local temporary storage.
 

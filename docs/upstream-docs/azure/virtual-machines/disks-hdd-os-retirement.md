@@ -1,4 +1,4 @@
-# Migrate Standard HDD OS disks by September 08, 2028 - Azure Virtual Machines | Microsoft Learn
+# Migrate Standard HDD OS disks by September 08, 2028 - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs
 

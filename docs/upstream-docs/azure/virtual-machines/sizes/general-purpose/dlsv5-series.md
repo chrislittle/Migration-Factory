@@ -1,4 +1,4 @@
-# Dlsv5 size series - Azure Virtual Machines | Microsoft Learn
+# Dlsv5 size series - Azure Virtual Machines
 
 Dlsv5-series virtual machines run on Intel® Xeon® Platinum 8573C (Emerald Rapids), Intel® Xeon® Platinum 8473C (Sapphire Rapids), or Intel® Xeon® Platinum 8370C (Ice Lake) processor reaching an all core turbo clock speed of up to 3.5 GHz. These virtual machines offer up to 96 vCPU and 192 GiB of RAM. These VM sizes can reduce cost when not running memory intensive applications.
 

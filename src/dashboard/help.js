@@ -1037,7 +1037,10 @@ Why:
   function listTilesHtml(tiles, selected, state) {
     const words = state === 'reading' ? TEXT.listCountReading : (state === 'failed' ? TEXT.listCountFailed : '');
     return (tiles || []).map(t => {
-      const tone = listTone(t.tone);
+      // OVERVIEW-TILE-COLOR-1: the colour of a tile says something about its
+      // rows, so a tile with no row, or a count not known yet (reading,
+      // failed), has no tone: a red 0 read as "act now" when nothing waited.
+      const tone = !words && (t.rows || []).length > 0 ? listTone(t.tone) : '';
       return `<button type="button" class="kpi vmf-tile${tone ? ' t-' + esc(tone) : ''}" data-tile="${esc(t.key)}" aria-pressed="${t.key === selected ? 'true' : 'false'}">` +
         (words ? `<span class="val vmf-waiting">${esc(words)}</span>` : `<span class="val">${esc((t.rows || []).length)}</span>`) +
         `<span class="label">${esc(t.label)}</span>` +

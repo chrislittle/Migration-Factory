@@ -1,4 +1,4 @@
-# FAQ for Trusted Launch - Azure Virtual Machines | Microsoft Learn
+# FAQ for Trusted Launch - Azure Virtual Machines
 
 Frequently asked questions (FAQs) about Azure Trusted Launch feature use cases, support for other Azure features, and fixes for common errors.
 

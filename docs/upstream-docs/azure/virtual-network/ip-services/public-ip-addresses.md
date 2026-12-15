@@ -1,4 +1,4 @@
-# Public IP addresses in Azure - Azure Virtual Network | Microsoft Learn
+# Public IP addresses in Azure - Azure Virtual Network
 
 Public IP addresses allow Internet resources to communicate inbound to Azure resources. Public IP addresses enable Azure resources to communicate to internet and public-facing Azure services. For your Azure resources which are associated with public IP addresses, these public IPs remain dedicated exclusively to the resource until you unassign it or delete the resource.
 

@@ -22,6 +22,8 @@ BeforeAll {
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
     Import-Module (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') -Force
     Import-Module (Join-Path $script:repoRoot 'src' 'facade' 'FacadeCore' 'FacadeCore.psd1') -Force
+    # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the bound of a limit on the real clock.
+    . (Join-Path $PSScriptRoot '_LimitWatch.ps1')
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     # Az is not installed in CI: stand-ins to mock, defined BEFORE the guard.
     # This one can run as a job, as the real cmdlet can.
@@ -49,8 +51,11 @@ BeforeAll {
     # Stopped (measured 2026-12-06). On a busy runner the job had not started
     # within the 300 ms limit, and main's CI failed on that once. So the
     # stand-in gives the job back only when it runs.
+    # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the job ends by itself after 30 s, as
+    # a request that answers late, so a wait with no limit ends with no error,
+    # and the test of the limit fails rather than wait for ever.
     function Global:New-HungJob {
-        $j = Start-ThreadJob -ScriptBlock { while ($true) { [System.Threading.Thread]::Sleep(20) } }
+        $j = Start-ThreadJob -ScriptBlock { $until = [DateTime]::UtcNow.AddSeconds(30); while ([DateTime]::UtcNow -lt $until) { [System.Threading.Thread]::Sleep(20) } }
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         while ($j.State -eq 'NotStarted' -and $clock.ElapsedMilliseconds -lt 30000) { Start-Sleep -Milliseconds 10 }
         $j
@@ -89,19 +94,32 @@ Describe 'PERF-TELEMETRY-HUNG-1: an ARM request has a time limit' {
         $limitMs | Should -BeLessThan 300000
     }
 
-    It 'a request that gets no answer ends at the limit, is a failed call with no status, and the job is stopped and removed' {
-        Mock -ModuleName VmMigrationFactory Invoke-AzRestMethod { $j = New-HungJob; $global:VmfHungJobs.Add($j); $j }
+    It 'a request that gets no answer ends at the limit, is a failed call with no status, and the job is stopped and removed' -Tag 'TimeBound' {
+        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: 1.5 s, longer than the 1 s slack of
+        # the control timer (tests/unit/_LimitWatch.ps1), so a limit twice its
+        # size fails. The control starts when the job runs, just before the
+        # wait for its answer, and the wait ends when the job is stopped.
+        InModuleScope VmMigrationFactory { $script:VmfArmAnswerLimitMs = 1500 }
+        $global:HungWatch = $null
+        $global:HungEnded = $null
+        Mock -ModuleName VmMigrationFactory Invoke-AzRestMethod { $j = New-HungJob; $global:VmfHungJobs.Add($j); $global:HungWatch = [VmfLimitWatch]::new(1500); $j }
         # Stop-Job is what was measured to end Az's job at once; Remove-Job
         # -Force alone would also stop a thread job, so the stop is asked for.
-        Mock -ModuleName VmMigrationFactory Stop-Job { Microsoft.PowerShell.Core\Stop-Job -Job $Job }
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        InModuleScope VmMigrationFactory -Parameters @{ s = $script:sub } {
-            Start-VmfCallTimings
-            { Invoke-VmfArmRequest -Method GET -Path "/subscriptions/$s/resourceGroups/rg-a/providers/Microsoft.Compute/snapshots/snap-a?api-version=1" } |
-                Should -Throw '*did not answer*timed out*'
-            Complete-VmfCallTimings
+        Mock -ModuleName VmMigrationFactory Stop-Job { $global:HungEnded = $global:HungWatch.Now; Microsoft.PowerShell.Core\Stop-Job -Job $Job }
+        try {
+            InModuleScope VmMigrationFactory -Parameters @{ s = $script:sub } {
+                Start-VmfCallTimings
+                { Invoke-VmfArmRequest -Method GET -Path "/subscriptions/$s/resourceGroups/rg-a/providers/Microsoft.Compute/snapshots/snap-a?api-version=1" } |
+                    Should -Throw '*did not answer*timed out*'
+                Complete-VmfCallTimings
+            }
+            $global:HungEnded | Should -Not -BeNullOrEmpty -Because 'the wait ended at its limit and stopped the job'
+            Assert-VmfEndedAtLimit -Watch $global:HungWatch -Ended $global:HungEnded
         }
-        $clock.ElapsedMilliseconds | Should -BeLessThan 10000
+        finally {
+            if ($global:HungWatch) { $global:HungWatch.Dispose() }
+            Remove-Variable -Name HungWatch, HungEnded -Scope Global -ErrorAction SilentlyContinue
+        }
         Should -Invoke -ModuleName VmMigrationFactory Invoke-AzRestMethod -Times 1 -Exactly -ParameterFilter { $AsJob }
         Should -Invoke -ModuleName VmMigrationFactory Stop-Job -Times 1 -Exactly
         $rec = Get-HungRecord

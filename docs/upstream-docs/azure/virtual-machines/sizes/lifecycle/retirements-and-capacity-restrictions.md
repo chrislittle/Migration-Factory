@@ -1,4 +1,4 @@
-# VM size series retirements, capacity growth restrictions, and modernization guidance - Azure Virtual Machines | Microsoft Learn
+# VM size series retirements, capacity growth restrictions, and modernization guidance - Azure Virtual Machines
 
 As Azure continues to invest in higher-performing, more secure, and modern compute infrastructure, it moves away from older-generation hardware. Azure infrastructure expansion focuses on deploying newer-generation hardware that supports the latest virtual machine (VM) offerings.
 

@@ -1,4 +1,4 @@
-# NVMe Overview - Azure Virtual Machines | Microsoft Learn
+# NVMe Overview - Azure Virtual Machines
 
 NVM Express (NVMe) is a communication protocol that facilitates faster and more efficient data transfer between servers and storage systems by using nonvolatile memory (NVM). With NVMe, data can be transferred at the highest throughput and with the fastest response times. In this overview, learn about NVMe support on virtual machines (VM) created in Azure.
 

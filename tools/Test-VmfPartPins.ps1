@@ -25,7 +25,7 @@
         fixes the advisories its minimumWhy names (MANUAL-MERMAID-1).
 
     tests/unit/PartPins.Tests.ps1 runs it on the repository and fails on any
-    finding. The daily upstream-drift run reads the pins and reports a newer
+    finding. The weekly upstream-drift run reads the pins and reports a newer
     version (tools/Test-VmfPartPinDrift.ps1).
 
 .PARAMETER Root

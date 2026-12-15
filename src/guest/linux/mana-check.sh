@@ -1,7 +1,7 @@
 #!/bin/bash
 # mana-check.sh - Linux MANA driver readiness (VmMigrationFactory). Read-only, advisory.
 # Emits ONE JSON object per schemas/guest-output.schema.json. result: READY | NEEDS_PREP
-VMF_VERSION="1.5.0"
+VMF_VERSION="1.6.0"
 SCRIPT_NAME="mana-check.sh"
 
 CHECKS="[]"
@@ -276,17 +276,34 @@ read_vf() {
     done
 }
 
+# GUEST-HTTP-WHOLE-LIMIT-1: one GET of the Instance Metadata Service with ONE
+# limit for the whole answer: http_get_limited <seconds> <address>. The body
+# goes to stdout; the exit code is 0 only when the whole answer came in the
+# limit. curl: --max-time is "the maximum time in seconds that you allow each
+# transfer to take" (the curl man page). wget: its read timeout "refers to
+# idle time" and "does not directly affect the duration of the entire
+# download", and it tries 20 times (the wget man page). So wget runs only
+# under timeout (GNU coreutils: "Start COMMAND, and kill it if still running
+# after DURATION"), with one try. With neither, 127: no request is sent.
+# The same function is in imds-check.sh and mana-check.sh;
+# tests/unit/GuestHttpWholeLimit.Tests.ps1 holds the copies equal.
+http_get_limited() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -s --noproxy '*' -H 'Metadata: true' --max-time "$1" "$2"
+    elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+        timeout "$1" wget -q -O - --no-proxy --header='Metadata: true' --timeout="$1" --tries=1 "$2"
+    else
+        return 127
+    fi
+}
 # Three requests, 0.3 seconds apart: inside the service's limit of 5 requests
 # a second. Header Metadata: true and no proxy (VERIFY-FP-1). An answer is not
 # needed; a machine that never reaches the service still sent the requests.
+# 2 seconds for the whole answer of each.
 send_traffic() {
     local _
     for _ in 1 2 3; do
-        if command -v curl >/dev/null 2>&1; then
-            curl -s --noproxy '*' -H 'Metadata: true' --max-time 2 "$IMDS_URI" >/dev/null 2>&1
-        elif command -v wget >/dev/null 2>&1; then
-            wget -q -O /dev/null --no-proxy --header='Metadata: true' --timeout=2 "$IMDS_URI" >/dev/null 2>&1
-        fi
+        http_get_limited 2 "$IMDS_URI" >/dev/null 2>&1
         sleep 0.3 2>/dev/null || sleep 1
     done
 }

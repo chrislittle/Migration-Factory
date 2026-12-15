@@ -262,8 +262,10 @@ function Get-NetAdapterStatistics {
         $call | Should -BeGreaterThan $send -Because 'the function is defined, then called'
         $afterRead = $code.LastIndexOf('Read-VfCounters')
         $afterRead | Should -BeGreaterThan $call -Because 'the counters that decide are read after the requests'
-        $code | Should -Match '\.Proxy = \$null' -Because 'Windows PowerShell 5.1 has no -NoProxy (VERIFY-FP-1)'
-        $code | Should -Match "Headers\.Add\('Metadata', 'true'\)"
+        # GUEST-HTTP-WHOLE-LIMIT-1: the requests go through Invoke-HttpGetWithLimit,
+        # which sets no proxy for -WithoutProxy and adds each header it is given.
+        $code | Should -Match 'if \(\$WithoutProxy\) \{ \$req\.Proxy = \$null \}' -Because 'Windows PowerShell 5.1 has no -NoProxy (VERIFY-FP-1)'
+        $code | Should -Match "Invoke-HttpGetWithLimit -Uri \`$uri -LimitMs 1000 -Headers @\{ Metadata = 'true' \} -WithoutProxy"
         $code | Should -Match 'Start-Sleep -Milliseconds 300' -Because 'at most 5 requests a second'
     }
 }

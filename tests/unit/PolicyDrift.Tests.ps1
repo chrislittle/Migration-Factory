@@ -131,9 +131,9 @@ Describe 'POLICY-DRIFT: drift detection (no network)' {
 
 # PUBLIC-SYNC-1: this repository's workflows do not ship to the public one.
 # There this runs on the public workflow (public/.github), once there is one.
-Describe 'POLICY-DRIFT: wired into the daily action, not a tool nobody runs' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.yml'))) {
+Describe 'POLICY-DRIFT: wired into the weekly action, not a tool nobody runs' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.md'))) {
     BeforeAll {
-        $script:wf = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.yml') -Raw
+        $script:wf = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.md') -Raw
     }
 
     It 'the workflow runs it alongside the script and doc checks' {
@@ -157,9 +157,9 @@ Describe 'POLICY-DRIFT: wired into the daily action, not a tool nobody runs' -Sk
 # wrong is reporting the failure to look as a finding.
 # PUBLIC-SYNC-1: this repository's workflows do not ship to the public one.
 # There this runs on the public workflow (public/.github), once there is one.
-Describe 'UPST-4: the drift issue must not claim a change nobody measured' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.yml'))) {
+Describe 'UPST-4: the drift issue must not claim a change nobody measured' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.md'))) {
     BeforeAll {
-        $script:wf4 = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.yml') -Raw
+        $script:wf4 = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.md') -Raw
     }
 
     It 'counts what changed separately from what could not be read' {
@@ -177,25 +177,31 @@ Describe 'UPST-4: the drift issue must not claim a change nobody measured' -Skip
         $script:wf4 | Should -Match 'Upstream drift: Microsoft changed something we track'
         $script:wf4 | Should -Match 'Upstream drift: the check could not reach Microsoft'
         # The change title must be chosen by the CHANGED count, never by the total.
-        $script:wf4 | Should -Match "if \('\$\{\{ steps\.check\.outputs\.changed \}\}' -ne '0'\)"
+        # DRIFT-AI-TRIAGE-1: the count reaches the script through the step's
+        # env, never as script text (gh aw refuses an expression in run:).
+        $script:wf4 | Should -Match "if \(\`$env:VMF_CHANGED -ne '0'\)"
+        $script:wf4 | Should -Match 'VMF_CHANGED: \$\{\{ steps\.check\.outputs\.changed \}\}'
     }
 
     It 'still fails the run when an item could not be checked' {
         # The whole point of the original rule. A quiet pass here is the
-        # failure mode that made this check exist.
-        $script:wf4 | Should -Match "steps\.check\.outputs\.unreachable != '0'"
+        # failure mode that made this check exist. DRIFT-AI-TRIAGE-1 moved it
+        # to its own job, which reads the drift job's output, so a red run
+        # does not stop the agent from evaluating what was measured.
+        $script:wf4 | Should -Match "unreachable: \$\{\{ steps\.check\.outputs\.unreachable \}\}"
+        $script:wf4 | Should -Match "needs\.drift\.outputs\.unreachable != '0'"
     }
 
     It 'and says so even when raising the issue failed first' {
         # REPORT-1, measured 2026-09-19: the report step died, so this step was
         # SKIPPED and the run's only error named a missing tool.
-        $script:wf4 | Should -Match "if: always\(\) && steps\.check\.outputs\.unreachable != '' && steps\.check\.outputs\.unreachable != '0'"
+        $script:wf4 | Should -Match "(?m)^    if: always\(\) && needs\.drift\.outputs\.unreachable != '' && needs\.drift\.outputs\.unreachable != '0'\s*$"
     }
 
     It 'but stays quiet when the check measured nothing at all' {
         # An empty count is not zero. If the check itself failed, this must
         # not announce a number nobody counted (the failed step fails the run).
-        $script:wf4 | Should -Match "steps\.check\.outputs\.unreachable != ''"
+        $script:wf4 | Should -Match "needs\.drift\.outputs\.unreachable != ''"
     }
 
     It 'DRIFT-GREEN-1: a changed item alone does not fail the run - the drift issue reports it' {
@@ -204,12 +210,18 @@ Describe 'UPST-4: the drift issue must not claim a change nobody measured' -Skip
         # Every step that ends the run red ("exit 1") must be gated on the
         # unreachable count, never on the changed or drifted count. The step
         # that raises the issue may run on drift: it does not fail the run.
-        $steps = $script:wf4 -split '(?m)^      - name: '
-        $failing = @($steps | Where-Object { $_ -match '(?m)^\s*exit 1\s*$' })
-        $failing.Count | Should -BeGreaterThan 0
+        # DRIFT-AI-TRIAGE-1: the step that fails the run is in a job of its
+        # own, so the gate is the job's condition and the step's together.
+        $jobs = $script:wf4 -split '(?m)^  (?=[A-Za-z0-9_-]+:\s*$)'
+        $failing = @($jobs | Where-Object { $_ -match '(?m)^\s*exit 1\s*$' })
+        $failing.Count | Should -Be 1 -Because 'one job fails the run'
         foreach ($s in $failing) {
-            $gate = [regex]::Match($s, '(?m)^\s*if:(.*)$').Groups[1].Value
-            $gate | Should -Not -Match 'outputs\.(drifted|changed)' -Because "a changed item must not fail the run: $($s.Split([char]10)[0])"
+            $gates = @([regex]::Matches($s, '(?m)^\s*if:(.*)$') | ForEach-Object { $_.Groups[1].Value })
+            $gates.Count | Should -BeGreaterThan 0
+            ($gates -join ' ') | Should -Match 'outputs\.unreachable'
+            foreach ($gate in $gates) {
+                $gate | Should -Not -Match 'outputs\.(drifted|changed)' -Because "a changed item must not fail the run: $($s.Split([char]10)[0])"
+            }
         }
         $script:wf4 | Should -Not -Match 'Fail the run when anything drifted'
     }

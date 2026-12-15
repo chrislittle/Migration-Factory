@@ -416,6 +416,19 @@ function Get-VmfStorageHttpHolder {
                     AzData  = $azData
                 })
             $domain.SetData($script:VmfStorageHttpSlot, $held)
+            # MAIN-RED-STORE-REQUEST-LATE-1: the delegates that run only after
+            # a wait reached its limit (Start-VmfStorageCancel,
+            # Step-VmfStorageAbandon) are built now, with the client, so a
+            # wait given up builds nothing after its limit. MEASURED on this
+            # computer: the first given-up wait of a new process spent 39 ms
+            # after its limit building them, a later one 2 ms. A failure here
+            # never stops the client: each getter builds its delegate when it
+            # is missing.
+            try {
+                $null = Get-VmfStorageCancelAction
+                $null = Get-VmfStorageAbandonAction
+            }
+            catch { $null = $_ }
             # STORE-CALL-SLOW-1 round 3: ONE line a process, when it makes the
             # store client, with the pool before and after the raised minimum,
             # so an install shows whether the minimum was reached.
@@ -462,8 +475,10 @@ function Get-VmfStorageHttpSendFunc {
     # runspace. A script block cannot run there.
     # STORE-REQUEST-TIMEOUT-1: its state is object[] { request, token }. It
     # sends with that token and gives the answer back when its HEADERS come
-    # (ResponseHeadersRead), so the token limits only the wait for the first
-    # answer; Get-VmfStorageHttpReadFunc reads the body.
+    # (ResponseHeadersRead); Get-VmfStorageHttpReadFunc reads the body.
+    # STORE-BODY-DEADLINE-1: the token sets no limit. The caller's own wait is
+    # the limit, and a cancel of the token, on its own thread, asks a send that
+    # the caller gave up to end.
     [OutputType([System.Func[object, System.Net.Http.HttpResponseMessage]])]
     param()
     $held = Get-VmfStorageHttpHolder
@@ -510,8 +525,9 @@ function Get-VmfStorageHttpReadFunc {
 
 function Get-VmfStorageDisposeAction {
     # STORE-REQUEST-TIMEOUT-1: Dispose of its state, as a .NET delegate
-    # (Action[object]) that a cancellation token can run on a timer thread with
-    # no runspace. Disposing a body stream ends a read that waits on it.
+    # (Action[object]) that a cancellation token runs, with no runspace, on the
+    # thread that cancels it (Start-VmfStorageCancel: a dedicated thread).
+    # Disposing a body stream ends a read that waits on it.
     [OutputType([System.Action[object]])]
     param()
     $held = Get-VmfStorageHttpHolder
@@ -524,51 +540,160 @@ function Get-VmfStorageDisposeAction {
     $held.DisposeState
 }
 
+function Get-VmfStorageCancelAction {
+    # STORE-BODY-DEADLINE-1: Cancel and then Dispose of its state (a
+    # CancellationTokenSource), as a .NET delegate (Action[object]) that runs on
+    # a dedicated thread with no runspace. Cancel runs the registered callbacks
+    # on the thread that calls it (Microsoft Learn,
+    # CancellationTokenSource.Cancel), and each one disposes a stream or a
+    # connection, which can block: that thread is never the caller's. The
+    # source is disposed only after its callbacks ended. An error of a callback
+    # is dropped: the caller has already given up the read.
+    [OutputType([System.Action[object]])]
+    param()
+    $held = Get-VmfStorageHttpHolder
+    if (-not $held.CancelLimit) {
+        $x = [System.Linq.Expressions.Expression]
+        $state = $x::Parameter([object], 'state')
+        $source = $x::Convert($state, [System.Threading.CancellationTokenSource])
+        $body = $x::TryCatchFinally(
+            $x::Call($source, [System.Threading.CancellationTokenSource].GetMethod('Cancel', [type[]]@())),
+            $x::Call($source, [System.Threading.CancellationTokenSource].GetMethod('Dispose', [type[]]@())),
+            [System.Linq.Expressions.CatchBlock[]]@($x::Catch([System.Exception], $x::Empty())))
+        $held.CancelLimit = $x::Lambda[System.Action[object]]($body, $state).Compile()
+    }
+    $held.CancelLimit
+}
+
+function Start-VmfStorageCancel {
+    # STORE-BODY-DEADLINE-1: cancels a request's source on a dedicated thread (a
+    # LongRunning task: a new thread, not a thread-pool thread), and does not
+    # wait for it. So neither a dispose that blocks nor a thread pool with no
+    # free thread can hold the caller, which has already given up.
+    param([Parameter(Mandatory)][System.Threading.CancellationTokenSource]$Source)
+    $null = [System.Threading.Tasks.Task]::Factory.StartNew((Get-VmfStorageCancelAction), $Source, [System.Threading.CancellationToken]::None,
+        [System.Threading.Tasks.TaskCreationOptions]::LongRunning, [System.Threading.Tasks.TaskScheduler]::Default)
+}
+
+function Get-VmfStorageAbandonAction {
+    # STORE-BODY-DEADLINE-1: what runs when a store send or body read that the
+    # caller gave up ends, as a .NET delegate (Action[Task, object]) that a task
+    # continuation runs with no runspace. It reads the task's Exception, so a
+    # failure is observed (TaskScheduler.UnobservedTaskException is not raised
+    # for it); disposes an answer that came too late (a send's result, which
+    # holds a connection); and disposes its state (the request, or the answer
+    # whose body was read).
+    [OutputType([System.Action[System.Threading.Tasks.Task, object]])]
+    param()
+    $held = Get-VmfStorageHttpHolder
+    if (-not $held.AbandonRead) {
+        $x = [System.Linq.Expressions.Expression]
+        $task = $x::Parameter([System.Threading.Tasks.Task], 'task')
+        $state = $x::Parameter([object], 'state')
+        $sent = $x::Variable([System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]], 'sent')
+        $dispose = [System.IDisposable].GetMethod('Dispose')
+        $body = $x::Block(
+            [System.Linq.Expressions.ParameterExpression[]]@($sent),
+            [System.Linq.Expressions.Expression[]]@(
+                $x::Property($task, 'Exception'),
+                $x::Assign($sent, $x::TypeAs($task, [System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]])),
+                $x::IfThen(
+                    $x::AndAlso($x::NotEqual($sent, $x::Constant($null)),
+                        $x::Equal($x::Property($task, 'Status'), $x::Constant([System.Threading.Tasks.TaskStatus]::RanToCompletion))),
+                    $x::Call($x::Convert($x::Property($sent, 'Result'), [System.IDisposable]), $dispose)),
+                $x::IfThen($x::NotEqual($state, $x::Constant($null)), $x::Call($x::Convert($state, [System.IDisposable]), $dispose))
+            ))
+        $held.AbandonRead = $x::Lambda[System.Action[System.Threading.Tasks.Task, object]]($body, $task, $state).Compile()
+    }
+    $held.AbandonRead
+}
+
+function Step-VmfStorageAbandon {
+    # STORE-BODY-DEADLINE-1: a send or a body read that reached its limit and has
+    # not ended. The caller does not wait for it: Start-VmfStorageCancel asks it
+    # to end (its stream or connection is disposed), and this disposes what it
+    # holds when it ends (Get-VmfStorageAbandonAction). A read whose dispose does
+    # not end it keeps its dedicated thread until its socket read ends; the
+    # store or the operating system closes the connection (not measured:
+    # STORE-BODY-DISPOSE-SLOW-1).
+    param(
+        [Parameter(Mandatory)][System.Threading.Tasks.Task]$Task,
+        [Parameter()][object]$State
+    )
+    $continueWith = [System.Threading.Tasks.Task].GetMethod('ContinueWith', [type[]]@(
+            [System.Action[System.Threading.Tasks.Task, object]], [object], [System.Threading.CancellationToken],
+            [System.Threading.Tasks.TaskContinuationOptions], [System.Threading.Tasks.TaskScheduler]))
+    $null = $continueWith.Invoke($Task, @((Get-VmfStorageAbandonAction), $State, [System.Threading.CancellationToken]::None,
+            [System.Threading.Tasks.TaskContinuationOptions]::ExecuteSynchronously, [System.Threading.Tasks.TaskScheduler]::Default))
+}
+
+function Test-VmfStorageTaskEnded {
+    # STORE-BODY-DEADLINE-1: waits for a store task at most -TimeoutMs, on this
+    # thread, and says whether it ended. This wait is the ONLY thing that
+    # decides: there is no limit timer, so a read that is still blocked at the
+    # limit is always given up, on one path. Task.WaitAny, not Task.Wait: Wait
+    # throws when the task failed. The task runs on a dedicated thread, which
+    # also ends the wait, so the wait needs no thread-pool thread.
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Threading.Tasks.Task]$Task,
+        [Parameter(Mandatory)][int]$TimeoutMs
+    )
+    [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($Task), $TimeoutMs) -ge 0
+}
+
 function Read-VmfStorageHttpBytes {
-    # The body of an answer, read on this thread without waiting on a Task
-    # (STORE-CALL-SLOW-1). STORE-REQUEST-TIMEOUT-1: with -TimeoutMs, a body
-    # that has not all come in that time ends: the answer is disposed, and
-    # this throws a TimeoutException.
+    # The body of an answer whose headers came, under its limit
+    # (STORE-REQUEST-TIMEOUT-1). A body that has not all come in -TimeoutMs
+    # ends: this throws a TimeoutException at the limit.
+    # STORE-BODY-DEADLINE-1: the body is read on a dedicated thread (a
+    # LongRunning task, the delegate of Get-VmfStorageHttpReadFunc, as
+    # Invoke-VmfStorageGetMany reads its bodies: no runspace, and no thread-pool
+    # thread - STORE-CALL-SLOW-1), and this thread waits for it at most
+    # -TimeoutMs (Test-VmfStorageTaskEnded). Before, the read ran on this thread
+    # under a limit timer whose callback disposed the stream: the read ended
+    # only when that dispose ended it, and the registration's Dispose then
+    # waited for the dispose (CancellationTokenRegistration.Dispose waits for a
+    # callback that runs; Unregister does not - dotnet/runtime,
+    # CancellationTokenRegistration.cs). A 0.4 s limit ended after 8.28 s in CI,
+    # and a 0.3 s limit after 3.08 s on a computer with a stream whose read did
+    # not stop when disposed. A read given up hands -Response to what runs when
+    # it ends, and sets -HandOff.Response, so the caller does not dispose it:
+    # that dispose could be the first one of the stream, and block.
     [OutputType([byte[]])]
     param(
         [Parameter(Mandatory)][System.Net.Http.HttpResponseMessage]$Response,
-        [Parameter()][int]$TimeoutMs = 0
+        [Parameter(Mandatory)][ValidateRange(1, [int]::MaxValue)][int]$TimeoutMs,
+        [Parameter()][hashtable]$HandOff
     )
-    $limit = $null
-    $registration = $null
-    $mem = [System.IO.MemoryStream]::new()
-    try {
-        $stream = Get-VmfStorageBodyStream -Response $Response
-        if ($TimeoutMs -gt 0) {
-            # At the limit the stream the read waits on is disposed, which ends
-            # the read with an IOException at once (MEASURED on this computer,
-            # PowerShell 7.6.9, with the handler draining nothing).
-            $limit = [System.Threading.CancellationTokenSource]::new($TimeoutMs)
-            $registration = $limit.Token.Register((Get-VmfStorageDisposeAction), $stream)
-        }
-        try { $stream.CopyTo($mem) } finally { $stream.Dispose() }
-        $bytes = $mem.ToArray()
-        # The limit fired and disposed the stream, and the read still ended
-        # cleanly: a stream with no Content-Length (a chunked answer) can give
-        # a clean end on dispose, so what was read is not the body.
-        if ($limit -and $limit.IsCancellationRequested) { throw [System.TimeoutException]::new((Get-VmfStoreBodyStoppedText -TimeoutMs $TimeoutMs)) }
-        # A body shorter than its Content-Length is not an answer. MEASURED on
-        # this computer, before the handler stopped draining: a body read
-        # ended at its limit while the handler drained the rest gave a short
-        # body with no error.
-        $short = Get-VmfStorageBodyShortText -Response $Response -Length $bytes.Length
-        if ($short) { throw [System.IO.IOException]::new($short) }
-        , $bytes
+    $stream = Get-VmfStorageBodyStream -Response $Response
+    # Its dispose ends a read that waits on a socket with an IOException
+    # (MEASURED on this computer, PowerShell 7.6.9, with the handler draining
+    # nothing); Start-VmfStorageCancel runs it, never this thread.
+    $source = [System.Threading.CancellationTokenSource]::new()
+    $registration = $source.Token.Register((Get-VmfStorageDisposeAction), $stream)
+    $task = [System.Threading.Tasks.Task]::Factory.StartNew((Get-VmfStorageHttpReadFunc), $stream, [System.Threading.CancellationToken]::None,
+        [System.Threading.Tasks.TaskCreationOptions]::LongRunning, [System.Threading.Tasks.TaskScheduler]::Default)
+    if (-not (Test-VmfStorageTaskEnded -Task $task -TimeoutMs $TimeoutMs)) {
+        Start-VmfStorageCancel -Source $source
+        Step-VmfStorageAbandon -Task $task -State $Response
+        if ($null -ne $HandOff) { $HandOff.Response = $true }
+        throw [System.TimeoutException]::new((Get-VmfStoreBodyStoppedText -TimeoutMs $TimeoutMs))
     }
-    catch {
-        if ($limit -and $limit.IsCancellationRequested) { throw [System.TimeoutException]::new((Get-VmfStoreBodyStoppedText -TimeoutMs $TimeoutMs), $_.Exception) }
-        throw
-    }
-    finally {
-        $mem.Dispose()
-        if ($null -ne $registration) { $registration.Dispose() }
-        if ($limit) { $limit.Dispose() }
-    }
+    # The read ended before the limit, so nothing was cancelled and no callback
+    # runs: the read func disposed the stream itself. A failed read throws its
+    # own error, the one the task holds (not its innermost cause).
+    $null = $registration.Unregister()
+    $source.Dispose()
+    if ($task.IsFaulted) { throw $task.Exception.InnerExceptions[0] }
+    $bytes = $task.Result
+    # A body shorter than its Content-Length is not an answer. MEASURED on
+    # this computer, before the handler stopped draining: a body read ended
+    # at its limit while the handler drained the rest gave a short body with
+    # no error.
+    $short = Get-VmfStorageBodyShortText -Response $Response -Length $bytes.Length
+    if ($short) { throw [System.IO.IOException]::new($short) }
+    , $bytes
 }
 
 function Send-VmfStorageHttpRequest {
@@ -590,6 +715,16 @@ function Send-VmfStorageHttpRequest {
         it writes the wait in -HeaderWait (Ms), and the body has -BodyTimeoutMs
         (with none, the body limit of Get-VmfStoreRequestLimit). The answer is
         disposed on every path.
+
+        STORE-BODY-DEADLINE-1: the wait for headers is the caller's own, as the
+        body read's is. HttpClient.Send runs on a dedicated thread, and this
+        thread waits for it at most -TimeoutMs. Before, Send ran on this thread
+        and its token ended the wait only when the dispose of the connection
+        ended the socket read (dotnet/runtime, HttpConnection.cs): a 0.3 s
+        limit ended after 5 s with a connection whose read did not stop when
+        disposed. A send given up is cancelled on its own thread
+        (Start-VmfStorageCancel), and its request and any late answer are
+        disposed when it ends.
     #>
     [CmdletBinding()]
     param(
@@ -604,7 +739,8 @@ function Send-VmfStorageHttpRequest {
     if ($TimeoutMs -le 0) { $TimeoutMs = (Get-VmfStoreRequestLimit).AttemptMs }
     if ($BodyTimeoutMs -le 0) { $BodyTimeoutMs = (Get-VmfStoreRequestLimit).BodyMs }
     $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method.ToUpperInvariant()), [uri]$Uri)
-    $cts = [System.Threading.CancellationTokenSource]::new($TimeoutMs)
+    $source = [System.Threading.CancellationTokenSource]::new()
+    $sending = $false
     try {
         if ($PSBoundParameters.ContainsKey('Body')) {
             $req.Content = [System.Net.Http.ByteArrayContent]::new([byte[]]@($Body))
@@ -618,37 +754,54 @@ function Send-VmfStorageHttpRequest {
         }
         # STORE-CALL-SLOW-1: Send, not SendAsync(...).GetAwaiter().GetResult().
         # The Functions worker runs each call in a runspace that holds a
-        # thread-pool thread; a wait on a Task needs ANOTHER pool thread to
-        # finish it, and when none is free the pool adds one only after a wait.
-        # MEASURED: about 450 ms a call on the lab install (469 calls, 212 s in
-        # one timer pass) and on this computer with other calls starting; Send
-        # reads and writes a plain HTTP connection on this thread: about 2.5 ms.
-        # Over TLS a reused connection still needs a pool thread for one read,
-        # which is why the pool's minimum is raised (Set-VmfStorageThreadFloor).
-        # STORE-REQUEST-TIMEOUT-1: ResponseHeadersRead, so the token limits
-        # only the wait for the headers; the body is read below, under its own
-        # limit. The answer holds its connection until it is disposed.
+        # thread-pool thread; a wait on a Task that needs ANOTHER pool thread to
+        # finish waits when none is free, and the pool adds one only after a
+        # wait. MEASURED: about 450 ms a call on the lab install (469 calls,
+        # 212 s in one timer pass) and on this computer with other calls
+        # starting; Send reads and writes a plain HTTP connection on the thread
+        # that calls it: about 2.5 ms. Over TLS a reused connection still needs
+        # a pool thread for one read, which is why the pool's minimum is raised
+        # (Set-VmfStorageThreadFloor). STORE-BODY-DEADLINE-1: that thread is a
+        # dedicated one (a LongRunning task), as for the reads sent together;
+        # its end wakes this thread with no pool thread.
+        # STORE-REQUEST-TIMEOUT-1: ResponseHeadersRead, so the wait covers only
+        # the headers; the body is read below, under its own limit. The answer
+        # holds its connection until it is disposed.
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        try {
-            $resp = (Get-VmfStorageHttpClient).Send($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token)
+        $task = [System.Threading.Tasks.Task]::Factory.StartNew((Get-VmfStorageHttpSendFunc), [object[]]@($req, $source.Token), [System.Threading.CancellationToken]::None,
+            [System.Threading.Tasks.TaskCreationOptions]::LongRunning, [System.Threading.Tasks.TaskScheduler]::Default)
+        $sending = $true
+        if (-not (Test-VmfStorageTaskEnded -Task $task -TimeoutMs $TimeoutMs)) {
+            throw [System.TimeoutException]::new((Get-VmfStoreNoAnswerText -TimeoutMs $TimeoutMs))
         }
-        catch {
-            if ($cts.IsCancellationRequested) { throw [System.TimeoutException]::new((Get-VmfStoreNoAnswerText -TimeoutMs $TimeoutMs), $_.Exception) }
-            throw
-        }
+        $sending = $false
+        if ($task.IsFaulted) { throw $task.Exception.InnerExceptions[0] }
+        $resp = $task.Result
+        $handOff = @{}
         try {
             if ($null -ne $HeaderWait) { $HeaderWait.Ms = $clock.Elapsed.TotalMilliseconds }
             $out = [System.Collections.Generic.Dictionary[string, string[]]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($pair in $resp.Headers) { $out[$pair.Key] = [string[]]@($pair.Value) }
             foreach ($pair in $resp.Content.Headers) { $out[$pair.Key] = [string[]]@($pair.Value) }
-            $bytes = Read-VmfStorageHttpBytes -Response $resp -TimeoutMs $BodyTimeoutMs
+            $bytes = Read-VmfStorageHttpBytes -Response $resp -TimeoutMs $BodyTimeoutMs -HandOff $handOff
             [pscustomobject]@{ StatusCode = [int]$resp.StatusCode; Content = [byte[]]$bytes; Headers = $out }
         }
-        finally { $resp.Dispose() }
+        finally { if (-not $handOff.Response) { $resp.Dispose() } }
     }
-    finally { $req.Dispose(); $cts.Dispose() }
+    finally {
+        # A send that has not ended is given up here, on every way out: its
+        # limit, and a stop of the pipeline during the wait (Ctrl+C,
+        # PowerShell.Stop), which ends the wait at its limit and then throws
+        # before any line after it. It is cancelled on its own thread, and owns
+        # its request and its source until it ends. Every other path ends here
+        # with neither in use.
+        if ($sending) {
+            Start-VmfStorageCancel -Source $source
+            Step-VmfStorageAbandon -Task $task -State $req
+        }
+        else { $req.Dispose(); $source.Dispose() }
+    }
 }
-
 function Get-VmfStorageBodyStream {
     # STORE-REQUEST-TIMEOUT-1: the body stream of an answer whose headers came
     # (a seam: a test gives a stream that ends cleanly when disposed).
@@ -691,6 +844,18 @@ function Get-VmfStoreNoAnswerText {
 # runs does not wait for each read in turn, low enough that a fleet-scale store
 # cannot open a thousand sockets from one instance of the service.
 $script:VmfStorageReadLimit = 8
+
+function Select-VmfStorageLateRead {
+    # STORE-BODY-DEADLINE-1: the reads sent together whose deadline has
+    # passed (by task id), the ones Invoke-VmfStorageGetMany gives up. A read
+    # whose deadline has not come goes on.
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][System.Collections.Generic.Dictionary[int, long]]$DueOf,
+        [Parameter(Mandatory)][long]$Now
+    )
+    foreach ($id in @($DueOf.Keys)) { if ($DueOf[$id] -le $Now) { [int]$id } }
+}
 
 function Invoke-VmfStorageGetMany {
     <#
@@ -751,21 +916,28 @@ function Invoke-VmfStorageGetMany {
     $noCancel = [System.Threading.CancellationToken]::None
     $scheduler = [System.Threading.Tasks.TaskScheduler]::Default
     # STORE-REQUEST-TIMEOUT-1: each read sent together is the first attempt
-    # of its request. Its wait for the store's headers has the attempt limit
-    # (a token); once the headers came, its body is read on a thread of its
-    # own under the body limit (a token that disposes the answer). A read sent
-    # again carries only its wait for headers (-SpentMs), so the whole
-    # request keeps its limit and a body that fails is sent again as before.
+    # of its request. Its wait for the store's headers has the attempt limit;
+    # once the headers came, its body is read on a thread of its own under the
+    # body limit. A read sent again carries only its wait for headers
+    # (-SpentMs), so the whole request keeps its limit and a body that fails
+    # is sent again as before.
+    # STORE-BODY-DEADLINE-1: each limit is this loop's own deadline (a
+    # Stopwatch time), not a timer. The wait below ends at the first deadline,
+    # and each read past its deadline is given up (Select-VmfStorageLateRead),
+    # cancelled on its own thread (Start-VmfStorageCancel) and sent again; the
+    # other reads go on. Before, the wait had no time limit, and a read ended
+    # only when the dispose its limit ran ended the socket read.
     $readLimit = Get-VmfStoreRequestLimit
     $readFunc = Get-VmfStorageHttpReadFunc
     $disposeAction = Get-VmfStorageDisposeAction
+    $tick = [System.Diagnostics.Stopwatch]::Frequency / 1000.0
 
     $pending = [System.Collections.Generic.List[System.Threading.Tasks.Task]]::new()
-    $indexOf = [System.Collections.Generic.Dictionary[int, int]]::new()
-    $limitOf = [System.Collections.Generic.Dictionary[int, System.Threading.CancellationTokenSource]]::new()
-    # A body read's answer and its registration, by the body task.
-    $answerOf = [System.Collections.Generic.Dictionary[int, System.Net.Http.HttpResponseMessage]]::new()
-    $hookOf = [System.Collections.Generic.Dictionary[int, System.Threading.CancellationTokenRegistration]]::new()
+    # Each read in flight, by its task: I (its place), Body (a body read, not a
+    # send), Source (what cancels it), Due (its deadline), Req or Answer (what
+    # it holds) and Hook (a body read's registration).
+    $slotOf = [System.Collections.Generic.Dictionary[int, hashtable]]::new()
+    $dueOf = [System.Collections.Generic.Dictionary[int, long]]::new()
     $headMsOf = [System.Collections.Generic.Dictionary[int, double]]::new()
     $again = [System.Collections.Generic.List[int]]::new()
     $spentOf = [System.Collections.Generic.Dictionary[int, double]]::new()
@@ -776,40 +948,63 @@ function Invoke-VmfStorageGetMany {
                 $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, [uri]$Uri[$next])
                 $null = $req.Headers.TryAddWithoutValidation('Authorization', "Bearer $token")
                 $null = $req.Headers.TryAddWithoutValidation('x-ms-version', '2023-11-03')
-                $cts = [System.Threading.CancellationTokenSource]::new($readLimit.AttemptMs)
-                $task = [System.Threading.Tasks.Task]::Factory.StartNew($sendFunc, [object[]]@($req, $cts.Token), $noCancel, $longRunning, $scheduler)
+                $source = [System.Threading.CancellationTokenSource]::new()
+                $task = [System.Threading.Tasks.Task]::Factory.StartNew($sendFunc, [object[]]@($req, $source.Token), $noCancel, $longRunning, $scheduler)
+                $now = [System.Diagnostics.Stopwatch]::GetTimestamp()
                 $pending.Add($task)
-                $indexOf[$task.Id] = $next
-                $limitOf[$task.Id] = $cts
-                $sentAt[$task.Id] = [System.Diagnostics.Stopwatch]::GetTimestamp()
+                $slotOf[$task.Id] = @{ I = $next; Body = $false; Source = $source; Req = $req }
+                $dueOf[$task.Id] = $now + [long]($readLimit.AttemptMs * $tick)
+                $sentAt[$task.Id] = $now
                 $next++
             }
-            $at = [System.Threading.Tasks.Task]::WaitAny($pending.ToArray())
+            $now = [System.Diagnostics.Stopwatch]::GetTimestamp()
+            # Every read in flight has a deadline, so the wait is never endless.
+            $waitMs = -1
+            foreach ($due in $dueOf.Values) {
+                $leftMs = [Math]::Max(0, [Math]::Ceiling(($due - $now) / $tick))
+                if ($waitMs -lt 0 -or $leftMs -lt $waitMs) { $waitMs = [int]$leftMs }
+            }
+            $at = [System.Threading.Tasks.Task]::WaitAny($pending.ToArray(), $waitMs)
+            if ($at -lt 0) {
+                foreach ($lateId in @(Select-VmfStorageLateRead -DueOf $dueOf -Now ([System.Diagnostics.Stopwatch]::GetTimestamp()))) {
+                    $late = $pending | Where-Object { $_.Id -eq $lateId } | Select-Object -First 1
+                    $slot = $slotOf[$lateId]
+                    $null = $pending.Remove($late); $null = $slotOf.Remove($lateId); $null = $dueOf.Remove($lateId)
+                    $i = $slot.I
+                    $tookMs = & $readMs $lateId
+                    Start-VmfStorageCancel -Source $slot.Source
+                    # The read owns what it holds until it ends: a dispose here
+                    # could be the first one of its stream, and block.
+                    Step-VmfStorageAbandon -Task $late -State $(if ($slot.Body) { $slot.Answer } else { $slot.Req })
+                    Add-VmfCallTiming -Kind store -Method GET -Target $Uri[$i] -Status 0 -DurationMs $tookMs -Overlapped
+                    $again.Add($i); $spentOf[$i] = if ($slot.Body) { $headMsOf[$i] } else { $tookMs }
+                }
+                continue
+            }
             $task = $pending[$at]
             $pending.RemoveAt($at)
-            $i = $indexOf[$task.Id]
+            $slot = $slotOf[$task.Id]; $null = $slotOf.Remove($task.Id); $null = $dueOf.Remove($task.Id)
+            $i = $slot.I
             $tookMs = & $readMs $task.Id
-            # A body read whose limit fired is not the body, even when its read
-            # ended cleanly (a chunked answer can end so on dispose).
-            $cut = $limitOf[$task.Id].IsCancellationRequested
-            $limitOf[$task.Id].Dispose(); $null = $limitOf.Remove($task.Id)
-            if ($answerOf.ContainsKey($task.Id)) {
-                # The body of a read whose headers came.
-                $resp = $answerOf[$task.Id]; $null = $answerOf.Remove($task.Id)
-                $hookOf[$task.Id].Dispose(); $null = $hookOf.Remove($task.Id)
+            if ($slot.Body) {
+                # The body of a read whose headers came. It ended before its
+                # deadline, so nothing was cancelled and no callback runs.
+                $null = $slot.Hook.Unregister()
+                $slot.Source.Dispose()
                 try {
-                    $code = [int]$resp.StatusCode
-                    if ($task.IsFaulted -or $task.IsCanceled -or $cut) {
+                    if ($task.IsFaulted -or $task.IsCanceled) {
                         Add-VmfCallTiming -Kind store -Method GET -Target $Uri[$i] -Status 0 -DurationMs $tookMs -Overlapped
                         $again.Add($i); $spentOf[$i] = $headMsOf[$i]; continue
                     }
+                    $code = [int]$slot.Answer.StatusCode
                     Add-VmfCallTiming -Kind store -Method GET -Target $Uri[$i] -Status $code -DurationMs $tookMs -Overlapped
                     # The store is UTF-8, and blobs are served application/octet-stream.
                     $out[$i] = [pscustomobject]@{ StatusCode = $code; Content = [System.Text.Encoding]::UTF8.GetString([byte[]]$task.Result) }
                 }
-                finally { $resp.Dispose() }
+                finally { $slot.Answer.Dispose() }
                 continue
             }
+            $slot.Source.Dispose()
             if ($task.IsFaulted -or $task.IsCanceled) {
                 Add-VmfCallTiming -Kind store -Method GET -Target $Uri[$i] -Status 0 -DurationMs $tookMs -Overlapped
                 $again.Add($i); $spentOf[$i] = $tookMs; continue
@@ -823,32 +1018,32 @@ function Invoke-VmfStorageGetMany {
             }
             # The headers came: read the body under the body limit.
             $headMsOf[$i] = $tookMs
-            $bodyLimit = $null
             try {
                 $bodyStream = Get-VmfStorageBodyStream -Response $resp
-                $bodyLimit = [System.Threading.CancellationTokenSource]::new($readLimit.BodyMs)
-                $hook = $bodyLimit.Token.Register($disposeAction, $bodyStream)
+                $bodySource = [System.Threading.CancellationTokenSource]::new()
+                $hook = $bodySource.Token.Register($disposeAction, $bodyStream)
                 $bodyTask = [System.Threading.Tasks.Task]::Factory.StartNew($readFunc, $bodyStream, $noCancel, $longRunning, $scheduler)
             }
             catch {
                 $resp.Dispose()
-                if ($bodyLimit) { $bodyLimit.Dispose() }
                 throw
             }
             $pending.Add($bodyTask)
-            $indexOf[$bodyTask.Id] = $i
-            $limitOf[$bodyTask.Id] = $bodyLimit
-            $answerOf[$bodyTask.Id] = $resp
-            $hookOf[$bodyTask.Id] = $hook
+            $slotOf[$bodyTask.Id] = @{ I = $i; Body = $true; Source = $bodySource; Answer = $resp; Hook = $hook }
+            $dueOf[$bodyTask.Id] = [System.Diagnostics.Stopwatch]::GetTimestamp() + [long]($readLimit.BodyMs * $tick)
             $sentAt[$bodyTask.Id] = $sentAt[$task.Id]
         }
     }
     finally {
-        # What a read this batch did not wait for left (an error above): its
-        # limit, its registration and its answer, which holds a connection.
-        foreach ($left in @($limitOf.Values)) { $left.Cancel(); $left.Dispose() }
-        foreach ($left in @($hookOf.Values)) { $left.Dispose() }
-        foreach ($left in @($answerOf.Values)) { $left.Dispose() }
+        # What a read this batch did not wait for left (an error above): each
+        # is cancelled on its own thread and disposes what it holds when it
+        # ends, as a read given up at its deadline does.
+        foreach ($leftId in @($slotOf.Keys)) {
+            $slot = $slotOf[$leftId]
+            $left = $pending | Where-Object { $_.Id -eq $leftId } | Select-Object -First 1
+            Start-VmfStorageCancel -Source $slot.Source
+            if ($left) { Step-VmfStorageAbandon -Task $left -State $(if ($slot.Body) { $slot.Answer } else { $slot.Req }) }
+        }
     }
     Add-VmfCallTiming -Kind store -Operation 'read many' -DurationMs $batchClock.Elapsed.TotalMilliseconds -TimeOnly
     foreach ($i in $again) { $out[$i] = Invoke-VmfStorageRequest -Method GET -Uri $Uri[$i] -SpentMs $spentOf[$i] }

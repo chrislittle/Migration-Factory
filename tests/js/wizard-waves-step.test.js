@@ -636,14 +636,16 @@ test('PLAN-FAIL: NO ANSWER - after the quiet time it says nothing arrived, and k
 
 test('PLAN-FAIL: the watch of a page that has gone ends', async () => {
   const page = freshPage(`?run=${ASSESS}&project=${PROJECT}&plan=1`);
-  page.watchTimeout.ms = 5000;
+  // TIMING-TESTS-SWEEP-1: the deadline is far from the bound below, and the
+  // bound far from the next tick, so a busy runner reaches neither.
+  page.watchTimeout.ms = 30000;
   await pressBuild(page);
   const mine = globalThis.planWatch;
   // The person goes Back: the page is a different page now.
   globalThis.planWatch = null;
   const t0 = Date.now();
   await mine.done;
-  ok(Date.now() - t0 < 2000, `the watch ended at its next tick, not at its deadline: ${Date.now() - t0} ms`);
+  ok(Date.now() - t0 < 10000, `the watch ended at its next tick, not at its deadline: ${Date.now() - t0} ms`);
 });
 
 // WAVE-SIZE-REMOVE-1 (2026-11-08): no "Most machines in one wave". A

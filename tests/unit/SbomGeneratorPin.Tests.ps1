@@ -1,12 +1,12 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
-# SBOM-GEN-DRIFT-1: the daily drift check watches the SBOM generator.
+# SBOM-GEN-DRIFT-1: the weekly drift check watches the SBOM generator.
 #
 # SBOM-1 pins the generator the release workflow runs (syft,
 # infra/sbom-generator.json) by its version and the sha256 of its Windows
 # file. Nothing watched the pin, so a newer syft that fixes a defect, or a
 # GitHub advisory against the pinned one, went unreported. Now:
 #   - infra/part-versions.json names the pin under pinnedElsewhere, and its
-#     check is tools/Test-VmfPartPinDrift.ps1 - the script the daily
+#     check is tools/Test-VmfPartPinDrift.ps1 - the script the weekly
 #     upstream-drift workflow already runs, so its findings reach the drift
 #     issue with no change to the workflow;
 #   - a newer release, a pin newer than every release, and a GitHub advisory
@@ -126,8 +126,8 @@ Describe 'SBOM-GEN-DRIFT-1: the pin names its check' {
     }
 
     # PUBLIC-SYNC-1: this repository's workflows do not ship to the public one.
-    It 'the daily drift workflow runs the part pin drift check, so the findings reach its issue' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.yml'))) {
-        $workflow = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.yml'))
+    It 'the weekly drift workflow runs the part pin drift check, so the findings reach its issue' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.md'))) {
+        $workflow = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.md'))
         $workflow | Should -Match '\$parts = \./tools/Test-VmfPartPinDrift\.ps1\s'
         $workflow | Should -Match '@\(\$parts\.Drifted\)'
     }

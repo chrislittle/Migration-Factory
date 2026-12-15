@@ -13,7 +13,7 @@
 #>
 
 $ErrorActionPreference = 'Stop'
-$script:VERSION = '1.4.0'
+$script:VERSION = '1.5.0'
 # The lowest Windows Server release Microsoft lists for MANA (driver-floors.json).
 $script:LowestListedName = 'Windows Server 2016'
 $script:LowestListedBuild = '10.0.14393'
@@ -30,28 +30,86 @@ function Add-Fact {
     $script:facts[$Name] = [string]$Value
 }
 
+function Invoke-HttpGetWithLimit {
+    <#
+        GUEST-HTTP-WHOLE-LIMIT-1: one HTTP GET with ONE limit for the whole
+        answer, headers and body. It gives the body as text, or writes it to
+        -OutFile, and throws 'No whole answer came in N seconds' when the
+        answer is not whole in the limit. Nothing is left of a part of a file.
+
+        Microsoft, HttpWebRequest (.NET Framework 4.8): Timeout "applies to
+        the entire request and response" of GetResponse, and ReadWriteTimeout
+        "controls the time-out for the Read method" of the response stream,
+        300,000 ms by default - for one read. So a server that sends its
+        headers and then one byte now and then holds a read of the body, or
+        the close of an answer whose body is not read, past any limit; and
+        WebClient has no time limit at all. So: Timeout holds the connection
+        and the headers to the time left, then each read of the body is
+        asynchronous (Timeout "has no effect on asynchronous requests") and
+        waits only for the time left. When no time is left, Abort cancels the
+        request. Windows PowerShell 5.1: no callback and no Add-Type.
+
+        The same function is in each Windows guest script that asks a web
+        server; tests/unit/GuestHttpWholeLimit.Tests.ps1 holds the copies equal.
+    #>
+    param([string]$Uri, [int]$LimitMs, [hashtable]$Headers = @{}, [switch]$WithoutProxy, [string]$OutFile = '')
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $limitText = 'No whole answer came in {0} seconds' -f ($LimitMs / 1000)
+    $req = [System.Net.WebRequest]::Create($Uri)
+    # No proxy for the Instance Metadata Service: Microsoft says a default
+    # client proxy must be overridden.
+    if ($WithoutProxy) { $req.Proxy = $null }
+    foreach ($key in $Headers.Keys) { $req.Headers.Add([string]$key, [string]$Headers[$key]) }
+    $req.Timeout = $LimitMs
+    $resp = $null
+    $sink = $null
+    $whole = $false
+    try {
+        try { $resp = $req.GetResponse() }
+        catch {
+            $inner = $_.Exception.InnerException
+            # An error answer holds a connection open until it is closed, and
+            # .NET Framework allows two per host.
+            if ($inner -and $inner.PSObject.Properties['Response'] -and $inner.Response) { $inner.Response.Close() }
+            if ($inner -and $inner.PSObject.Properties['Status'] -and [string]$inner.Status -eq 'Timeout') { throw $limitText }
+            throw
+        }
+        $stream = $resp.GetResponseStream()
+        if ($OutFile) { $sink = [System.IO.File]::Create($OutFile) } else { $sink = New-Object System.IO.MemoryStream }
+        $buffer = New-Object byte[] 65536
+        while ($true) {
+            $read = $stream.BeginRead($buffer, 0, $buffer.Length, $null, $null)
+            $left = [int][Math]::Max(0, $LimitMs - $clock.ElapsedMilliseconds)
+            if (-not $read.AsyncWaitHandle.WaitOne($left)) { throw $limitText }
+            $count = $stream.EndRead($read)
+            if ($count -le 0) { break }
+            $sink.Write($buffer, 0, $count)
+        }
+        $whole = $true
+        if (-not $OutFile) { return [System.Text.Encoding]::UTF8.GetString($sink.ToArray()) }
+    }
+    finally {
+        # Abort before the close: a close of an answer whose body is not read
+        # to the end can wait to read the rest.
+        if (-not $whole) { $req.Abort() }
+        if ($sink) { $sink.Dispose() }
+        if ($resp) { $resp.Close() }
+        if ($OutFile -and -not $whole) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Send-VfTraffic {
     # AN-TRAFFIC-VERIFY-1: three Instance Metadata Service requests, 0.3
     # seconds apart (inside its limit of 5 requests a second), so the machine
     # sent traffic just before the counters are read. Header Metadata: true,
     # and no proxy - Windows PowerShell 5.1 has no -NoProxy (VERIFY-FP-1). An
     # answer is not needed; a machine that never reaches the service still
-    # sent the requests.
+    # sent the requests. GUEST-HTTP-WHOLE-LIMIT-1: 1 second for the whole
+    # answer of each request, its body included.
     $uri = 'http://169.254.169.254/metadata/instance/compute?api-version=2023-07-01'
     for ($i = 0; $i -lt 3; $i++) {
-        try {
-            $req = [System.Net.WebRequest]::Create($uri)
-            $req.Proxy = $null
-            $req.Headers.Add('Metadata', 'true')
-            $req.Timeout = 1000
-            $resp = $req.GetResponse()
-            $resp.Close()
-        }
-        catch {
-            # An error answer holds a connection open until it is closed.
-            $inner = $_.Exception.InnerException
-            if ($inner -and $inner.PSObject.Properties['Response'] -and $inner.Response) { $inner.Response.Close() }
-        }
+        try { $null = Invoke-HttpGetWithLimit -Uri $uri -LimitMs 1000 -Headers @{ Metadata = 'true' } -WithoutProxy }
+        catch { $null = $_ }
         Start-Sleep -Milliseconds 300
     }
 }

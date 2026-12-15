@@ -1,4 +1,4 @@
-# Server-side encryption of Azure managed disks - Azure Virtual Machines | Microsoft Learn
+# Server-side encryption of Azure managed disks - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets ✔️ Uniform scale sets
 

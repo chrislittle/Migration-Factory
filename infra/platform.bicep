@@ -301,7 +301,7 @@ module publishIdentity 'br/public:avm/res/managed-identity/user-assigned-identit
   }
 }
 
-module store 'br/public:avm/res/storage/storage-account:0.33.2' = {
+module store 'br/public:avm/res/storage/storage-account:0.33.4' = {
   name: 'vmf-store-deploy'
   params: {
     name: storeName

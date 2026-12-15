@@ -1,4 +1,4 @@
-# Migrate a Windows virtual machine from unmanaged disks to managed disks - Azure Virtual Machines | Microsoft Learn
+# Migrate a Windows virtual machine from unmanaged disks to managed disks - Azure Virtual Machines
 
 **Applies to:** ✔️ Windows VMs
 

@@ -639,28 +639,62 @@ Describe 'ConvertTo-VmfTagTable (P1-6 regression)' {
 # waits, as it does in every other long wait (EVAL-H1).
 Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs' {
     BeforeAll {
-        # A job that ends after $Ms with a Run Command answer, or throws.
-        function Global:New-RcJob([int]$Ms, [string]$Message = '{"result":"PASS"}', [string]$Throw) {
-            $j = Start-ThreadJob -ArgumentList $Ms, $Message, $Throw -ScriptBlock {
-                param($ms, $msg, $err)
-                # Short steps, so a stop ends it between two of them.
-                $until = [datetime]::UtcNow.AddMilliseconds($ms)
-                while ([datetime]::UtcNow -lt $until) { [System.Threading.Thread]::Sleep(20) }
+        # A job that gives a Run Command answer, or throws, when the wait has
+        # read its clock (Get-VmfRunCommandElapsedMs) $Reads times; at once
+        # with 0. -Never: it never answers, and only a stop or a removal ends it.
+        # MAIN-RED-TIMING-1: the job ended after a time on the real clock
+        # (2.5 s), so the count of clock reads, which these tests assert, was
+        # the count of 40 ms polls that fit in 2.5 s: on a busy CI runner 3
+        # where the test needed 9 (main run 49442423148, share 1). The end of
+        # the job now comes from the clock the wait reads, so the count is the
+        # same on any machine.
+        function Global:New-RcJob([int]$Reads = 0, [string]$Message = '{"result":"PASS"}', [string]$Throw, [switch]$Never) {
+            $gate = [System.Threading.ManualResetEventSlim]::new($false)
+            $j = Start-ThreadJob -ArgumentList $gate, $Message, $Throw -ScriptBlock {
+                param($gate, $msg, $err)
+                # Short steps, so a stop ends it between two of them. A test
+                # that never lets the job end fails at 120 s; it never hangs.
+                $guard = [System.Diagnostics.Stopwatch]::StartNew()
+                while (-not $gate.Wait(20)) {
+                    if ($guard.ElapsedMilliseconds -gt 120000) { throw 'New-RcJob: the test never let this job answer.' }
+                }
                 if ($err) { throw $err }
                 [pscustomobject]@{ Value = @([pscustomobject]@{ Message = $msg }) }
             }
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
             while ($j.State -eq 'NotStarted' -and $clock.ElapsedMilliseconds -lt 30000) { [System.Threading.Thread]::Sleep(10) }
             $global:RcJobs.Add($j)
+            $entry = [pscustomobject]@{ Job = $j; Gate = $gate; Reads = $Reads; Count = 0; Never = [bool]$Never }
+            $global:RcPending.Add($entry)
+            if (-not $Never -and $Reads -le 0) { Complete-RcJob $entry }
             $j
+        }
+        # Lets the job answer, and waits until it has: the next poll of the
+        # wait then finds it finished, so the wait reads the clock no more.
+        function Global:Complete-RcJob($Entry) {
+            $Entry.Gate.Set()
+            $null = $Entry.Job.Finished.WaitOne(30000)
+            $null = $global:RcPending.Remove($Entry)
+        }
+        # One read of the clock of a wait: it counts for the oldest job that
+        # still runs (the waits come one after another), and that job answers
+        # at its last read. Each stand-in of Get-VmfRunCommandElapsedMs calls it.
+        function Global:Step-RcClock {
+            $entry = @($global:RcPending | Where-Object { -not $_.Never -and $_.Job.State -eq 'Running' }) | Select-Object -First 1
+            if (-not $entry) { return }
+            $entry.Count++
+            if ($entry.Count -ge $entry.Reads) { Complete-RcJob $entry }
         }
         $script:rcLimitAtLoad = InModuleScope VmMigrationFactory { $script:VmfRunCommandAnswerLimitMs }
         $script:rcPollAtLoad = InModuleScope VmMigrationFactory { $script:VmfRunCommandPollMs }
     }
-    AfterAll { Remove-Item 'function:\New-RcJob' -ErrorAction SilentlyContinue }
+    AfterAll { Remove-Item 'function:\New-RcJob', 'function:\Complete-RcJob', 'function:\Step-RcClock' -ErrorAction SilentlyContinue }
     BeforeEach {
         $global:RcJobs = [System.Collections.Generic.List[object]]::new()
+        $global:RcPending = [System.Collections.Generic.List[object]]::new()
         InModuleScope VmMigrationFactory { $script:VmfRunCommandPollMs = 40; $script:VmfRunCommandAnswerLimitMs = 20000; $script:rcBeats = 0 }
+        # The real clock of the wait, and each read counts for the job.
+        Mock -ModuleName VmMigrationFactory Get-VmfRunCommandElapsedMs { Step-RcClock; $Clock.ElapsedMilliseconds }
     }
     AfterEach {
         InModuleScope VmMigrationFactory {
@@ -676,20 +710,35 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
         ($script:rcPollAtLoad / 1000) | Should -BeLessThan ($lease / 10)
     }
 
+    # MAIN-RED-TIMING-1: the counts below are exact only when the job has
+    # ended by the time its last read returns: else the next poll reads the
+    # clock again on a busy machine.
+    It 'the stand-in job answers at its last read of the clock, and has ended when that read returns' {
+        $j = New-RcJob -Reads 2 -Message 'the answer'
+        Step-RcClock
+        $j.State | Should -Be 'Running' -Because 'one read of two'
+        Step-RcClock
+        $j.State | Should -Be 'Completed'
+        $j.Finished.WaitOne(0) | Should -BeTrue
+        (Receive-Job -Job $j).Value[0].Message | Should -Be 'the answer'
+        $now = New-RcJob -Message 'at once'
+        $now.State | Should -Be 'Completed' -Because 'a job with no reads has answered before the wait starts'
+    }
+
     It 'sends the call as a job and renews the lease while the script runs, then gives the answer' {
-        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 600 -Message '{"result":"FIXED"}' }
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Reads 4 -Message '{"result":"FIXED"}' }
         InModuleScope VmMigrationFactory {
             $script:VmfOpHeartbeat = { $script:rcBeats++ }
             $out = Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo'
             $out | Should -Be '{"result":"FIXED"}'
-            $script:rcBeats | Should -BeGreaterOrEqual 3 -Because 'a 600 ms script with a 40 ms poll ticks many times'
+            $script:rcBeats | Should -Be 4 -Because 'the job answers at the 4th read of the clock, one read in each poll, after the renewal'
         }
         Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter { $AsJob }
         @(Get-Job -Id $global:RcJobs[0].Id -ErrorAction SilentlyContinue).Count | Should -Be 0 -Because 'the job is removed'
     }
 
     It 'a lost lease while the script runs stops the wait at once, and the job is removed' {
-        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 20000 }
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Never }
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         InModuleScope VmMigrationFactory {
             $script:VmfOpHeartbeat = { throw "Lease for 'vm-a' is held by 'worker-2', not 'worker-1' - abandon this VM." }
@@ -701,7 +750,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
     }
 
     It 'a script with no answer at the limit is stopped, and the error is not read as temporary (no second run)' {
-        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 20000 }
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Never }
         Mock -ModuleName VmMigrationFactory Stop-Job { Microsoft.PowerShell.Core\Stop-Job -Job $Job }
         InModuleScope VmMigrationFactory {
             $script:VmfRunCommandAnswerLimitMs = 300
@@ -716,7 +765,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
     }
 
     It 'an error of the call reaches the caller as it was' {
-        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Ms 50 -Throw 'Conflict: Run command extension execution is in progress.' }
+        Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand { New-RcJob -Reads 0 -Throw 'Conflict: Run command extension execution is in progress.' }
         InModuleScope VmMigrationFactory {
             { Invoke-VmfRunCommand -ResourceGroupName 'rg-a' -Name 'vm-a' -CommandId RunShellScript -ScriptString 'echo' } |
                 Should -Throw '*Run command extension execution is in progress*'
@@ -738,7 +787,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 New-VmfStateDoc -RunPath $rp -RunId 'rcl' -VmId $id | Out-Null
             }
             Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand {
-                New-RcJob -Ms 400 -Message '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'
+                New-RcJob -Reads 6 -Message '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'
             }
         }
         AfterEach { if ($script:grp -and (Test-Path $script:grp)) { [System.IO.Directory]::Delete($script:grp, $true) } }
@@ -753,7 +802,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 }
                 $doc = Invoke-VmfGuestScriptOnVm -ScriptName 'mana-check.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
                 $doc.result | Should -Be 'READY'
-                $script:rcBeats | Should -BeGreaterOrEqual 3 -Because 'the wait went on renewing after the store error'
+                $script:rcBeats | Should -Be 7 -Because 'one renewal before the call, and one in each of the 6 polls until the job answered: the wait went on renewing after the store error'
             }
             Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly
         }
@@ -791,10 +840,14 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
             # clock. $global:RcTick is the most reads of any one clock.
             $global:RcTick = 0
             $global:RcTicks = @{}
+            # MAIN-RED-TIMING-1: the job of a script answers at this read of the
+            # clock of its wait, never at a time on the real clock.
+            $global:RcReadsToAnswer = 12
             $global:RcClockCap = 630000
             # The limit at its real value: the mocked clock counts minutes.
             InModuleScope VmMigrationFactory { $script:VmfRunCommandAnswerLimitMs = 5700000 }
             Mock -ModuleName VmMigrationFactory Get-VmfRunCommandElapsedMs {
+                Step-RcClock
                 $k = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($Clock)
                 $global:RcTicks[$k] = 1 + [int]$global:RcTicks[$k]
                 $global:RcTick = [math]::Max($global:RcTick, $global:RcTicks[$k])
@@ -810,8 +863,8 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
             # The neutral script after a changing script (RUNCMD-REPLAY-1)
             # answers at once, so its wait writes no line.
             Mock -ModuleName VmMigrationFactory Invoke-AzVMRunCommand {
-                $ms = if ($ScriptString -match 'neutral-mark') { 0 } else { 2500 }
-                New-RcJob -Ms $ms -Message '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'
+                $reads = if ($ScriptString -match 'neutral-mark') { 0 } else { $global:RcReadsToAnswer }
+                New-RcJob -Reads $reads -Message '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'
             }
             function Global:Get-RcWaitLines([string]$RunPath) {
                 @(InModuleScope VmMigrationFactory -Parameters @{ rp = $RunPath } { param($rp) Read-VmfEvents -RunPath $rp -Step 'guestWait' })
@@ -840,7 +893,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 $l.outcome | Should -Be 'info'
                 $l.vmId | Should -Be $script:gvm
             }
-            $global:RcTick | Should -BeGreaterThan 11 -Because 'the clock went past 10.5 minutes and stayed there, so no third line came'
+            $global:RcTick | Should -Be $global:RcReadsToAnswer -Because 'the job answers at the 12th read of the clock: past 10.5 minutes, where it stays, so no third line came'
             Should -Invoke -ModuleName VmMigrationFactory Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter { $ScriptString -match 'kernel' -and $ScriptString -notmatch 'neutral-mark' }
         }
 
@@ -849,6 +902,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
         # next 5-minute mark after it (20), not one line for each mark missed.
         It 'a clock that jumps from 4 to 16 minutes gives one line at 16, and the next at 20' {
             Mock -ModuleName VmMigrationFactory Get-VmfRunCommandElapsedMs {
+                Step-RcClock
                 $k = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($Clock)
                 $global:RcTicks[$k] = 1 + [int]$global:RcTicks[$k]
                 $global:RcTick = [math]::Max($global:RcTick, $global:RcTicks[$k])
@@ -860,7 +914,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 $null = Invoke-VmfGuestScriptOnVm -ScriptName 'mana-check.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
             }
             $lines = Get-RcWaitLines $script:grp
-            $global:RcTick | Should -BeGreaterThan 8 -Because 'the wait read the clock past the jump to 20 minutes'
+            $global:RcTick | Should -Be $global:RcReadsToAnswer -Because 'the job answers at the 12th read: the wait read the clock past the jump to 20 minutes'
             @($lines | ForEach-Object { $_.detail }) | Should -Be @(
                 'The product sent a script to the machine 16 minutes ago. It waits for the result from Run Command.',
                 'The product sent a script to the machine 20 minutes ago. It waits for the result from Run Command.')
@@ -903,7 +957,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 $null = Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
             }
             (Get-RcWaitLines $script:grp).Count | Should -Be 0
-            $global:RcTick | Should -BeGreaterThan 5 -Because 'the wait read the clock several times'
+            $global:RcTick | Should -Be $global:RcReadsToAnswer -Because 'the wait read the clock until the job answered, past 5 minutes'
         }
 
         It 'the clock that writes the lines is the clock of the 95-minute limit' {
@@ -929,7 +983,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 }
                 $doc = Invoke-VmfGuestScriptOnVm -ScriptName 'kernel-update.sh' -ResourceGroupName 'rg-a' -VmName 'vm-a' -VmId $id -RunPath $rp
                 $doc.result | Should -Be 'READY'
-                $script:rcBeats | Should -BeGreaterThan 8
+                $script:rcBeats | Should -Be 14 -Because 'one renewal before each of the two calls, and one in each of the 12 polls of the kernel update'
             }
             $all = Get-RcWaitLines $script:grp
             $failed = @($all | Where-Object { $_.outcome -eq 'warn' })
@@ -971,7 +1025,7 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 $out | Should -BeExactly '{"schema":"vmf.guest/2","script":"x","version":"1.0.0","result":"READY","checks":[{"name":"a","status":"INFO"}]}'                # The wait itself gives one object, the answer: Invoke-VmfRunCommand
                 # above reads .Value through member enumeration, which hides an
                 # extra object.
-                $got = @(Wait-VmfRunCommandAnswer -Answer (New-RcJob -Ms 2500 -Message 'the answer') -Name 'vm-a' `
+                $got = @(Wait-VmfRunCommandAnswer -Answer (New-RcJob -Reads $global:RcReadsToAnswer -Message 'the answer') -Name 'vm-a' `
                     -OnWait { param($Kind, $Value) 'output of the caller' })
                 $got.Count | Should -Be 1
                 $got[0].Value[0].Message | Should -BeExactly 'the answer'

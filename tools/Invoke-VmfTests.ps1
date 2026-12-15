@@ -30,7 +30,7 @@
 param(
     # The version infra/part-versions.json pins, which .github/workflows/ci.yml
     # installs. Move it with tools/Test-VmfPartPinDrift.ps1 -UpdateBaseline.
-    [Parameter()][string]$PesterVersion = '5.9.1',
+    [Parameter()][string]$PesterVersion = '5.9.2',
     [Parameter()][string]$TestPath = 'tests/unit',
     # Skip the slow gates when you want the suite alone.
     [Parameter()][switch]$TestsOnly,

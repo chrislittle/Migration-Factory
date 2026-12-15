@@ -308,3 +308,68 @@ Describe 'AN-AMDV7-VF-GAP-1: a new attempt starts a new wait' {
         }
     }
 }
+
+Describe 'AN-MELLANOX-WORDS-1: the Verifying line names the adapter that carries accelerated networking' {
+    # In a lab move to B2ls_v2 the line said "Accelerated networking is in use
+    # on an SR-IOV virtual function that is not MANA". An operator read "not
+    # MANA" as a warning, but it was the Mellanox adapter, which is accelerated
+    # networking hardware as MANA is (the accelerated networking overview lists
+    # ConnectX-3, ConnectX-4 Lx, ConnectX-5 and MANA). Words only: the outcome
+    # of each case stays as it was.
+    BeforeAll {
+        function Global:AmwLine {
+            param([string]$Fabric, [string]$Detail, [bool]$SawTraffic)
+            InModuleScope VmMigrationFactory -Parameters @{ f = @{ Bound = $true; Fabric = $Fabric; Detail = $Detail }; t = $SawTraffic } {
+                Get-VmfAcceleratedAdapterLine -Fabric $f -SawTraffic $t
+            }
+        }
+        $script:notRead = 'The product could not read its traffic counters, so it cannot say that accelerated networking is in use.'
+    }
+    AfterAll { Remove-Item Function:\AmwLine -ErrorAction SilentlyContinue }
+
+    It 'MANA keeps its two lines and outcomes' {
+        $l = Global:AmwLine -Fabric 'mana' -Detail 'using MANA driver' -SawTraffic $true
+        $l.Outcome | Should -Be 'ok'
+        $l.Detail | Should -Be 'The network adapter is MANA, and accelerated networking is in use.'
+        $l = Global:AmwLine -Fabric 'mana' -Detail 'Ethernet 3' -SawTraffic $false
+        $l.Outcome | Should -Be 'warn'
+        $l.Detail | Should -Be "The network adapter is MANA. $script:notRead"
+    }
+
+    # Fix round: mana-check.sh writes the line for any driver that matches
+    # ^mlx[45] (case-insensitive), so mlx4_en is Mellanox too. An exact
+    # mlx[45]_core match left it in a fallback with no word "Mellanox".
+    It 'Linux <drv>: the adapter is Mellanox, named by its driver' -ForEach @(
+        @{ drv = 'mlx5_core' }, @{ drv = 'mlx4_core' }, @{ drv = 'mlx4_en' }) {
+        $l = Global:AmwLine -Fabric 'sriov' -Detail "using $drv (SR-IOV VF, up)" -SawTraffic $true
+        $l.Outcome | Should -Be 'info'
+        $l.Detail | Should -Be "The network adapter is Mellanox ($drv), and accelerated networking is in use."
+        $l = Global:AmwLine -Fabric 'sriov' -Detail "using $drv (SR-IOV VF, up)" -SawTraffic $false
+        $l.Outcome | Should -Be 'warn'
+        $l.Detail | Should -Be "The network adapter is Mellanox ($drv). $script:notRead"
+    }
+
+    It 'Windows: the adapter is Mellanox, named by the adapter description that Windows shows (<desc>)' -ForEach @(
+        @{ desc = 'Mellanox ConnectX-4 Lx Virtual Ethernet Adapter' },
+        @{ desc = 'NVIDIA ConnectX-5 Virtual Adapter #2' }) {
+        $l = Global:AmwLine -Fabric 'sriov' -Detail "Ethernet 2 ($desc)" -SawTraffic $true
+        $l.Outcome | Should -Be 'info'
+        $l.Detail | Should -Be "The network adapter is Mellanox ($desc), and accelerated networking is in use."
+        $l = Global:AmwLine -Fabric 'sriov' -Detail "Ethernet 2 ($desc)" -SawTraffic $false
+        $l.Outcome | Should -Be 'warn'
+        $l.Detail | Should -Be "The network adapter is Mellanox ($desc). $script:notRead"
+    }
+
+    It 'Windows with two adapters up: the line names the first one' {
+        (Global:AmwLine -Fabric 'sriov' -Detail 'Ethernet 2 (Mellanox ConnectX-5 Virtual Adapter), Ethernet 4 (Mellanox ConnectX-5 Virtual Adapter #2)' -SawTraffic $true).Detail |
+            Should -Be 'The network adapter is Mellanox (Mellanox ConnectX-5 Virtual Adapter), and accelerated networking is in use.'
+    }
+
+    It 'no line says "not MANA" or names SR-IOV' {
+        foreach ($d in 'using mlx5_core (SR-IOV VF, up)', 'using mlx4_en (SR-IOV VF, up)', 'Ethernet 2 (Mellanox ConnectX-5 Virtual Adapter)') {
+            foreach ($t in $true, $false) {
+                (Global:AmwLine -Fabric 'sriov' -Detail $d -SawTraffic $t).Detail | Should -Not -Match 'not MANA|SR-IOV'
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# Azure support for Generation 2 VMs - Azure Virtual Machines | Microsoft Learn
+# Azure support for Generation 2 VMs - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets ✔️ Uniform scale sets
 

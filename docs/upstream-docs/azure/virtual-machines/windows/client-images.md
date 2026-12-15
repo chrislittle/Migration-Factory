@@ -1,4 +1,4 @@
-# Use Windows client images in Azure - Azure Virtual Machines | Microsoft Learn
+# Use Windows client images in Azure - Azure Virtual Machines
 
 **Applies to:** ✔️ Windows VMs
 

@@ -1,4 +1,4 @@
-# Modernize to the v5 VM series - Azure Virtual Machines | Microsoft Learn
+# Modernize to the v5 VM series - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs
 

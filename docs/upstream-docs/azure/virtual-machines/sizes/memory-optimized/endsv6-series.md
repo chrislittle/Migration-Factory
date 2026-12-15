@@ -1,4 +1,4 @@
-# Endsv6 size series - Azure Virtual Machines | Microsoft Learn
+# Endsv6 size series - Azure Virtual Machines
 
 Endsv6-series virtual machines run on the 5th Generation Intel® Xeon® Platinum 8573C (Emerald Rapids) processor reaching an all- core turbo clock speed of up to 3.0 GHz. These virtual machines offer up to 128 vCPU and 1024 GiB of RAM. Endsv6-series virtual machines are ideal for memory-intensive enterprise applications and applications that benefit from low latency, high-speed local storage.
 

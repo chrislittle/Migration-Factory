@@ -1,4 +1,4 @@
-# Enable Trusted launch on existing Gen2 VMs - Azure Virtual Machines | Microsoft Learn
+# Enable Trusted launch on existing Gen2 VMs - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VM ✔️ Windows VM
 

@@ -62,7 +62,10 @@ public static class VmfPoolStarver
             {
                 ThreadPool.UnsafeQueueUserWorkItem(_ => { Interlocked.Increment(ref started); wait.Wait(); }, null);
             }
-            var release = new Thread(() => { Thread.Sleep(holdMs); Release(); });
+            // STORE-BODY-DEADLINE-1: the timed release frees this hold only. A
+            // test that released its hold early and held the pool again within
+            // holdMs had the second hold freed by the first one's timer.
+            var release = new Thread(() => { Thread.Sleep(holdMs); Release(wait); });
             release.IsBackground = true;
             release.Start();
             return true;
@@ -93,11 +96,15 @@ public static class VmfPoolStarver
         return !probe.Wait(ms);
     }
 
-    public static void Release()
+    public static void Release() { Release(null); }
+
+    // Frees the hold; with a hold given, only when it is that hold.
+    static void Release(ManualResetEventSlim only)
     {
         lock (gate)
         {
             if (held == null) { return; }
+            if (only != null && !ReferenceEquals(held, only)) { return; }
             held.Set();
             held = null;
             ThreadPool.SetMaxThreads(maxWorker, maxIo);

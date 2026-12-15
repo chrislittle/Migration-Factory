@@ -6,7 +6,7 @@ The Overview page answers two questions: what is waiting for you, and what runs 
 
 ## The count tiles
 
-Four tiles at the top count the migrations and assessments that need you. Each tile is a button. Select a tile to show its rows in the list below it. The selected tile has a heavier border.
+Four tiles at the top count the migrations and assessments that need you. Each tile is a button. Select a tile to show its rows in the list below it. The selected tile has a heavier border, the same on every tile. The count of **Waiting for a person** is red when a migration in it has a known count above zero. The count of **Waiting for approval** is orange when it is more than zero. At zero, a tile looks like the other tiles.
 
 **Waiting for a person.** The migrations that stopped and cannot continue without a decision. The count includes every wave of a migration. A machine that you restored after its stop does not wait, and the tile does not count it. A machine that a restore left stopped, because Azure did not swap a data disk back, waits until somebody uses **Finish the restore**. The tile counts it. See [When a machine stops](when-a-machine-stops.md).
 

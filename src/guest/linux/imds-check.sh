@@ -13,8 +13,9 @@
 # reaches IMDS reports imdsReached=no and is not failed for it.
 #
 # Emits ONE JSON object per schemas/guest-output.schema.json.
-# result: READY, or BLOCKED when no HTTP client exists (read as unknown).
-VMF_VERSION="1.1.0"
+# result: READY, or BLOCKED when no HTTP client with a time limit exists
+# (read as unknown).
+VMF_VERSION="1.2.1"
 SCRIPT_NAME="imds-check.sh"
 URI="http://169.254.169.254/metadata/instance/compute?api-version=2023-07-01"
 
@@ -59,31 +60,76 @@ if [ -f /etc/os-release ]; then
 fi
 add_fact "os" "Linux"
 
-get() {
+# GUEST-HTTP-WHOLE-LIMIT-1: one GET of the Instance Metadata Service with ONE
+# limit for the whole answer: http_get_limited <seconds> <address>. The body
+# goes to stdout; the exit code is 0 only when the whole answer came in the
+# limit. curl: --max-time is "the maximum time in seconds that you allow each
+# transfer to take" (the curl man page). wget: its read timeout "refers to
+# idle time" and "does not directly affect the duration of the entire
+# download", and it tries 20 times (the wget man page). So wget runs only
+# under timeout (GNU coreutils: "Start COMMAND, and kill it if still running
+# after DURATION"), with one try. With neither, 127: no request is sent.
+# The same function is in imds-check.sh and mana-check.sh;
+# tests/unit/GuestHttpWholeLimit.Tests.ps1 holds the copies equal.
+http_get_limited() {
     if command -v curl >/dev/null 2>&1; then
-        curl -s --noproxy '*' -H 'Metadata: true' --max-time 5 "$URI"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q -O - --no-proxy --header='Metadata: true' --timeout=5 "$URI"
+        curl -s --noproxy '*' -H 'Metadata: true' --max-time "$1" "$2"
+    elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+        timeout "$1" wget -q -O - --no-proxy --header='Metadata: true' --timeout="$1" --tries=1 "$2"
     else
         return 127
     fi
 }
+# The limit in seconds for the whole answer of one try.
+LIMIT=5
+get() { http_get_limited "$LIMIT" "$URI"; }
 
-if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-    add_check "instance metadata service" "INFO" "neither curl nor wget is installed"
-    emit "BLOCKED" ",\"error\":\"no HTTP client to ask the Instance Metadata Service\""
+if ! command -v curl >/dev/null 2>&1 && ! { command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; }; then
+    add_check "instance metadata service" "INFO" "neither curl, nor wget with timeout, is installed"
+    emit "BLOCKED" ",\"error\":\"no HTTP client with a time limit to ask the Instance Metadata Service\""
     exit 0
 fi
 
+# GUEST-IMDS-LINUX-WALL-CLOCK-1: the 70 seconds count on the first field of
+# /proc/uptime, "the uptime of the system (including time spent in suspend)"
+# (proc_uptime(5)). The kernel fills it from the boot-time clock
+# (fs/proc/uptime.c: ktime_get_boottime_ts64; on 3.10, the monotonic clock
+# made boot-based), and clock_gettime(2) says the monotonic clock "is not
+# affected by discontinuous jumps in the system time". The wall clock is: the
+# check runs just after a start on the new size, and Azure's "Time sync for
+# Linux VMs" says VMICTimeSync "Immediately updates the Linux VM time-of-day
+# clock after a host maintenance event". A clock set forward ended the tries
+# early (imdsReached=no, and the validation rolls the machine back); one set
+# back added tries. Bash's own SECONDS is the wall clock too (variables.c,
+# get_seconds: time() in bash 4.2, gettimeofday in bash 5), and bash 4.2, the
+# bash of Red Hat 7, has no BASH_MONOSECONDS.
+# The builtin read starts no process. With no /proc/uptime to read (procfs is
+# not mounted), the wall clock keeps the loop to its end: an empty value
+# would read as 0 and never reach 70.
+uptime_s() {
+    local up _
+    if read -r up _ < /proc/uptime 2>/dev/null && [ -n "$up" ]; then printf '%s' "${up%%.*}"; else date +%s; fi
+}
+
 BODY=""
 TRIES=0
-START=$(date +%s)
+LAST=""
+START=$(uptime_s)
 while :; do
     TRIES=$((TRIES + 1))
     BODY=$(get 2>/dev/null)
-    if [ -n "$BODY" ] && [ -n "$(field vmSize)" ]; then break; fi
+    RC=$?
+    # Only a whole answer counts: at the limit curl (exit 28) and timeout
+    # (exit 124) leave the part of the body that came, which can hold a size.
+    # Exit 28 is also a connection that never opened in the limit, so the
+    # words say no whole answer came, not that an answer started.
+    if [ "$RC" -eq 0 ] && [ -n "$BODY" ] && [ -n "$(field vmSize)" ]; then break; fi
+    case "$RC" in
+        28|124) LAST=" No whole answer came in $LIMIT seconds on the last try." ;;
+        *) LAST="" ;;
+    esac
     BODY=""
-    [ $(( $(date +%s) - START )) -ge 70 ] && break
+    [ $(( $(uptime_s) - START )) -ge 70 ] && break
     sleep 2
 done
 
@@ -97,7 +143,7 @@ if [ -n "$BODY" ]; then
     add_check "instance metadata service" "INFO" "answered: size $SIZE"
 else
     add_fact "imdsReached" "no"
-    add_check "instance metadata service" "INFO" "no answer after $TRIES tries in 70 seconds"
+    add_check "instance metadata service" "INFO" "no answer after $TRIES tries in 70 seconds.$LAST"
 fi
 
 emit "READY" ""

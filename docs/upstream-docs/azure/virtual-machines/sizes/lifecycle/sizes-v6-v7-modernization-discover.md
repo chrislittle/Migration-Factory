@@ -1,4 +1,4 @@
-# Discover modernization pattern by workload type - Azure Virtual Machines | Microsoft Learn
+# Discover modernization pattern by workload type - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs
 

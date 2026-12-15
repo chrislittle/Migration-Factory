@@ -1,4 +1,4 @@
-# NVMe - General FAQ - Azure Virtual Machines | Microsoft Learn
+# NVMe - General FAQ - Azure Virtual Machines
 
 This article addresses some common questions about NVM Express (NVMe) support on virtual machines (VMs) created in Azure.
 

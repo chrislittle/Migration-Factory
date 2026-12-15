@@ -1,4 +1,4 @@
-# Eb family VM size series - Azure Virtual Machines | Microsoft Learn
+# Eb family VM size series - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets ✔️ Uniform scale sets
 

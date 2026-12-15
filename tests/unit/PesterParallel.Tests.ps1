@@ -810,3 +810,445 @@ param($TestPath, $PesterVersion, $Shard, $ShardCount, $GitHubOutputName)
         finally { Remove-Item $sandbox -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+# TIMING-TESTS-SWEEP-1: a test that bounds a real wait and needs a near bound
+# (a limit and a short slack) is tagged TimeBound. It runs in ONE group alone,
+# after every other group has ended, so no other group shares the processors
+# with it. CI's small runners ran 4 groups at once, and on 2026-12-12 and -13
+# such tests failed main and pull request runs with nothing broken.
+Describe 'TIMING-TESTS-SWEEP-1: the tests that bound a time run in one group alone, after the others' {
+
+    BeforeAll {
+        # Each test writes one file per run: its name, the group it ran in, its
+        # process and when it started and ended (UTC ticks).
+        $script:tbMarks = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-tb-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        New-Item -ItemType Directory -Path $script:tbMarks | Out-Null
+        $mark = { param($name, $sleep) "`$s = [DateTime]::UtcNow.Ticks; Start-Sleep -Milliseconds $sleep; Set-Content -LiteralPath (Join-Path '$($script:tbMarks)' ('$name-' + [guid]::NewGuid().ToString('N') + '.txt')) ('$name|' + `$env:VMF_TEST_PHASE + '|' + `$PID + '|' + `$s + '|' + [DateTime]::UtcNow.Ticks)" }
+        $script:tbSuite = NewSuite @{
+            'SlowOne.Tests.ps1' = "Describe 'slow one' { It 'p1' { $(& $mark 'p1' 1500) } }"
+            'SlowTwo.Tests.ps1' = "Describe 'slow two' { It 'p2' { $(& $mark 'p2' 1500) } }"
+            'Mixed.Tests.ps1'   = "Describe 'mixed' { It 'plain' { $(& $mark 'plain' 1000) }; It 'bound' -Tag 'TimeBound' { $(& $mark 'bound' 1000) } }"
+            'Whole.Tests.ps1'   = "Describe 'whole' -Tag TimeBound { It 'w1' { $(& $mark 'w1' 10) } }"
+            # Pester reads a tag in any case, so the tool must too.
+            'Lower.Tests.ps1'   = "Describe 'lower' { It 'l1' -Tag timebound { $(& $mark 'l1' 10) } }"
+        }
+        $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $script:tbSuite -Groups 5 -ShowTimings 2>&1 | Out-String
+        $script:tbRun = [pscustomobject]@{ Text = $out; Code = $LASTEXITCODE }
+        $script:tbRows = @(Get-ChildItem $script:tbMarks -Filter '*.txt' | ForEach-Object {
+                $f = (Get-Content -LiteralPath $_.FullName -Raw).Trim() -split '\|'
+                [pscustomobject]@{ Name = $f[0]; Phase = $f[1]; ProcessId = [int]$f[2]; Start = [long]$f[3]; End = [long]$f[4] } })
+        $script:tbRow = { param($name) @($script:tbRows | Where-Object Name -eq $name) }
+    }
+    AfterAll {
+        foreach ($d in $script:tbMarks, $script:tbSuite) { if ($d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    }
+
+    It 'every test runs exactly once, and the counts add up across both phases' {
+        $script:tbRun.Code | Should -Be 0 -Because $script:tbRun.Text
+        $script:tbRun.Text | Should -Match '6 passed, 0 failed, 0 skipped'
+        foreach ($name in 'p1', 'p2', 'plain', 'bound', 'w1', 'l1') {
+            @(& $script:tbRow $name).Count | Should -Be 1 -Because "$name runs once: $($script:tbRun.Text)"
+        }
+    }
+
+    It 'a test tagged TimeBound, on its It or on its Describe, runs in the group alone; every other test in the groups at once' {
+        foreach ($name in 'bound', 'w1', 'l1') { (& $script:tbRow $name)[0].Phase | Should -Be 'serial' }
+        foreach ($name in 'p1', 'p2', 'plain') { (& $script:tbRow $name)[0].Phase | Should -Be 'parallel' }
+        foreach ($name in 'w1', 'l1') { (& $script:tbRow $name)[0].ProcessId | Should -Be (& $script:tbRow 'bound')[0].ProcessId -Because 'one group runs every such test' }
+        foreach ($name in 'p1', 'p2', 'plain') {
+            (& $script:tbRow $name)[0].ProcessId | Should -Not -Be (& $script:tbRow 'bound')[0].ProcessId
+        }
+    }
+
+    It 'the group alone starts only after every other group has ended' {
+        $lastEnd = ($script:tbRows | Where-Object Phase -eq 'parallel' | Measure-Object -Property End -Maximum).Maximum
+        foreach ($name in 'bound', 'w1', 'l1') {
+            (& $script:tbRow $name)[0].Start | Should -BeGreaterThan $lastEnd -Because "$name must not run beside another group"
+        }
+        # A group for each file: the two slow files ran at once, else this
+        # run proves nothing about groups that overlap.
+        $p1 = (& $script:tbRow 'p1')[0]; $p2 = (& $script:tbRow 'p2')[0]
+        ($p1.Start -lt $p2.End -and $p2.Start -lt $p1.End) | Should -BeTrue -Because 'the groups ran at once'
+    }
+
+    It 'the output says how many files ran in the group alone' {
+        $script:tbRun.Text | Should -Match 'Tests that bound a time: 3 test files, in one group alone after the others'
+    }
+
+    It 'a file with tests in both phases has one time: the sum of both' {
+        $lines = @([regex]::Matches($script:tbRun.Text, '(?m)^vmf-test-seconds (\S+) Mixed\.Tests\.ps1\s*$'))
+        $lines.Count | Should -Be 1 -Because $script:tbRun.Text
+        [double]::Parse($lines[0].Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture) | Should -BeGreaterOrEqual 2 -Because 'each phase slept 1 s in it'
+    }
+
+    It 'a TimeBound test that fails is reported with why, and the run fails' {
+        $dir = NewSuite @{
+            'Fine.Tests.ps1' = "Describe 'fine' { It 'a' { 1 | Should -Be 1 } }"
+            'Late.Tests.ps1' = "Describe 'late' { It 'b' { 1 | Should -Be 1 }; It 'ends late' -Tag TimeBound { 9 | Should -BeLessThan 2 } }"
+        }
+        try {
+            $r = RunTool $dir 2
+            $r.Code | Should -Be 1 -Because $r.Text
+            $r.Text | Should -Match '2 passed, 1 failed'
+            $r.Text | Should -Match 'FAIL late\.ends late'
+            $r.Text | Should -Match 'Expected the actual value to be less than 2, but got 9'
+        }
+        finally { Remove-Item $dir -Recurse -Force }
+    }
+
+    It 'a run with no TimeBound test starts no group alone' {
+        $dir = NewSuite @{ 'Plain.Tests.ps1' = "Describe 'plain' { It 'a' { 1 | Should -Be 1 } }" }
+        try {
+            $r = RunTool $dir 1
+            $r.Code | Should -Be 0 -Because $r.Text
+            $r.Text | Should -Match '1 passed, 0 failed'
+            $r.Text | Should -Not -Match 'Tests that bound a time'
+        }
+        finally { Remove-Item $dir -Recurse -Force }
+    }
+}
+
+# TIMING-CHECKS-RETRY-ALONE-1: A TEST THAT BOUNDS A TIME AND FAILS RUNS AGAIN,
+# ONCE, ALONE. Main CI went red at random for five days on tests tagged
+# TimeBound, on busy shared runners, with nothing broken (main run
+# 49581524264: a bound of 8000 ms read 10205, while the rule the test checks
+# passed). A file whose TimeBound test failed in the group alone runs again,
+# once, in a group alone. If it passes, the run passes and the first failure
+# is a warning, with its name and its message. If it fails again, the run
+# fails as before. Any other failure is never run again, and nor is a
+# set-up or discovery failure of the group alone.
+Describe 'TIMING-CHECKS-RETRY-ALONE-1: a timing test that fails runs again once, alone' {
+
+    BeforeAll {
+        $toolAst = [System.Management.Automation.Language.Parser]::ParseFile($script:tool, [ref]$null, [ref]$null)
+        foreach ($name in 'ConvertTo-VmfGroupResult', 'Get-VmfFirstLines', 'Test-VmfGroupOnlyTestFailures', 'Get-VmfTimeBoundRetryFiles', 'Resolve-VmfTimeBoundRetry') {
+            $def = $toolAst.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $name }, $true) | Select-Object -First 1
+            $def | Should -Not -BeNullOrEmpty -Because "the tool defines $name"
+            . ([scriptblock]::Create($def.Extent.Text))
+        }
+        # Stand-ins for what Invoke-Pester returns: only what the tool reads.
+        function Global:TrFailedTest([string]$File, [string]$Name, [string]$Why) {
+            [pscustomobject]@{
+                ExpandedPath = $Name
+                ErrorRecord  = [System.Management.Automation.ErrorRecord]::new([System.Exception]::new($Why), 'x', 'NotSpecified', $null)
+                Block        = [pscustomobject]@{ BlockContainer = [pscustomobject]@{ Item = $File } }
+            }
+        }
+        function Global:TrContainer([string]$File, [int]$Passed = 0, [int]$Failed = 0, [string[]]$Errors = @(), [string]$Result = '') {
+            if (-not $Result) { $Result = if ($Failed -or $Errors.Count) { 'Failed' } else { 'Passed' } }
+            [pscustomobject]@{
+                Item = $File; Result = $Result; PassedCount = $Passed; FailedCount = $Failed; SkippedCount = 0
+                ErrorRecord = @($Errors | ForEach-Object { [System.Management.Automation.ErrorRecord]::new([System.Exception]::new($_), 'x', 'NotSpecified', $null) })
+                Duration = [timespan]::Zero; DiscoveryDuration = [timespan]::Zero
+            }
+        }
+        function Global:TrPassedTest([string]$File, [string]$Name) {
+            [pscustomobject]@{ ExpandedPath = $Name; Block = [pscustomobject]@{ BlockContainer = [pscustomobject]@{ Item = $File } } }
+        }
+        # A group result as the parent reads it: made by the tool's own
+        # ConvertTo-VmfGroupResult, then through JSON.
+        function Global:TrGroup([object[]]$Containers = @(), [object[]]$Failed = @(), [string]$Result = '', [object[]]$FailedBlocks = @(), [object[]]$Passed = @()) {
+            $c = @($Containers)
+            if (-not $Result) { $Result = if (@($Failed).Count -or @($c | Where-Object Result -eq 'Failed').Count) { 'Failed' } else { 'Passed' } }
+            $run = [pscustomobject]@{
+                Result = $Result; FailedContainersCount = @($c | Where-Object Result -eq 'Failed').Count
+                PassedCount = [int](($c | Measure-Object PassedCount -Sum).Sum); FailedCount = @($Failed).Count; SkippedCount = 0
+                Failed = @($Failed); Passed = @($Passed); FailedBlocks = @($FailedBlocks); Containers = $c
+            }
+            ConvertTo-VmfGroupResult -Result $run | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        }
+        $script:trA = 'C:\t\A.Tests.ps1'; $script:trB = 'C:\t\B.Tests.ps1'
+        $script:trAllPassed = @((TrPassedTest $script:trA 'a.ends in its limit'), (TrPassedTest $script:trB 'b.one ends in its limit'), (TrPassedTest $script:trB 'b.two ends in its limit'))
+        $script:trFirst = TrGroup -Containers @((TrContainer $script:trA -Passed 1 -Failed 1), (TrContainer $script:trB -Passed 2 -Failed 2)) -Failed @(
+            (TrFailedTest $script:trB 'b.one ends in its limit' 'Expected the actual value to be less than 8000, but got 10205.'),
+            (TrFailedTest $script:trA 'a.ends in its limit' 'Expected the actual value to be less than 2000, but got 3050.'),
+            (TrFailedTest $script:trB 'b.two ends in its limit' 'Expected the actual value to be less than 6000, but got 9312.'))
+
+        # One end-to-end run of the tool, with no GitHub Actions values, so a
+        # run of this file in CI writes nothing to the CI run's own summary.
+        function Global:TrRun([string]$Dir, [hashtable]$Env = @{}) {
+            $names = @('GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY') + @($Env.Keys)
+            $saved = @{}; foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+            try {
+                foreach ($n in 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY') { [Environment]::SetEnvironmentVariable($n, $null) }
+                foreach ($n in $Env.Keys) { [Environment]::SetEnvironmentVariable($n, $Env[$n]) }
+                $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $Dir -Groups 2 2>&1 | Out-String
+                [pscustomobject]@{ Text = $out; Code = $LASTEXITCODE }
+            }
+            finally { foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) } }
+        }
+        # A test that writes one mark each time it runs, and fails on its
+        # first run only when -FirstFails, or on every run when -AlwaysFails.
+        function Global:TrTest([string]$Marks, [string]$Name, [string]$Tag = '', [switch]$FirstFails, [switch]$AlwaysFails) {
+            $tagText = if ($Tag) { " -Tag $Tag" } else { '' }
+            $ms = if ($AlwaysFails) { '10205' } elseif ($FirstFails) { 'if ($before -eq 0) { 10205 } else { 300 }' } else { '300' }
+            $body = @'
+It '__NAME__'__TAG__ {
+        $before = @(Get-ChildItem -LiteralPath '__MARKS__' -Filter '__NAME__-*').Count
+        Set-Content -LiteralPath (Join-Path '__MARKS__' ('__NAME__-' + [guid]::NewGuid().ToString('N'))) 'ran'
+        $ms = __MS__
+        $ms | Should -BeLessThan 8000
+    }
+'@
+            $marksText = $Marks -replace "'", "''"
+            $body.Replace('__NAME__', $Name).Replace('__TAG__', $tagText).Replace('__MARKS__', $marksText).Replace('__MS__', $ms)
+        }
+        function Global:TrRuns([string]$Marks, [string]$Name) { @(Get-ChildItem -LiteralPath $Marks -Filter "$Name-*").Count }
+    }
+    AfterAll { Remove-Item 'function:\TrFailedTest', 'function:\TrPassedTest', 'function:\TrContainer', 'function:\TrGroup', 'function:\TrRun', 'function:\TrTest', 'function:\TrRuns' -ErrorAction SilentlyContinue }
+
+    Context 'which files run again' {
+
+        It 'each file with a failed test runs again, once each, in name order' {
+            @(Get-VmfTimeBoundRetryFiles -Group $script:trFirst) | Should -Be @($script:trA, $script:trB)
+        }
+
+        It 'a group alone that passed runs nothing again' {
+            $g = TrGroup -Containers @(TrContainer $script:trA -Passed 3)
+            @(Get-VmfTimeBoundRetryFiles -Group $g).Count | Should -Be 0
+        }
+
+        It 'a group alone that ended with no result, or with no run record, runs nothing again' {
+            @(Get-VmfTimeBoundRetryFiles -Group $null).Count | Should -Be 0
+            @(Get-VmfTimeBoundRetryFiles -Group ([pscustomobject]@{ passed = 0; failed = 1; tests = @([pscustomobject]@{ name = 'x'; why = @(); file = $script:trA }) })).Count | Should -Be 0
+        }
+
+        It 'a set-up or discovery failure in the group alone runs nothing again, not even a timing failure beside it' {
+            $setup = TrGroup -Containers @((TrContainer $script:trA -Passed 1 -Failed 1), (TrContainer $script:trB -Errors @('the set-up broke'))) -Failed @(
+                TrFailedTest $script:trA 'a.ends in its limit' 'Expected the actual value to be less than 2000, but got 3050.')
+            @($setup.files).Count | Should -Be 1 -Because 'the stand-in makes a file failure'
+            @(Get-VmfTimeBoundRetryFiles -Group $setup).Count | Should -Be 0
+            $fileError = TrGroup -Containers @(TrContainer $script:trA -Passed 0 -Failed 1 -Errors @('the clean-up broke')) -Failed @(
+                TrFailedTest $script:trA 'a.ends in its limit' 'Expected the actual value to be less than 2000, but got 3050.')
+            @($fileError.fileErrors).Count | Should -Be 1
+            @(Get-VmfTimeBoundRetryFiles -Group $fileError).Count | Should -Be 0
+            $block = TrGroup -Containers @(TrContainer $script:trA -Failed 1) -Failed @(TrFailedTest $script:trA 'a.x' '') -FailedBlocks @(
+                [pscustomobject]@{ ExpandedPath = 'a'; ErrorRecord = @([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('BeforeAll broke'), 'x', 'NotSpecified', $null)) })
+            @($block.blocks).Count | Should -Be 1
+            @(Get-VmfTimeBoundRetryFiles -Group $block).Count | Should -Be 0
+        }
+
+        It 'a failed test whose file is not known runs nothing again' {
+            $g = TrGroup -Containers @(TrContainer $script:trA -Failed 1) -Failed @(TrFailedTest '' 'a.x' 'Expected 1, but got 2.')
+            @(Get-VmfTimeBoundRetryFiles -Group $g).Count | Should -Be 0
+        }
+
+        It 'a run that Pester calls Failed with no failed test named runs nothing again' {
+            $g = TrGroup -Containers @(TrContainer $script:trA -Passed 1) -Result 'Failed'
+            @(Get-VmfTimeBoundRetryFiles -Group $g).Count | Should -Be 0
+        }
+
+        It 'the group result names the file of each failed test, and each passed test by name and file' {
+            $script:trFirst.tests[0].file | Should -Be $script:trB
+            $g = TrGroup -Containers @(TrContainer $script:trA -Passed 1) -Passed @(TrPassedTest $script:trA 'a.ends in its limit')
+            @($g.passedTests).Count | Should -Be 1
+            $g.passedTests[0].name | Should -Be 'a.ends in its limit'
+            $g.passedTests[0].file | Should -Be $script:trA
+        }
+    }
+
+    Context 'what the second run decides' {
+
+        It 'a file that passes when run again: its first failures become warnings, with the name and the message' {
+            $again = TrGroup -Containers @((TrContainer $script:trA -Passed 2), (TrContainer $script:trB -Passed 4)) -Passed $script:trAllPassed
+            $r = Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $again
+            @($r.Passed) | Should -Be @($script:trA, $script:trB)
+            @($r.FailedAgain).Count | Should -Be 0
+            @($r.Warnings).Count | Should -Be 3
+            @($r.Warnings | Where-Object file -eq $script:trB | ForEach-Object name) | Should -Be @('b.one ends in its limit', 'b.two ends in its limit')
+            @(($r.Warnings | Where-Object name -eq 'b.one ends in its limit').why) | Should -Be @('Expected the actual value to be less than 8000, but got 10205.')
+        }
+
+        It 'a file that fails again blocks; a file beside it that passed again does not' {
+            $again = TrGroup -Containers @((TrContainer $script:trA -Passed 2), (TrContainer $script:trB -Passed 3 -Failed 1)) -Passed $script:trAllPassed -Failed @(
+                TrFailedTest $script:trB 'b.one ends in its limit' 'Expected the actual value to be less than 8000, but got 9100.')
+            $r = Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $again
+            @($r.Passed) | Should -Be @($script:trA)
+            @($r.FailedAgain) | Should -Be @($script:trB)
+            @($r.Warnings | ForEach-Object file | Sort-Object -Unique) | Should -Be @($script:trA)
+            @($r.Again).Count | Should -Be 1
+            @($r.Again[0].why) | Should -Be @('Expected the actual value to be less than 8000, but got 9100.')
+        }
+
+        It 'a second run that ended with no result: every file fails again' {
+            $r = Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $null
+            @($r.Passed).Count | Should -Be 0
+            @($r.FailedAgain) | Should -Be @($script:trA, $script:trB)
+            @($r.Warnings).Count | Should -Be 0
+        }
+
+        It 'a failed test that was skipped or not run the second time, while a test beside it passed: the file fails again' {
+            # Review of this item: B has many passed tests the second time, but
+            # not 'b.two ends in its limit', which failed the first time.
+            $again = TrGroup -Containers @((TrContainer $script:trA -Passed 2), (TrContainer $script:trB -Passed 4)) -Passed @(
+                (TrPassedTest $script:trA 'a.ends in its limit'), (TrPassedTest $script:trB 'b.one ends in its limit'),
+                (TrPassedTest $script:trB 'b.other'), (TrPassedTest $script:trB 'b.another'), (TrPassedTest $script:trB 'b.more'))
+            $r = Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $again
+            @($r.Passed) | Should -Be @($script:trA)
+            @($r.FailedAgain) | Should -Be @($script:trB) -Because 'b.two did not pass when run again'
+        }
+
+        It 'a test of the same name in another file does not forgive it' {
+            $again = TrGroup -Containers @(TrContainer $script:trA -Passed 3) -Passed @(
+                (TrPassedTest $script:trA 'a.ends in its limit'), (TrPassedTest $script:trA 'b.one ends in its limit'), (TrPassedTest $script:trA 'b.two ends in its limit'))
+            $r = Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $again
+            @($r.FailedAgain) | Should -Be @($script:trB)
+        }
+
+        It 'a second run with a set-up failure, or a run Pester calls Failed with no test named: every file fails again' {
+            $setup = TrGroup -Containers @((TrContainer $script:trA -Passed 2), (TrContainer $script:trB -Passed 4), (TrContainer 'C:\t\C.Tests.ps1' -Errors @('the set-up broke'))) -Passed $script:trAllPassed
+            @((Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $setup).Passed).Count | Should -Be 0
+            $odd = TrGroup -Containers @((TrContainer $script:trA -Passed 2), (TrContainer $script:trB -Passed 4)) -Result 'Failed' -Passed $script:trAllPassed
+            @((Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $odd).Passed).Count | Should -Be 0
+            $norecord = TrGroup -Containers @((TrContainer $script:trA -Passed 2), (TrContainer $script:trB -Passed 4)) -Passed $script:trAllPassed
+            $norecord.PSObject.Properties.Remove('run')
+            @((Resolve-VmfTimeBoundRetry -First $script:trFirst -Files @($script:trA, $script:trB) -Again $norecord).Passed).Count | Should -Be 0 -Because 'a result with no run record cannot be judged'
+        }
+    }
+
+    Context 'the whole run' {
+
+        BeforeEach {
+            $script:trMarks = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-tr-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+            New-Item -ItemType Directory -Path $script:trMarks | Out-Null
+        }
+        AfterEach { Remove-Item $script:trMarks -Recurse -Force -ErrorAction SilentlyContinue }
+
+        It 'a TimeBound test that fails once and passes when run again: the run passes, and says so as a warning with its name and the value' {
+            $dir = NewSuite @{
+                'Flaky.Tests.ps1' = "Describe 'flaky' {`n    $(TrTest $script:trMarks 'flakybound' -Tag TimeBound -FirstFails)`n}"
+                'Calm.Tests.ps1'  = "Describe 'calm' {`n    $(TrTest $script:trMarks 'calmbound' -Tag TimeBound)`n    $(TrTest $script:trMarks 'plain')`n}"
+            }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 0 -Because $r.Text
+                TrRuns $script:trMarks 'flakybound' | Should -Be 2 -Because 'it runs again once'
+                TrRuns $script:trMarks 'calmbound' | Should -Be 1 -Because 'only the file that failed runs again'
+                TrRuns $script:trMarks 'plain' | Should -Be 1
+                $r.Text | Should -Match '3 passed, 0 failed'
+                $r.Text | Should -Match 'A test that bounds a time failed\. 1 test file runs again, once, alone'
+                $r.Text | Should -Match 'WARNING: 1 test that bounds a time failed, then passed when its file ran again alone'
+                $r.Text | Should -Match 'TIMING flaky\.flakybound \(Flaky\.Tests\.ps1\)'
+                $r.Text | Should -Match 'Expected the actual value to be less than 8000, but got 10205'
+                $r.Text | Should -Not -Match '(?m)^\s*FAIL '
+                $r.Text | Should -Not -Match '::warning' -Because 'outside GitHub Actions there is no annotation'
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
+        It 'a TimeBound test that fails again: the run fails, and says it failed twice' {
+            $dir = NewSuite @{ 'Late.Tests.ps1' = "Describe 'late' {`n    $(TrTest $script:trMarks 'latebound' -Tag TimeBound -AlwaysFails)`n}" }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 1 -Because $r.Text
+                TrRuns $script:trMarks 'latebound' | Should -Be 2
+                $r.Text | Should -Match '0 passed, 1 failed'
+                $r.Text | Should -Match 'FAIL late\.latebound'
+                $r.Text | Should -Match 'FAIL late\.latebound \(run again alone: it failed again\)'
+                $r.Text | Should -Not -Match 'WARNING: '
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
+        It 'a failure of a test that is not tagged TimeBound never runs again, and fails the run' {
+            $dir = NewSuite @{ 'Plain.Tests.ps1' = "Describe 'plain' {`n    $(TrTest $script:trMarks 'plainflaky' -FirstFails)`n}" }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 1 -Because $r.Text
+                TrRuns $script:trMarks 'plainflaky' | Should -Be 1 -Because 'only a test that bounds a time runs again'
+                $r.Text | Should -Match 'FAIL plain\.plainflaky'
+                $r.Text | Should -Not -Match 'runs again'
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
+        It 'a set-up failure in the group alone never runs again, and fails the run' {
+            $marks = $script:trMarks -replace "'", "''"
+            $body = @'
+Describe 'setup' -Tag TimeBound {
+    BeforeAll {
+        $before = @(Get-ChildItem -LiteralPath '__MARKS__' -Filter 'setupbound-*').Count
+        Set-Content -LiteralPath (Join-Path '__MARKS__' ('setupbound-' + [guid]::NewGuid().ToString('N'))) 'ran'
+        if ($before -eq 0) { throw 'the set-up broke' }
+    }
+    It 'x' { 1 | Should -Be 1 }
+}
+'@
+            $dir = NewSuite @{ 'Setup.Tests.ps1' = $body.Replace('__MARKS__', $marks) }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 1 -Because $r.Text
+                TrRuns $script:trMarks 'setupbound' | Should -Be 1
+                $r.Text | Should -Match 'the set-up broke'
+                $r.Text | Should -Not -Match 'runs again'
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
+        # Review of this item: the count of passed tests in the file forgave a
+        # failed test that was skipped the second time, beside one that passed.
+        It 'a TimeBound test that fails, then is skipped when run again while a test beside it passes: the run fails' {
+            $marks = $script:trMarks -replace "'", "''"
+            $body = @'
+Describe 'skip' {
+    It 'a' -Tag TimeBound {
+        $before = @(Get-ChildItem -LiteralPath '__MARKS__' -Filter 'skipbound-*').Count
+        Set-Content -LiteralPath (Join-Path '__MARKS__' ('skipbound-' + [guid]::NewGuid().ToString('N'))) 'ran'
+        if ($before -gt 0) { Set-ItResult -Skipped -Because 'the second run skips it'; return }
+        10205 | Should -BeLessThan 8000
+    }
+    It 'b' -Tag TimeBound { 1 | Should -Be 1 }
+}
+'@
+            $dir = NewSuite @{ 'Skip.Tests.ps1' = $body.Replace('__MARKS__', $marks) }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 1 -Because $r.Text
+                TrRuns $script:trMarks 'skipbound' | Should -Be 2 -Because 'it ran again once'
+                $r.Text | Should -Match 'FAIL skip\.a'
+                $r.Text | Should -Not -Match 'WARNING: '
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
+        It 'a second run that ends with no result: the run fails, and says the second run ended without a result, with its error output' {
+            $marks = $script:trMarks -replace "'", "''"
+            $body = @'
+Describe 'crash' {
+    It 'a' -Tag TimeBound {
+        $before = @(Get-ChildItem -LiteralPath '__MARKS__' -Filter 'crashbound-*').Count
+        Set-Content -LiteralPath (Join-Path '__MARKS__' ('crashbound-' + [guid]::NewGuid().ToString('N'))) 'ran'
+        if ($before -gt 0) { [Console]::Error.WriteLine('the second run broke here'); [Environment]::Exit(3) }
+        10205 | Should -BeLessThan 8000
+    }
+}
+'@
+            $dir = NewSuite @{ 'Crash.Tests.ps1' = $body.Replace('__MARKS__', $marks) }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 1 -Because $r.Text
+                TrRuns $script:trMarks 'crashbound' | Should -Be 2
+                $r.Text | Should -Match 'FAIL crash\.a'
+                $r.Text | Should -Match 'FAIL the group alone, run again \(1 files\) ended without a result, so every file it ran fails'
+                $r.Text | Should -Match 'the second run broke here'
+                $r.Text | Should -Not -Match 'WARNING: '
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
+        It 'in GitHub Actions the warning is an annotation, and a line in the job summary' {
+            $dir = NewSuite @{ 'Flaky.Tests.ps1' = "Describe 'flaky' {`n    $(TrTest $script:trMarks 'ghbound' -Tag TimeBound -FirstFails)`n}" }
+            $summary = Join-Path $script:trMarks 'summary.md'
+            try {
+                $r = TrRun $dir @{ GITHUB_ACTIONS = 'true'; GITHUB_STEP_SUMMARY = $summary }
+                $r.Code | Should -Be 0 -Because $r.Text
+                $r.Text | Should -Match '(?m)^::warning title=A timing test passed only when run again::flaky\.ghbound \(Flaky\.Tests\.ps1\): Expected the actual value to be less than 8000, but got 10205'
+                Test-Path -LiteralPath $summary | Should -BeTrue
+                $text = Get-Content -LiteralPath $summary -Raw
+                $text | Should -Match 'A timing test failed once, then passed when run again alone'
+                $text | Should -Match '\| flaky\.ghbound \| Flaky\.Tests\.ps1 \| Expected the actual value to be less than 8000, but got 10205\. \|'
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+    }
+}

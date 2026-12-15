@@ -8,7 +8,7 @@
 #   - CI installs the pinned version only when the runner has another one
 #     (tools/Sync-VmfBicepVersion.ps1), and fails if it still has another.
 #   - The runner set-up installs the pinned version on a new machine.
-#   - The daily upstream-drift check reports a newer Bicep release into its
+#   - The weekly upstream-drift check reports a newer Bicep release into its
 #     one issue (tools/Test-BicepPinDrift.ps1). A failed read is "not
 #     checked", never "current".
 #
@@ -149,10 +149,10 @@ Describe 'BICEP-PIN-1: the drift check against Bicep''s latest release (no netwo
 
 # PUBLIC-SYNC-1: this repository's workflows do not ship to the public one.
 # There this runs on the public workflow (public/.github), once there is one.
-Describe 'BICEP-PIN-1: the daily upstream-drift run reports the Bicep pin in its one issue' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.yml'))) {
+Describe 'BICEP-PIN-1: the weekly upstream-drift run reports the Bicep pin in its one issue' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.md'))) {
 
     BeforeAll {
-        $script:wf = Get-Content (Join-Path $script:workflowDir 'upstream-drift.yml') -Raw
+        $script:wf = Get-Content (Join-Path $script:workflowDir 'upstream-drift.md') -Raw
         $m = [regex]::Match($script:wf, '(?ms)^\s+id: check\s*$.*?^\s+run: \|\s*$(?<body>.*?)^\s{6}- name:')
         $script:checkStep = (($m.Groups['body'].Value -split "`r?`n") | ForEach-Object { if ($_.Length -ge 10) { $_.Substring(10) } else { $_.TrimStart() } }) -join "`n"
 

@@ -1,4 +1,4 @@
-# Convert SCSI to NVMe for Linux and Windows VMs - Azure Virtual Machines | Microsoft Learn
+# Convert SCSI to NVMe for Linux and Windows VMs - Azure Virtual Machines
 
 Azure virtual machines (VMs) support two storage controller interfaces: Small Computer System Interface (SCSI) and NVM Express (NVMe). SCSI is a legacy standard that provides physical connectivity and data transfer between computers and peripheral devices. NVMe provides similar connectivity, but is a faster and more efficient interface for data transfer between servers and storage systems.
 
