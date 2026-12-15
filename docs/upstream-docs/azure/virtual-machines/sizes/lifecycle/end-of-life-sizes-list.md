@@ -1,4 +1,4 @@
-# End of Life Azure VM size series - Azure Virtual Machines | Microsoft Learn
+# End of Life Azure VM size series - Azure Virtual Machines
 
 This article lists the size series in the *End of Life* lifecycle stage. End of Life series have an announced retirement. For series that need them, *modernization guides* help you move to replacement sizes.
 

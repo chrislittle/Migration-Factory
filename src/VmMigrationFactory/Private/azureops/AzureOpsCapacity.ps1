@@ -226,6 +226,95 @@ function Get-VmfQuotaRequestState {
     Invoke-AzRestMethod -Method GET -Path $path
 }
 
+# CAPACITY-PRICE-DEADLINE-1: the price list is read with one limit on the
+# whole request (Invoke-VmfPriceListRequest). Invoke-RestMethod -TimeoutSec
+# covered the wait for the headers only: an answer whose body stopped coming
+# held the quota check far past it (-TimeoutSec 2 ended after 9092 ms).
+$script:VmfPriceListBaseUri = 'https://prices.azure.com/api/retail/prices'
+$script:VmfPriceListTimeoutMs = 20000
+$script:VmfPriceListClient = $null
+$script:VmfPriceListCancel = $null
+
+function Get-VmfPriceListCancelAction {
+    # CAPACITY-PRICE-DEADLINE-1: Cancel() of a CancellationTokenSource, as a
+    # .NET delegate (Action[object]) that a dedicated thread runs with no
+    # runspace, as Get-VmfStorageDisposeAction does for the run store. Cancel()
+    # runs the callbacks of the source on the thread that calls it, and the
+    # callback of a request disposes its connection, which can block; so the
+    # caller never runs it. An error of a callback is not the caller's: it is
+    # dropped. CancellationTokenSource.CancelAsync would do the same, but it is
+    # .NET 8, above the PowerShell 7.2 (.NET 6) the module declares. For the
+    # same floor the delegate type goes to Lambda as an argument: the call form
+    # Lambda[T](...) is PowerShell 7.3 syntax (about_Calling_Generic_Methods).
+    [OutputType([System.Action[object]])]
+    param()
+    if (-not $script:VmfPriceListCancel) {
+        $x = [System.Linq.Expressions.Expression]
+        $state = $x::Parameter([object], 'state')
+        $cancel = $x::Call($x::Convert($state, [System.Threading.CancellationTokenSource]), [System.Threading.CancellationTokenSource].GetMethod('Cancel', [type[]]@()))
+        $body = $x::TryCatch($cancel, $x::Catch([System.Exception], $x::Empty()))
+        $script:VmfPriceListCancel = $x::Lambda([System.Action[object]], $body, [System.Linq.Expressions.ParameterExpression[]]@($state)).Compile()
+    }
+    $script:VmfPriceListCancel
+}
+
+function Get-VmfPriceListClient {
+    # CAPACITY-PRICE-DEADLINE-1: one client for the price list, made once, so
+    # its connections are used again. It has no time limit of its own: the
+    # caller's wait in Invoke-VmfPriceListRequest is the limit. It asks for
+    # compressed answers, as Invoke-RestMethod did, and names PowerShell as
+    # the client, with no other detail.
+    [OutputType([System.Net.Http.HttpClient])]
+    param()
+    if (-not $script:VmfPriceListClient) {
+        $handler = [System.Net.Http.SocketsHttpHandler]::new()
+        $handler.AutomaticDecompression = [System.Net.DecompressionMethods]::All
+        $handler.PooledConnectionLifetime = [timespan]::FromMinutes(5)
+        $client = [System.Net.Http.HttpClient]::new($handler)
+        $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+        $null = $client.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', "PowerShell/$($PSVersionTable.PSVersion)")
+        $script:VmfPriceListClient = $client
+    }
+    $script:VmfPriceListClient
+}
+
+function Invoke-VmfPriceListRequest {
+    <#
+    .SYNOPSIS
+        CAPACITY-PRICE-DEADLINE-1: the whole answer of one price list request,
+        or an error at its limit.
+    .DESCRIPTION
+        The request (headers and body) runs as one task, and the caller waits
+        for it at most TimeoutMs, with Task.WaitAny (it does not throw on a
+        failed task, as Task.Wait does). The wait needs no thread-pool thread,
+        so it ends at the limit also when the pool is full. A request past its
+        limit is cancelled on a dedicated thread (Get-VmfPriceListCancelAction):
+        its callbacks, which dispose the connection, never run on the caller's
+        thread (a dispose can block; STORE-BODY-DEADLINE-1 measured one of
+        seconds), and need no thread-pool thread to start.
+        Its source is not disposed then: a callback can still run, and a
+        source with no timer holds nothing else. A request that ended before
+        its limit was never cancelled, so its source is disposed at once.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter()][ValidateRange(1, [int]::MaxValue)][int]$TimeoutMs = $script:VmfPriceListTimeoutMs
+    )
+    $source = [System.Threading.CancellationTokenSource]::new()
+    $task = (Get-VmfPriceListClient).GetStringAsync([uri]$Uri, $source.Token)
+    if ([System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($task), $TimeoutMs) -lt 0) {
+        $null = [System.Threading.Tasks.Task]::Factory.StartNew((Get-VmfPriceListCancelAction), $source, [System.Threading.CancellationToken]::None, [System.Threading.Tasks.TaskCreationOptions]::LongRunning, [System.Threading.Tasks.TaskScheduler]::Default)
+        throw [System.TimeoutException]::new([string]::Format([cultureinfo]::InvariantCulture,
+            'No whole answer from the Azure retail price list in {0} seconds: the request timed out.', [Math]::Round($TimeoutMs / 1000, 1)))
+    }
+    $source.Dispose()
+    # A failed request throws its own error (an HTTP status, no connection).
+    if ($task.IsFaulted) { throw $task.Exception.InnerExceptions[0] }
+    $task.Result
+}
+
 function Get-VmfRetailPrice {
     <#
     .SYNOPSIS
@@ -259,8 +348,8 @@ function Get-VmfRetailPrice {
     if (-not $Size -or -not $Region) { return $null }
     try {
         $filter = "armRegionName eq '$Region' and armSkuName eq '$Size' and priceType eq 'Consumption'"
-        $uri = 'https://prices.azure.com/api/retail/prices?$filter=' + [uri]::EscapeDataString($filter)
-        $items = @((Invoke-RestMethod -Uri $uri -TimeoutSec 20).Items) |
+        $uri = $script:VmfPriceListBaseUri + '?$filter=' + [uri]::EscapeDataString($filter)
+        $items = @((Invoke-VmfPriceListRequest -Uri $uri | ConvertFrom-Json).Items) |
             Where-Object { $_.meterName -notmatch 'Spot|Low Priority' -and $_.productName -notmatch 'Managed Instance' }
         if (-not $items) { return $null }
         # Windows meters carry the licence surcharge and sit in a Windows

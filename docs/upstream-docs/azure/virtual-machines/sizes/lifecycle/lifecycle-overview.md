@@ -1,4 +1,4 @@
-# VM lifecycle overview - Azure Virtual Machines | Microsoft Learn
+# VM lifecycle overview - Azure Virtual Machines
 
 Azure virtual machine sizes are the amount of resources allocated to a virtual machine in the cloud. These resources are a portion of the physical server’s hardware capabilities. A *size series* is a collection of all sizes that are available within a single physical server’s hardware. As a size series' physical hardware ages and newer components are released, Microsoft stops deploying more of previously established series' hardware. Once users modernize their workloads off that hardware or the hardware becomes sufficiently outdated, it's retired to make room for new infrastructure.
 

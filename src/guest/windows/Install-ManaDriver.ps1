@@ -61,7 +61,7 @@
     The pin lives in this file, so the guest manifest's sha256 of this file
     covers it, and tools/Update-GuestManifest.ps1 lists it in manifest.json as
     a package. A new driver is adopted on purpose with
-    tools/Update-VmfManaDriverPin.ps1; the daily drift check says when
+    tools/Update-VmfManaDriverPin.ps1; the weekly drift check says when
     Microsoft's download link moves (tools/Test-UpstreamDrift.ps1).
 
     Output contract: schemas/guest-output.schema.json.
@@ -75,7 +75,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$script:VERSION = '1.1.0'
+$script:VERSION = '1.2.0'
 
 # The pinned package. One version, chosen on purpose. An empty sha256 means
 # nobody has pinned one yet, and the script then installs nothing.
@@ -84,6 +84,11 @@ $script:PACKAGE_VERSION = '2.0.18.52'
 $script:PACKAGE_URL = 'https://download.microsoft.com/download/mana_vf_drivers_2_0_18_52.zip'
 $script:PACKAGE_SHA256 = '9a9ef1466015649ae8c7dae94ed5602fc5b380f1d090139ea561106ad4baaaed'
 $script:PACKAGE_BYTES = '3855798'
+# GUEST-HTTP-WHOLE-LIMIT-1: the whole download, headers and body, ends in 600
+# seconds (3,855,798 bytes at about 6.4 KB a second), well inside the 90
+# minutes Microsoft gives a Run Command script. A download that does not end
+# in it is BLOCKED, with nothing installed.
+$script:PACKAGE_LIMIT_SECONDS = 600
 
 # The MANA PCI device, as Microsoft's own check names it, and the adapter's
 # name, as Get-NetAdapter shows it (the Ethernet device the bus enumerates).
@@ -245,17 +250,89 @@ function Get-ManaAdapterBound {
     return ($bound.Count -gt 0)
 }
 
+function Invoke-HttpGetWithLimit {
+    <#
+        GUEST-HTTP-WHOLE-LIMIT-1: one HTTP GET with ONE limit for the whole
+        answer, headers and body. It gives the body as text, or writes it to
+        -OutFile, and throws 'No whole answer came in N seconds' when the
+        answer is not whole in the limit. Nothing is left of a part of a file.
+
+        Microsoft, HttpWebRequest (.NET Framework 4.8): Timeout "applies to
+        the entire request and response" of GetResponse, and ReadWriteTimeout
+        "controls the time-out for the Read method" of the response stream,
+        300,000 ms by default - for one read. So a server that sends its
+        headers and then one byte now and then holds a read of the body, or
+        the close of an answer whose body is not read, past any limit; and
+        WebClient has no time limit at all. So: Timeout holds the connection
+        and the headers to the time left, then each read of the body is
+        asynchronous (Timeout "has no effect on asynchronous requests") and
+        waits only for the time left. When no time is left, Abort cancels the
+        request. Windows PowerShell 5.1: no callback and no Add-Type.
+
+        The same function is in each Windows guest script that asks a web
+        server; tests/unit/GuestHttpWholeLimit.Tests.ps1 holds the copies equal.
+    #>
+    param([string]$Uri, [int]$LimitMs, [hashtable]$Headers = @{}, [switch]$WithoutProxy, [string]$OutFile = '')
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $limitText = 'No whole answer came in {0} seconds' -f ($LimitMs / 1000)
+    $req = [System.Net.WebRequest]::Create($Uri)
+    # No proxy for the Instance Metadata Service: Microsoft says a default
+    # client proxy must be overridden.
+    if ($WithoutProxy) { $req.Proxy = $null }
+    foreach ($key in $Headers.Keys) { $req.Headers.Add([string]$key, [string]$Headers[$key]) }
+    $req.Timeout = $LimitMs
+    $resp = $null
+    $sink = $null
+    $whole = $false
+    try {
+        try { $resp = $req.GetResponse() }
+        catch {
+            $inner = $_.Exception.InnerException
+            # An error answer holds a connection open until it is closed, and
+            # .NET Framework allows two per host.
+            if ($inner -and $inner.PSObject.Properties['Response'] -and $inner.Response) { $inner.Response.Close() }
+            if ($inner -and $inner.PSObject.Properties['Status'] -and [string]$inner.Status -eq 'Timeout') { throw $limitText }
+            throw
+        }
+        $stream = $resp.GetResponseStream()
+        if ($OutFile) { $sink = [System.IO.File]::Create($OutFile) } else { $sink = New-Object System.IO.MemoryStream }
+        $buffer = New-Object byte[] 65536
+        while ($true) {
+            $read = $stream.BeginRead($buffer, 0, $buffer.Length, $null, $null)
+            $left = [int][Math]::Max(0, $LimitMs - $clock.ElapsedMilliseconds)
+            if (-not $read.AsyncWaitHandle.WaitOne($left)) { throw $limitText }
+            $count = $stream.EndRead($read)
+            if ($count -le 0) { break }
+            $sink.Write($buffer, 0, $count)
+        }
+        $whole = $true
+        if (-not $OutFile) { return [System.Text.Encoding]::UTF8.GetString($sink.ToArray()) }
+    }
+    finally {
+        # Abort before the close: a close of an answer whose body is not read
+        # to the end can wait to read the rest.
+        if (-not $whole) { $req.Abort() }
+        if ($sink) { $sink.Dispose() }
+        if ($resp) { $resp.Close() }
+        if ($OutFile -and -not $whole) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Get-PackageFile {
     param([string]$Url, [string]$Path)
     # Windows PowerShell 5.1 on an older image may not offer TLS 1.2 by
-    # default, and Microsoft's download site requires it. WebClient uses the
+    # default, and Microsoft's download site requires it. The request uses the
     # proxy set for this account's internet settings (none, usually, for
     # SYSTEM) - NOT a `netsh winhttp` proxy. A machine that reaches the
     # internet only through one stops here, and the stop says what to do.
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
-    $client = New-Object System.Net.WebClient
-    try { $client.DownloadFile($Url, $Path) }
-    finally { $client.Dispose() }
+    # GUEST-HTTP-WHOLE-LIMIT-1: WebClient.DownloadFile had no time limit. The
+    # proxy is the same as WebClient's: Microsoft (WebRequest.DefaultWebProxy)
+    # says a request with no proxy set uses DefaultWebProxy, which reads the
+    # config file and else "the current user's Internet options proxy
+    # settings"; WebClient.Proxy is "set by the system using configuration
+    # files and the Local Area Network settings".
+    $null = Invoke-HttpGetWithLimit -Uri $Url -LimitMs ($script:PACKAGE_LIMIT_SECONDS * 1000) -OutFile $Path
 }
 
 function Get-Sha256 {

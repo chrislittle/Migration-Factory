@@ -1,4 +1,4 @@
-# NVMe - Temp NVMe Disks FAQ - Azure Virtual Machines | Microsoft Learn
+# NVMe - Temp NVMe Disks FAQ - Azure Virtual Machines
 
 This article addresses some common questions about support for temporary Non-Volatile Memory Express (NVMe) disks on virtual machines (VMs) created in Azure. In this article, the term "temp disk" is referring to the temporary disk that is created on local SSD.
 

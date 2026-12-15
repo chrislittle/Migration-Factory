@@ -3572,7 +3572,8 @@ function renderKpis(vms, halted, stop) {
     ? { tone: 'b4', ic: '&#9632;', val: UX_MISC.brakeStopped, sub: UX_MISC.brakeStoppedSub, btn: null }
     : halted
       ? { tone: 'alert', ic: '&#9208;', val: 'Paused', sub: 'paused after repeated failures - an operator must resume', btn: UX_ACT.resume }
-      : { tone: 'b4', ic: '&#9654;', val: 'Normal', sub: 'watching for repeated failures', btn: UX_ACT.pause };
+      // OVERVIEW-TILE-COLOR-1: Normal is the neutral look - the orange icon read as a warning when nothing was wrong.
+      : { tone: 'b3', ic: '&#9654;', val: 'Normal', sub: 'watching for repeated failures', btn: UX_ACT.pause };
   const k = $('#kpis');
   k.innerHTML = `
     <div class="kpi b1"><div class="ic">&#128187;</div><div class="label">Virtual machines</div><div class="val">${machinesInRun(vms, planDoc)}</div><div class="sub">in this run</div></div>

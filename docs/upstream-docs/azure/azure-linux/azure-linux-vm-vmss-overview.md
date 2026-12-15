@@ -1,4 +1,4 @@
-# Overview of Deploying Azure Linux on Azure Virtual Machines (VMs) and Virtual Machine Scale Sets | Microsoft Learn
+# Overview of Deploying Azure Linux on Azure Virtual Machines (VMs) and Virtual Machine Scale Sets
 
 This article provides an overview of how to deploy Azure Linux on Azure Virtual Machines (VMs) and Virtual Machine Scale Sets.
 

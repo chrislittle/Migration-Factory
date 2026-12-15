@@ -1,6 +1,80 @@
-# NVMe - Remote NVMe Disks FAQ - Azure Virtual Machines | Microsoft Learn
+# NVMe - Remote NVMe Disks FAQ - Azure Virtual Machines
 
 This article addresses some common questions about support for remote NVM Express (NVMe) disks on virtual machines (VMs) created in Azure.
+
+## How do I check if my VM is ready for NVMe before resizing?
+
+Warning
+
+If you resize from a SCSI-based size to an NVMe-default size without NVMe drivers, your VM will not boot.
+
+**Before you resize**, run these checks on the running VM:
+
+# [Windows](#tab/windows)
+```powershell
+# Check if stornvme.sys is installed and ready
+sc query stornvme
+
+# Expected output should show the service exists
+# If you see "The specified service does not exist" — DO NOT RESIZE
+
+# Alternative: check via DISM
+dism /online /get-drivers /format:table | findstr /i stornvme
+```
+
+# [Linux](#tab/linux)
+```bash
+# Check if NVMe modules are in initramfs
+lsinitrd /boot/initramfs-$(uname -r).img | grep nvme
+
+# Expected output: nvme.ko, nvme-core.ko
+# If not present, rebuild initramfs BEFORE resizing:
+
+# RHEL/CentOS/Fedora:
+sudo dracut --force --add-drivers "nvme nvme-core" /boot/initramfs-$(uname -r).img $(uname -r)
+
+# Ubuntu/Debian:
+echo "nvme" | sudo tee -a /etc/initramfs-tools/modules
+echo "nvme_core" | sudo tee -a /etc/initramfs-tools/modules
+sudo update-initramfs -u
+```
+
+**After verification**:
+
+1. Create an OS disk snapshot (safety net)
+2. Deallocate the VM
+3. Resize to the target NVMe-capable size
+4. Start the VM
+5. Verify the VM boots successfully
+
+If the VM fails to boot, see [Troubleshoot VM boot failure after SCSI-to-NVMe change](/en-us/troubleshoot/azure/virtual-machines/windows/troubleshoot-nvme-boot-failure).
+
+---
+
+## What happens if I resize to an NVMe size without NVMe drivers?
+
+The VM will fail to boot with one of these symptoms:
+
+| OS | Failure Signature | Description |
+| --- | --- | --- |
+| Windows | BSOD 0x7B — INACCESSIBLE\_BOOT\_DEVICE | The kernel cannot find the boot disk because `stornvme.sys` is not in the boot path |
+| Windows | BSOD 0xED — UNMOUNTABLE\_BOOT\_VOLUME | The OS finds the device but cannot mount the file system |
+| Linux | Kernel panic — "VFS: Unable to mount root fs" | initramfs does not include `nvme.ko` / `nvme-core.ko` |
+| Linux | dracut timeout | Boot loader cannot find disks via the NVMe controller |
+
+**To recover:**
+
+1. Stop the VM
+2. Change the disk controller type back to SCSI: 
+
+    ```powershell
+    $vm = Get-AzVM -ResourceGroupName "myRG" -Name "myVM"
+    $vm.StorageProfile.DiskControllerType = "SCSI"
+    Update-AzVM -ResourceGroupName "myRG" -VM $vm
+    ```
+3. If needed, resize back to the original VM size
+4. Start the VM
+5. Install NVMe drivers, then retry the conversion
 
 ## What are the prerequisites to enable the remote NVMe interface on my VM?
 
@@ -176,3 +250,44 @@ Get-PhysicalDisk | Select-Object DeviceID, FriendlyName, SerialNumber, BusType
 This lists all physical disks, including NVMe devices and their properties.
 
 ---
+
+## Which VM size families default to NVMe?
+
+```powershell
+# Get SKU details for a specific VM size (e.g., Standard_D16s_v6) in a region
+$sku = Get-AzComputeResourceSku | Where-Object { $_.Name -eq "Standard_D16s_v6" -and $_.Locations -contains "eastus" }
+
+# Extract the DiskControllerTypes capability
+$sku.Capabilities | Where-Object { $_.Name -eq "DiskControllerTypes" }
+```
+
+If it returns `NVMe` then that size only supports NVMe.
+
+Note: If the DiskControllerType from this command returns null, then the size does not support NVMe
+
+When you resize from a SCSI to an NVMe size, the disk controller type changes automatically. The Azure portal and CLI do **not** currently warn you about this change.
+
+## Does the Azure portal warn me when resizing changes the disk controller?
+
+**No.** Currently, the Azure portal, CLI, and PowerShell do not display a warning when a resize operation changes the disk controller type from SCSI to NVMe. This is a known gap.
+
+To protect yourself:
+
+1. Always check your VM's current disk controller type before resizing
+2. Verify NVMe driver readiness (Reference "How do I check if my VM is ready for NVMe?")
+3. Create an OS disk snapshot before resizing
+
+## How do I check my current disk controller type?
+
+Important
+
+Knowing your current disk controller type is critical **before** resizing. If you're on SCSI and resize to an NVMe size, the controller changes to NVMe automatically. Verify NVMe driver readiness first.
+
+```powershell
+$vm = Get-AzVM -ResourceGroupName "myRG" -Name "myVM"
+$vm.StorageProfile.DiskControllerType
+```
+
+Note
+
+If the DiskControllerType from this command returns null, then the current DiskControllerType does not support NVMe.

@@ -1,4 +1,4 @@
-# Dnlsv6 size series - Azure Virtual Machines | Microsoft Learn
+# Dnlsv6 size series - Azure Virtual Machines
 
 Dnlsv6-series virtual machines run on 5th Generation Intel® Xeon® Platinum 8573C (Emerald Rapids) CPU processor reaching an all- core turbo clock speed of up to 3.0 GHz. These virtual machines offer up to 128 vCPU and 256 GiB of RAM. These VM sizes can reduce costs when running non-memory intensive applications. Dnlsv6-series virtual machines, an extension of our standard Dlsv6-series, provide better networking performance for most general-purpose workloads.
 

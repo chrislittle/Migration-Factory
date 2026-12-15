@@ -6,7 +6,7 @@ The Reports page is the record of every migration: what finished, what needed pe
 
 ## The count tiles
 
-Five tiles at the top count the migrations. Each tile is a button. Select a tile to show its migrations in the list below it. The selected tile has a heavier border.
+Five tiles at the top count the migrations. Each tile is a button. Select a tile to show its migrations in the list below it. The selected tile has a heavier border, the same on every tile. The count of **Finished** is green when it is more than zero. The count of **Needs attention now** is red when it is more than zero. At zero, a tile looks like the other tiles.
 
 **Migration runs.** Every migration that was planned.
 

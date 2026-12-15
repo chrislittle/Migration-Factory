@@ -1,4 +1,4 @@
-# Trusted Launch for Azure VMs - Azure Virtual Machines | Microsoft Learn
+# Trusted Launch for Azure VMs - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets ✔️ Uniform scale sets
 

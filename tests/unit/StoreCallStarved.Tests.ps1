@@ -60,7 +60,7 @@ Describe 'STORE-CALL-SLOW-1: a store request does not wait for a free thread-poo
     }
     AfterEach { [VmfPoolStarver]::Release() }
 
-    It 'answers a read, a write and a check in milliseconds while the pool has no free thread' {
+    It 'answers a read, a write and a check in milliseconds while the pool has no free thread' -Tag 'TimeBound' {
         # The pooled connection is open before the pool is held, as it is
         # between the calls of a timer pass.
         (& $script:Timed GET 'warm.json').Answer.StatusCode | Should -Be 200
@@ -81,7 +81,7 @@ Describe 'STORE-CALL-SLOW-1: a store request does not wait for a free thread-poo
         $check.Answer.StatusCode | Should -Be 200
     }
 
-    It 'answers the reads sent together in milliseconds while the pool has no free thread' {
+    It 'answers the reads sent together in milliseconds while the pool has no free thread' -Tag 'TimeBound' {
         $uris = @(1..16 | ForEach-Object { "$($script:server.BaseUri)cont/many$_.json" })
         # The connections are open before the pool is held.
         $null = InModuleScope VmMigrationFactory -Parameters @{ u = $uris } { Invoke-VmfStorageGetMany -Uri $u }
@@ -101,7 +101,7 @@ Describe 'STORE-CALL-SLOW-1: a store request does not wait for a free thread-poo
         }
     }
 
-    It 'answers a timer pass''s store calls over TLS in milliseconds while other calls take thread-pool threads' {
+    It 'answers a timer pass''s store calls over TLS in milliseconds while other calls take thread-pool threads' -Tag 'TimeBound' {
         # One processor, as a small Functions instance has, in a process of its
         # own: the pool's minimum and the client's certificate check are set
         # once a process.
@@ -330,14 +330,29 @@ finally { $server.Dispose() }
             $fn | Should -Not -BeNullOrEmpty -Because "$name must exist"
             Get-VmfCodeOnly -Text $fn.Extent.Text -Language PowerShell
         }
+        # STORE-BODY-DEADLINE-1: one request sends with the synchronous
+        # HttpClient.Send too, but on a dedicated thread (a LongRunning task of
+        # the delegate Get-VmfStorageHttpSendFunc builds), so that the caller
+        # can stop waiting at the header limit. It reads .Result only after the
+        # task ended (no other thread needed); no ...Async, no GetAwaiter, and no
+        # Task.Wait, which throws on a failed send.
         $one = & $codeOf 'Send-VmfStorageHttpRequest'
-        $one | Should -Match '\.Send\(\$req\b'
+        $one | Should -Match 'Get-VmfStorageHttpSendFunc'
+        $one | Should -Match 'LongRunning'
         $one | Should -Not -Match 'Async\(' -Because 'an ...Async call waited on from a runspace needs a second thread-pool thread to finish'
-        $one | Should -Not -Match 'GetAwaiter|\.Result\b|\.Wait\('
+        $one | Should -Not -Match 'GetAwaiter|\.Wait\('
+        $func = & $codeOf 'Get-VmfStorageHttpSendFunc'
+        $func | Should -Match "GetMethod\('Send'" -Because 'the delegate calls the synchronous HttpClient.Send'
         $many = & $codeOf 'Invoke-VmfStorageGetMany'
         $many | Should -Match 'LongRunning'
         $many | Should -Not -Match 'Async\(|GetAwaiter' -Because 'each read sent together must finish on its own thread, not on a thread-pool thread'
+        # STORE-BODY-DEADLINE-1: the body read with a limit now runs on its own
+        # thread (a LongRunning task), as the reads sent together do, so that
+        # the caller can stop waiting at the limit. It reads .Result only after
+        # the task ended, which needs no other thread; no ...Async call and no
+        # GetAwaiter, as before.
         $read = & $codeOf 'Read-VmfStorageHttpBytes'
-        $read | Should -Not -Match 'Async\(|GetAwaiter|\.Result\b'
+        $read | Should -Match 'LongRunning'
+        $read | Should -Not -Match 'Async\(|GetAwaiter'
     }
 }

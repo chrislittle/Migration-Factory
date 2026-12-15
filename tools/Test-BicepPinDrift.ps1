@@ -6,7 +6,7 @@
 .DESCRIPTION
     infra/bicep-version.json pins the ONE Bicep CLI version that CI and the
     CI runners use (2026-10-18). Nothing upgrades it by itself, so a
-    newer release is found here: the daily upstream-drift workflow runs this
+    newer release is found here: the weekly upstream-drift workflow runs this
     with the other three checks and reports the result in the same issue.
 
     One question, asked of GitHub's "latest release" answer for Azure/bicep,

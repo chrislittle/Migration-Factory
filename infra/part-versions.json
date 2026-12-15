@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "why": "DEPS-CURRENT-1: the one pin file for every part the product ships that does not update by itself. tools/Test-VmfPartPins.ps1 (a unit test runs it) fails when a reference in the repository differs from its pin, and when the repository gains an outside part that this file does not list. The daily upstream-drift run (tools/Test-VmfPartPinDrift.ps1) reports a newer version of each part, and a GitHub advisory that names a pinned version, in its open issue. Read the release notes, then move one pin with tools/Test-VmfPartPinDrift.ps1 -UpdateBaseline -Part <key>, in a pull request with the tests the item names for that kind of update. SBOM-1: it is also the manifest of the third-party files the release carries. Each part with files names its licence (an SPDX licence expression, read from the package) and its source (the address of the package of the pinned version), and a file names the libraries it carries inside it (contains: an npm package name, its version and licence, and the text of the file that proves the version). tools/New-VmfSbom.ps1 builds the release's bill of materials from this file. ON-DEMAND-RUNNERS-PINS-1: it also pins the outside parts of the on-demand CI runners (on-demand-runners), which no release ships. A part only they use names that folder in usedOnlyIn, and the bill of materials leaves it out. knownDifferences lists a line that differs from its pin on purpose: the key, the path, the exact value, the open item that moves it, and why; the check passes that line only, and fails an entry no line has any more. -UpdateBaseline does not move such a line. CI-RUNNER-TOOL-PINS-1: it also pins the tools the CI runners install at a fixed version (key tool:, and the Az modules), which ship nowhere. hashes lists the sha256 an install script checks a download against, beside the version: the check holds each sha256 to every file named, and -UpdateBaseline refuses such a part, because it cannot take the sha256 from the publisher.",
+  "why": "DEPS-CURRENT-1: the one pin file for every part the product ships that does not update by itself. tools/Test-VmfPartPins.ps1 (a unit test runs it) fails when a reference in the repository differs from its pin, and when the repository gains an outside part that this file does not list. The weekly upstream-drift run (tools/Test-VmfPartPinDrift.ps1) reports a newer version of each part, and a GitHub advisory that names a pinned version, in its open issue. Read the release notes, then move one pin with tools/Test-VmfPartPinDrift.ps1 -UpdateBaseline -Part <key>, in a pull request with the tests the item names for that kind of update. SBOM-1: it is also the manifest of the third-party files the release carries. Each part with files names its licence (an SPDX licence expression, read from the package) and its source (the address of the package of the pinned version), and a file names the libraries it carries inside it (contains: an npm package name, its version and licence, and the text of the file that proves the version). tools/New-VmfSbom.ps1 builds the release's bill of materials from this file. ON-DEMAND-RUNNERS-PINS-1: it also pins the outside parts of the on-demand CI runners (on-demand-runners), which no release ships. A part only they use names that folder in usedOnlyIn, and the bill of materials leaves it out. knownDifferences lists a line that differs from its pin on purpose: the key, the path, the exact value, the open item that moves it, and why; the check passes that line only, and fails an entry no line has any more. -UpdateBaseline does not move such a line. CI-RUNNER-TOOL-PINS-1: it also pins the tools the CI runners install at a fixed version (key tool:, and the Az modules), which ship nowhere. hashes lists the sha256 an install script checks a download against, beside the version: the check holds each sha256 to every file named, and -UpdateBaseline refuses such a part, because it cannot take the sha256 from the publisher.",
   "parts": [
     {
       "key": "npm:@azure/msal-browser",
       "name": "Sign-in library (MSAL for the browser)",
-      "version": "5.30.0",
+      "version": "5.31.2",
       "latest": {
         "source": "npm",
         "package": "@azure/msal-browser"
@@ -16,18 +16,18 @@
       },
       "releaseNotes": "https://github.com/AzureAD/microsoft-authentication-library-for-js/releases",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@azure/msal-browser/-/msal-browser-5.30.0.tgz",
+      "source": "https://registry.npmjs.org/@azure/msal-browser/-/msal-browser-5.31.2.tgz",
       "files": [
         {
           "path": "src/dashboard/msal-browser.min.js",
           "from": "lib/msal-browser.min.js",
-          "sha256": "1115b080498b79b0b4b621dd3df478b0a9b1035f5d076d5741d1888f06923b84",
+          "sha256": "a676f01bd7f05583acf94bf5e968d9d3763f812c567c0a3d1b441ddb7aed8174",
           "contains": [
             {
               "name": "@azure/msal-common",
-              "version": "16.17.0",
+              "version": "16.18.0",
               "license": "MIT",
-              "evidence": "\"@azure/msal-common\",Vn=\"16.17.0\"",
+              "evidence": "\"@azure/msal-common\",Yo=\"16.18.0\"",
               "why": "SBOM-1: the library is built with msal-common inside it, and the file names it and its version (the npm registry gives that version the licence MIT). The evidence text changes with each release of the library: read it from the new file."
             }
           ]
@@ -464,7 +464,7 @@
           "lockFile": {
             "url": "https://raw.githubusercontent.com/mermaid-js/mermaid/mermaid%4011.17.2/pnpm-lock.yaml",
             "sha256": "fdc5fdda2c7067c9e10cc8743e0837554c5a924a763a7e2fbaa1cbaa9a775ffa",
-            "why": "MERMAID-CONTENTS-1 (2026-11-08): the file names the version of DOMPurify only, so the lock file of the mermaid repository at the tag mermaid@11.17.2 proves each other row: it gives the exact version each library was built at, not the range in package.json. Which libraries are built in was read from the source maps of the npm packages: dist/mermaid.min.js.map of mermaid 11.17.2, and the chunk maps of @mermaid-js/parser 1.2.1, whose chunks the mermaid map names. Each node_modules path in them is a library the build put in the file, and the build leaves out only require, fs and path. So a type package (@types/d3, @chevrotain/types) and a development tool are not listed. The licence of each row is from the npm registry for that version; khroma 2.1.0 gives none there, and its package licence file is MIT. mermaid applies its own patch to roughjs 4.6.6. The daily check downloads the lock file and compares its sha256 and rows; -UpdateBaseline moves it with the version."
+            "why": "MERMAID-CONTENTS-1 (2026-11-08): the file names the version of DOMPurify only, so the lock file of the mermaid repository at the tag mermaid@11.17.2 proves each other row: it gives the exact version each library was built at, not the range in package.json. Which libraries are built in was read from the source maps of the npm packages: dist/mermaid.min.js.map of mermaid 11.17.2, and the chunk maps of @mermaid-js/parser 1.2.1, whose chunks the mermaid map names. Each node_modules path in them is a library the build put in the file, and the build leaves out only require, fs and path. So a type package (@types/d3, @chevrotain/types) and a development tool are not listed. The licence of each row is from the npm registry for that version; khroma 2.1.0 gives none there, and its package licence file is MIT. mermaid applies its own patch to roughjs 4.6.6. The weekly check downloads the lock file and compares its sha256 and rows; -UpdateBaseline moves it with the version."
           }
         }
       ],
@@ -473,14 +473,26 @@
     {
       "key": "image:mcr.microsoft.com/azure-powershell",
       "name": "Engine base image",
-      "version": "17.0.0",
+      "version": "17.1.0",
       "tag": "{version}-ubuntu-24.04",
       "latest": {
         "source": "mcr",
         "repository": "azure-powershell"
       },
       "releaseNotes": "https://learn.microsoft.com/powershell/azure/release-notes-azureps",
-      "why": "The base of the engine image and of the service's publish image (docker/Dockerfile, docker/publish/Dockerfile). MCR does not build a tag again, so the image keeps the Ubuntu packages of its build date, and only a new tag brings fixes. The tag is also the Az module version the engine calls, so read the Az release notes for each cmdlet in Private/azureops before moving it."
+      "why": "The base of the engine image and of the service's publish image (docker/Dockerfile, docker/publish/Dockerfile). The tag is also the Az release whose modules the engine calls, so read the Az release notes for each cmdlet in Private/azureops before moving it. azModules (DRIFT-ENGINE-IMAGE-17-1-1) records the version of each Az module the engine calls, read from the image of the pinned version: a pin moved with -UpdateBaseline fails PartPins.Tests.ps1 until a person reads the new image and writes the record again, and the CI runner's Az.Accounts (psgallery:Az.Accounts) must be the one the image carries. MCR can build a tag again: the 17.0.0 tag was a build of 2026-11-16 when PARTS-1120 read it, and a build of 2026-11-24 on 2026-12-12. The Dockerfiles name the tag only (DRIFT-ENGINE-IMAGE-DIGEST-1).",
+      "azModules": {
+        "imageVersion": "17.1.0",
+        "read": "2026-12-12",
+        "readFrom": "/usr/local/share/powershell/Modules of mcr.microsoft.com/azure-powershell:17.1.0-ubuntu-24.04 (linux/amd64, manifest sha256:47f0592fc50d74552c8ca01d38c55f5aadd8b59ae023aeae876472ea58de18f2, created 2026-12-01)",
+        "modules": [
+          { "name": "Az.Accounts", "version": "5.5.5" },
+          { "name": "Az.Compute", "version": "11.12.0" },
+          { "name": "Az.Network", "version": "8.5.0" },
+          { "name": "Az.Resources", "version": "10.2.3" },
+          { "name": "Az.Storage", "version": "9.8.0" }
+        ]
+      }
     },
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/operational-insights/workspace",
@@ -518,7 +530,7 @@
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/storage/storage-account",
       "name": "Install template module avm/res/storage/storage-account",
-      "version": "0.33.2",
+      "version": "0.33.4",
       "latest": {
         "source": "mcr",
         "repository": "bicep/avm/res/storage/storage-account"
@@ -618,7 +630,7 @@
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/compute/virtual-machine-scale-set",
       "name": "On-demand CI runners template module avm/res/compute/virtual-machine-scale-set",
-      "version": "0.11.2",
+      "version": "0.12.0",
       "usedOnlyIn": "on-demand-runners",
       "latest": {
         "source": "mcr",
@@ -630,7 +642,7 @@
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/key-vault/vault",
       "name": "On-demand CI runners template module avm/res/key-vault/vault",
-      "version": "0.14.3",
+      "version": "0.15.0",
       "usedOnlyIn": "on-demand-runners",
       "latest": {
         "source": "mcr",
@@ -714,7 +726,7 @@
     {
       "key": "psgallery:Pester",
       "name": "Test tool Pester",
-      "version": "5.9.1",
+      "version": "5.9.2",
       "holdMajor": 5,
       "latest": {
         "source": "psgallery",
@@ -745,6 +757,14 @@
         {
           "path": "on-demand-runners/scripts/image/Install-WindowsTools.ps1",
           "text": "Get-Module -ListAvailable Pester | Where-Object Version -EQ '{version}'"
+        },
+        {
+          "path": "public/.github/workflows/ci.yml",
+          "text": "@('Pester', '{version}')"
+        },
+        {
+          "path": "public/CONTRIBUTING.md",
+          "text": "Pester {version},"
         },
         {
           "path": "tools/Invoke-VmfMutationSweep.ps1",
@@ -805,7 +825,7 @@
           "text": "'Az.Accounts' = '{version}'"
         }
       ],
-      "why": "Not shipped: the CI runner installs it so the unit tests can mock the Az.Accounts commands the engine calls (Pester mocks only a command that exists, and a mock's parameter filter names the command's parameters), and the tests that run the real module (StoreAzTelemetry.Tests.ps1) use it. 5.5.5 is the version Az 17.0.0 ships, so the version in the engine image (PARTS-1120). FACADE-SIGNIN-COLD-1 and PERF-AZ-LOAD-1 (2026-11-12): the web service no longer loads it. It takes its tokens from the managed identity endpoint (IDENTITY_ENDPOINT, Microsoft's 'Managed identities - Azure App Service'), so it has no requirements.psd1, host.json turns managed dependencies off, and this was psmodule:Az.Accounts, the service's module, until then. PIN-RUNTIME-1 had pinned it there because managed dependencies took each new 5.x by themselves."
+      "why": "Not shipped: the CI runner installs it so the unit tests can mock the Az.Accounts commands the engine calls (Pester mocks only a command that exists, and a mock's parameter filter names the command's parameters), and the tests that run the real module (StoreAzTelemetry.Tests.ps1) use it. 5.5.5 is the version Az 17.0.0 and Az 17.1.0 ship, so the version in the engine image (PARTS-1120; DRIFT-ENGINE-IMAGE-17-1-1 holds the two together with a test). FACADE-SIGNIN-COLD-1 and PERF-AZ-LOAD-1 (2026-11-12): the web service no longer loads it. It takes its tokens from the managed identity endpoint (IDENTITY_ENDPOINT, Microsoft's 'Managed identities - Azure App Service'), so it has no requirements.psd1, host.json turns managed dependencies off, and this was psmodule:Az.Accounts, the service's module, until then. PIN-RUNTIME-1 had pinned it there because managed dependencies took each new 5.x by themselves."
     },
     {
       "key": "psgallery:Az.Compute",
@@ -827,7 +847,7 @@
     {
       "key": "psgallery:Az.Network",
       "name": "CI runner module Az.Network",
-      "version": "8.5.0",
+      "version": "8.6.0",
       "latest": {
         "source": "psgallery",
         "id": "Az.Network"
@@ -895,7 +915,7 @@
     {
       "key": "tool:actions/runner",
       "name": "CI runner tool GitHub Actions runner",
-      "version": "2.338.2",
+      "version": "2.339.0",
       "latest": {
         "source": "github",
         "repository": "actions/runner"
@@ -914,16 +934,16 @@
       "hashes": [
         {
           "asset": "actions-runner-win-x64-{version}.zip",
-          "version": "2.338.2",
-          "sha256": "a1f17aa987fc8158bc7521d284912267a0d01b7c2c4684b33c86783b5e8221cc",
+          "version": "2.339.0",
+          "sha256": "49e22434985b55afba13e17301bdb2a67eee043f5528f65f261a6e7dda2bfded",
           "paths": [
             "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
           ]
         },
         {
           "asset": "actions-runner-linux-x64-{version}.tar.gz",
-          "version": "2.338.2",
-          "sha256": "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40",
+          "version": "2.339.0",
+          "sha256": "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599",
           "paths": [
             "on-demand-runners/scripts/image/Install-LinuxTools.sh"
           ]
@@ -941,7 +961,7 @@
     {
       "key": "tool:PowerShell",
       "name": "CI runner tool PowerShell",
-      "version": "7.7.0",
+      "version": "7.7.1",
       "latest": {
         "source": "github",
         "repository": "PowerShell/PowerShell"
@@ -956,8 +976,8 @@
       "hashes": [
         {
           "asset": "PowerShell-{version}-win-x64.zip",
-          "version": "7.7.0",
-          "sha256": "7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f",
+          "version": "7.7.1",
+          "sha256": "8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48",
           "paths": [
             "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
           ]
@@ -968,7 +988,7 @@
     {
       "key": "tool:node",
       "name": "CI runner tool Node.js",
-      "version": "26.14.0",
+      "version": "26.15.0",
       "latest": {
         "source": "github",
         "repository": "nodejs/node"
@@ -991,16 +1011,16 @@
       "hashes": [
         {
           "asset": "node-v{version}-x64.msi",
-          "version": "26.14.0",
-          "sha256": "15733229f9d24a1f152926ec7fe0ecde91060df53f260eef24ddcb24767237c5",
+          "version": "26.15.0",
+          "sha256": "602cbdabc96eee5791ce5240c335d93932787ce746d35a48016ac16ddd734ca4",
           "paths": [
             "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
           ]
         },
         {
           "asset": "node-v{version}-linux-x64.tar.xz",
-          "version": "26.14.0",
-          "sha256": "9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1",
+          "version": "26.15.0",
+          "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
           "paths": [
             "on-demand-runners/scripts/image/Install-LinuxTools.sh"
           ]
@@ -1032,14 +1052,14 @@
     {
       "key": "bundle:Microsoft.Azure.Functions.ExtensionBundle",
       "name": "Service Functions extension bundle",
-      "version": "4.41.2",
+      "version": "4.41.4",
       "tag": "[{version}]",
       "latest": {
         "source": "functions-cdn",
         "id": "Microsoft.Azure.Functions.ExtensionBundle"
       },
       "releaseNotes": "https://github.com/Azure/azure-functions-extension-bundles/releases",
-      "why": "PIN-RUNTIME-1: the extension bundle the service (src/facade/app/host.json) names. With the range [4.*, 5.0.0) the Functions host took the newest 4.x it could find (Microsoft's extension bundles page: the runtime always chooses the maximum version the range allows). [4.41.2] is NuGet's exact version (Microsoft's NuGet version reference: [1.0] is x == 1.0). 4.41.2 is the newest bundle on the Functions bundle index (cdn.functions.azure.com, read 2026-11-20, which lists 4.39.1, 4.40.0 and 4.41.2) and the last release on GitHub not marked in progress or abandoned (4.41.0 and 4.41.1 are marked abandoned, 4.42.0 in progress; PARTS-1120). The service uses only HTTP and timer triggers, which the Functions host carries itself: the lab service process loaded no file from a bundle. A move is a service update: read the bundle's release notes, run the full suite, then the install test. The on-demand CI runners' scaler (on-demand-runners/src/scaler/host.json) uses it too (ON-DEMAND-RUNNERS-PINS-1), at the pin since ON-DEMAND-RUNNERS-PIN-MOVES-1: a move is proved on the next deploy of the runners."
+      "why": "PIN-RUNTIME-1: the extension bundle the service (src/facade/app/host.json) names. With the range [4.*, 5.0.0) the Functions host took the newest 4.x it could find (Microsoft's extension bundles page: the runtime always chooses the maximum version the range allows). [4.41.4] is NuGet's exact version (Microsoft's NuGet version reference: [1.0] is x == 1.0). 4.41.4 is the newest bundle on the Functions bundle index (cdn.functions.azure.com, read 2026-12-12, which lists 4.39.1, 4.40.0, 4.41.2 and 4.41.4; 4.41.3 is not on the index and has no GitHub tag or release, though the CDN serves its zip) and the last release on GitHub not marked in progress or abandoned (4.42.0 and 4.42.1 are marked in progress; DRIFT-EXT-BUNDLE-1, after PARTS-1120). From 4.41.2 it changes MessagePack 2.5.301 to 2.5.307 and the MySQL extension 1.0.131 to 1.0.133, and adds Microsoft.AspNetCore.WebUtilities 2.3.14 and Microsoft.Azure.SignalR.Serverless.Protocols 1.11.1: none is an HTTP or timer extension. The service uses only HTTP and timer triggers, which the Functions host carries itself: the lab service process loaded no file from a bundle. A move is a service update: read the bundle's release notes, run the full suite, then the install test. The on-demand CI runners' scaler (on-demand-runners/src/scaler/host.json) uses it too (ON-DEMAND-RUNNERS-PINS-1), at the pin since ON-DEMAND-RUNNERS-PIN-MOVES-1: a move is proved on the next deploy of the runners."
     },
     {
       "key": "action:actions/checkout",
@@ -1051,25 +1071,25 @@
         "repository": "actions/checkout"
       },
       "releaseNotes": "https://github.com/actions/checkout/releases",
-      "why": "Not shipped: every workflow checks out the repository with it. PIN-ACTIONS-1 (2026-11-02): each uses: line names the full commit id with the version as a comment, because a publisher can move a label such as v7 to new code. The daily check reports a newer release and a tag that names another commit; -UpdateBaseline moves the commit and the comment on every line."
+      "why": "Not shipped: every workflow checks out the repository with it. PIN-ACTIONS-1 (2026-11-02): each uses: line names the full commit id with the version as a comment, because a publisher can move a label such as v7 to new code. The weekly check reports a newer release and a tag that names another commit; -UpdateBaseline moves the commit and the comment on every line, the steps that the gh aw workflow files (.github/workflows/*.md) name in their front matter included. The public issue triage lock file (public/.github/workflows/issue-triage.lock.yml) and the drift lock file (.github/workflows/upstream-drift.lock.yml, DRIFT-AI-TRIAGE-1) use it too, at the commit gh aw chose: after a move, compile them again with a gh aw release that uses the new commit, or the next compile puts the old one back (ISSUE-TRIAGE-1)."
     },
     {
       "key": "action:github/codeql-action/init",
       "name": "GitHub Action github/codeql-action/init",
-      "version": "4.39.5",
-      "commit": "915412ff23e8b7659517e607487dbeae018f2934",
+      "version": "4.39.7",
+      "commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
       "latest": {
         "source": "github",
         "repository": "github/codeql-action"
       },
       "releaseNotes": "https://github.com/github/codeql-action/releases",
-      "why": "Not shipped: the public repository's code scanning (public/.github/workflows/codeql.yml, PUBLIC-PIPELINE-1) starts CodeQL with it. The commit is the one the tag v4.39.5 names (an annotated tag, read 2026-11-26). Move it with analyze, which comes from the same release."
+      "why": "Not shipped: the public repository's code scanning (public/.github/workflows/codeql.yml, PUBLIC-PIPELINE-1) starts CodeQL with it. The commit is the one the tag v4.39.7 names (an annotated tag, read 2026-12-15). 4.39.7 fixes GHSA-r4rr-x8p7-qv2x; the workflow passes neither token the advisory names (DRIFT-CODEQL-4-39-7-1). Move it with analyze, which comes from the same release."
     },
     {
       "key": "action:github/codeql-action/analyze",
       "name": "GitHub Action github/codeql-action/analyze",
-      "version": "4.39.5",
-      "commit": "915412ff23e8b7659517e607487dbeae018f2934",
+      "version": "4.39.7",
+      "commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
       "latest": {
         "source": "github",
         "repository": "github/codeql-action"
@@ -1088,6 +1108,66 @@
       },
       "releaseNotes": "https://github.com/actions/dependency-review-action/releases",
       "why": "Not shipped: the public repository's dependency review of each pull request (public/.github/workflows/dependency-review.yml, PUBLIC-PIPELINE-1). The commit is the one the tag v5.0.0 names (read 2026-11-17)."
+    },
+    {
+      "key": "action:github/gh-aw-actions/setup",
+      "name": "GitHub Action github/gh-aw-actions/setup",
+      "version": "1.4.8",
+      "commit": "77d9990c6365a3aec005be071518ac236abafce5",
+      "latest": {
+        "source": "github",
+        "repository": "github/gh-aw"
+      },
+      "releaseNotes": "https://github.com/github/gh-aw/releases",
+      "why": "Not shipped: the public repository's issue triage (public/.github/workflows/issue-triage.lock.yml, ISSUE-TRIAGE-1) and this repository's weekly drift check (.github/workflows/upstream-drift.lock.yml, DRIFT-AI-TRIAGE-1) set up GitHub Agentic Workflows with it. gh aw compile writes the lock files (DRIFT-AI-TRIAGE-1) and picks this commit, which is the release of the gh aw CLI that compiled it. Move it by compiling again with the newer CLI (ISSUE-TRIAGE-1), never with -UpdateBaseline alone: each lock file and this action come from one release. The same release chooses the container images the lock file runs (the firewall, the MCP gateway, the GitHub MCP server, Node.js), each pinned by its digest: the weekly check reads the releases of github/gh-aw, where the gh aw CLI is published, and its report of a new release is the update of the images too. The tag of each version, and its commit, are read from github/gh-aw-actions (DRIFT-GH-AW-SOURCE-1). A test fails on an image that is not pinned by digest (ISSUE-TRIAGE-1)."
+    },
+    {
+      "key": "action:actions/github-script",
+      "name": "GitHub Action actions/github-script",
+      "version": "9.0.0",
+      "commit": "3a2844b7e9c422d3c10d287c895573f7108da1b3",
+      "latest": {
+        "source": "github",
+        "repository": "actions/github-script"
+      },
+      "releaseNotes": "https://github.com/actions/github-script/releases",
+      "why": "Not shipped: only the GitHub Agentic Workflows use it: the public repository's issue triage (public/.github/workflows/issue-triage.lock.yml, ISSUE-TRIAGE-1) and the weekly drift check (.github/workflows/upstream-drift.lock.yml, DRIFT-AI-TRIAGE-1). gh aw compile chose this commit for its own steps. The drift workflow file (.github/workflows/upstream-drift.md) also names it by hand on the step that downloads the whole report, and gh aw compile copies that line into the lock file. Move it with -UpdateBaseline, which moves the .md line and every lock file line, then compile both again with a gh aw CLI that uses the new commit, or the compile puts the old commit back on its own steps (DRIFT-AI-TRIAGE-1)."
+    },
+    {
+      "key": "action:actions/upload-artifact",
+      "name": "GitHub Action actions/upload-artifact",
+      "version": "7.0.2",
+      "commit": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "latest": {
+        "source": "github",
+        "repository": "actions/upload-artifact"
+      },
+      "releaseNotes": "https://github.com/actions/upload-artifact/releases",
+      "why": "Not shipped: only the GitHub Agentic Workflows use it: the public repository's issue triage (public/.github/workflows/issue-triage.lock.yml, ISSUE-TRIAGE-1) and the weekly drift check (.github/workflows/upstream-drift.lock.yml, DRIFT-AI-TRIAGE-1), to pass the agent's output to the threat detection job. gh aw compile chose this commit for its own steps. The drift workflow file (.github/workflows/upstream-drift.md) also names it by hand on the step that keeps the whole report, and gh aw compile copies that line into the lock file. Move it with -UpdateBaseline, which moves the .md line and every lock file line, then compile both again with a gh aw CLI that uses the new commit, or the compile puts the old commit back on its own steps (DRIFT-AI-TRIAGE-1)."
+    },
+    {
+      "key": "action:actions/download-artifact",
+      "name": "GitHub Action actions/download-artifact",
+      "version": "8.0.2",
+      "commit": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+      "latest": {
+        "source": "github",
+        "repository": "actions/download-artifact"
+      },
+      "releaseNotes": "https://github.com/actions/download-artifact/releases",
+      "why": "Not shipped: only the GitHub Agentic Workflows use it: the public repository's issue triage (public/.github/workflows/issue-triage.lock.yml, ISSUE-TRIAGE-1) and the weekly drift check (.github/workflows/upstream-drift.lock.yml, DRIFT-AI-TRIAGE-1). gh aw compile chose this commit for its own steps. The drift workflow file (.github/workflows/upstream-drift.md) also names it by hand on the step that downloads the whole report, and gh aw compile copies that line into the lock file. Move it with -UpdateBaseline, which moves the .md line and every lock file line, then compile both again with a gh aw CLI that uses the new commit, or the compile puts the old commit back on its own steps (DRIFT-AI-TRIAGE-1)."
+    },
+    {
+      "key": "action:actions/setup-node",
+      "name": "GitHub Action actions/setup-node",
+      "version": "7.2.0",
+      "commit": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+      "latest": {
+        "source": "github",
+        "repository": "actions/setup-node"
+      },
+      "releaseNotes": "https://github.com/actions/setup-node/releases",
+      "why": "Not shipped: only the GitHub Agentic Workflows use it: the public repository's issue triage (public/.github/workflows/issue-triage.lock.yml, ISSUE-TRIAGE-1) and the weekly drift check (.github/workflows/upstream-drift.lock.yml, DRIFT-AI-TRIAGE-1), in its threat detection job. gh aw compile chose this commit; move it by compiling both again with a newer gh aw CLI (DRIFT-AI-TRIAGE-1)."
     }
   ],
   "updatesItself": [

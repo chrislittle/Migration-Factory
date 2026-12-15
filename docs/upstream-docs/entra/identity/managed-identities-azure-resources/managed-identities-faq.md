@@ -1,4 +1,4 @@
-# Managed identities for Azure resources frequently asked questions - Managed identities for Azure resources | Microsoft Learn
+# Managed identities for Azure resources frequently asked questions - Managed identities for Azure resources
 
 ## Administration
 

@@ -48,7 +48,14 @@ public class VmfHoldStream : Stream
     public override long Length { get { throw new NotSupportedException(); } }
     public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
     public override void Flush() { }
-    public override int Read(byte[] buffer, int offset, int count) { gate.Wait(); return 0; }
+    // CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: a read that no dispose ends gives up
+    // after 20 s, so no test that uses it waits for ever (one hung for 35
+    // minutes in a mutation check, before STORE-BODY-DEADLINE-1).
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        gate.Wait(20000);
+        return 0;
+    }
     public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
     public override void SetLength(long value) { throw new NotSupportedException(); }
     public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
@@ -57,6 +64,8 @@ public class VmfHoldStream : Stream
 "@
     }
     . (Join-Path $PSScriptRoot '_TempWork.ps1')
+    # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the bound of a limit on the real clock.
+    . (Join-Path $PSScriptRoot '_LimitWatch.ps1')
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     # Az is not installed in CI: a stand-in to mock, defined BEFORE the guard.
     function Global:Get-AzAccessToken { param($ResourceUrl) throw 'stub' }
@@ -68,6 +77,30 @@ public class VmfHoldStream : Stream
     $script:svc = [VmfFakeBlobService]::new($script:dir, 0)
     $script:svc.RequireToken = 'Bearer timeout-token'
     $script:Uri = { param($name) "$($script:svc.BaseUri)cont/$name" }
+    # MAIN-RED-STORE-REQUEST-LATE-1: the first store request of a process
+    # makes the store client, compiles its delegates and runs each function of
+    # the path for the first time. That is done once a process, outside the
+    # wait that the limit counts, but inside the window a test measures from
+    # just before the call. MEASURED on this computer, in a new process: the
+    # first given-up request ended 105 ms after its limit (66 ms before its
+    # wait, 39 ms after it), a later one 4 ms. In CI the tests that bound a
+    # time run in a new process of their own (Invoke-VmfPesterParallel.ps1,
+    # TIMING-TESTS-SWEEP-1), and its first request, the first attempt of 'a
+    # store that never answers', ended 1.47 s after its control timer with no
+    # stall of the runner and no work item waiting (main run 49552086400),
+    # while its second attempt ended on time. So one request that the store
+    # answers and one that it does not answer run here first, on a service of
+    # their own that is closed after, so no request of the tests' service is
+    # left open.
+    $warm = [VmfFakeBlobService]::new($script:dir, 0)
+    try {
+        InModuleScope VmMigrationFactory -Parameters @{ w = $warm; u = "$($warm.BaseUri)cont/doc1.json" } {
+            $null = Send-VmfStorageHttpRequest -Method GET -Uri $u -TimeoutMs 20000 6>$null
+            $w.LatencyMs = 20000
+            try { $null = Send-VmfStorageHttpRequest -Method GET -Uri $u -TimeoutMs 100 } catch [System.TimeoutException] { $null = $_ }
+        }
+    }
+    finally { $warm.Dispose() }
     # The values the module loads with, before any test changes them.
     $script:atLoad = InModuleScope VmMigrationFactory {
         @{
@@ -190,7 +223,14 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
     # decided (its error text, or the calls of Send-VmfStorageHttpRequest), not
     # from the stand-in store: an attempt ended in 250 ms can end before the
     # store sees it.
-    It 'in the service, a store that never answers ends the request with an error at its limit, not when the store answers' {
+    #
+    # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: a bound of a limit on the real clock
+    # is a control timer of the same limit (tests/unit/_LimitWatch.ps1), never a
+    # fixed bound of several times the limit, which lets every limit up to that
+    # size through. The control has a slack of 1 s, so a limit here is longer
+    # than 1 s, or the bound sums the limits that ran one after another: then
+    # a limit twice its size fails.
+    It 'in the service, a store that never answers ends the request with an error at its limit, not when the store answers' -Tag 'TimeBound' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         # Two attempts of 1.5 s and a wait of 0.25 s on a computer that is not
         # loaded; one attempt when the first ran 1.85 s past its limit. That
@@ -199,18 +239,39 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1500; $script:VmfStoreServiceRequestMs = 3800; $script:VmfStoreAttemptFloorMs = 200 }
         Mock -ModuleName VmMigrationFactory Get-Random { 0 }
         $script:svc.LatencyMs = 20000
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc1.json') } {
-            try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+        # Each attempt goes to the store as it was, beside a control timer of
+        # the limit the code gave it.
+        $global:SrtRealSend = InModuleScope VmMigrationFactory { Get-Command Send-VmfStorageHttpRequest -CommandType Function }
+        $global:SrtAttempts = [System.Collections.Generic.List[object]]::new()
+        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
+            $call = @{ Method = $Method; Uri = $Uri; Headers = $Headers; TimeoutMs = $TimeoutMs; BodyTimeoutMs = $BodyTimeoutMs; HeaderWait = $HeaderWait }
+            if ($null -ne $Body) { $call.Body = $Body }
+            $w = [VmfLimitWatch]::new($TimeoutMs)
+            try { & $global:SrtRealSend @call }
+            finally { $global:SrtAttempts.Add([pscustomobject]@{ Watch = $w; Ended = $w.Now }) }
         }
-        $clock.Stop()
-        $err | Should -Not -BeNullOrEmpty -Because 'a request with no answer must end with an error, not wait'
-        $err.Exception.Message | Should -Match 'got no answer in 3\.8 seconds, after [12] attempts?\. Last error: No answer from the run store in [0-9.]+ seconds: the request timed out\.'
-        $clock.ElapsedMilliseconds | Should -BeLessThan 12000 -Because 'the request ends at its limit of 3.8 s, not when the store answers after 20 s'
-        $clock.ElapsedMilliseconds | Should -BeGreaterOrEqual 1500 -Because 'the first attempt waited its whole limit of 1.5 s'
+        $whole = [VmfLimitWatch]::new(3800)
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc1.json') } {
+                try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+            }
+            $ended = $whole.Now
+            $err | Should -Not -BeNullOrEmpty -Because 'a request with no answer must end with an error, not wait'
+            $err.Exception.Message | Should -Match 'got no answer in 3\.8 seconds, after [12] attempts?\. Last error: No answer from the run store in [0-9.]+ seconds: the request timed out\.'
+            # Each attempt ends at its own limit, not when the store answers after 20 s.
+            Assert-VmfEndedAtLimit -Watch @($global:SrtAttempts.Watch) -Ended @($global:SrtAttempts.Ended)
+            # The whole request ends by its limit of 3.8 s, after the first
+            # attempt waited its whole 1.5 s.
+            Assert-VmfEndedAtLimit -Watch $whole -Ended $ended -NotBefore 1.5
+        }
+        finally {
+            $whole.Dispose()
+            foreach ($a in $global:SrtAttempts) { $a.Watch.Dispose() }
+            Remove-Variable -Name SrtRealSend, SrtAttempts -Scope Global -ErrorAction SilentlyContinue
+        }
     }
 
-    It 'in the service, a store that sends its headers at once finishes a slow body past the attempt and request limits' {
+    It 'in the service, a store that sends its headers at once finishes a slow body past the attempt and request limits' -Tag 'TimeBound' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         # STORE-TIMEOUT-TEST-MARGIN-1: the headers get 1.5 s, not 0.3 s - on a
         # busy CI runner the local server once took longer than 0.3 s to answer.
@@ -229,7 +290,7 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         $clock.ElapsedMilliseconds | Should -BeGreaterOrEqual 5900
     }
 
-    It 'a body that stops coming ends at the body limit, and the request is sent again as before' {
+    It 'a body that stops coming ends at the body limit, and the request is sent again as before' -Tag 'TimeBound' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 400 }
         # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: a body of 6 s (one byte each
@@ -237,14 +298,36 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         # attempts, far from the 2 s they take, and a loaded computer has 4 s.
         $script:svc.TrickleMs = 1000
         Mock -ModuleName VmMigrationFactory Start-Sleep { }
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc3.json') } {
-            try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: each body read beside a control
+        # timer of its limit. The clock covers the body only, not the five
+        # waits for headers. The five reads of 0.4 s are summed, so a body
+        # limit of 0.8 s is 2 s late in all.
+        $global:SrtRealRead = InModuleScope VmMigrationFactory { Get-Command Read-VmfStorageHttpBytes -CommandType Function }
+        $global:SrtBodies = [System.Collections.Generic.List[object]]::new()
+        Mock -ModuleName VmMigrationFactory Read-VmfStorageHttpBytes {
+            $w = [VmfLimitWatch]::new($TimeoutMs)
+            try { & $global:SrtRealRead -Response $Response -TimeoutMs $TimeoutMs -HandOff $HandOff }
+            finally { $global:SrtBodies.Add([pscustomobject]@{ Watch = $w; Ended = $w.Now; TimeoutMs = $TimeoutMs; HandedOff = ($null -ne $HandOff -and $HandOff.Response -eq $true) }) }
         }
-        $err | Should -Not -BeNullOrEmpty
-        $err.Exception.Message | Should -Match 'stopped sending'
-        $clock.ElapsedMilliseconds | Should -BeLessThan 6000 -Because 'each body read ends at its 0.4 s limit, not after the handler drains the rest for 2 s'
-        $script:svc.Requests | Should -Be 5 -Because 'the time a body takes is not counted against the limit on the whole request: the five attempts are as before'
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc3.json') } {
+                try { $null = Invoke-VmfStorageRequest -Method GET -Uri $u; $null } catch { $_ }
+            }
+            $err | Should -Not -BeNullOrEmpty
+            $err.Exception.Message | Should -Match 'stopped sending'
+            $global:SrtBodies.Count | Should -Be 5 -Because 'each attempt read its body'
+            @($global:SrtBodies | Where-Object { $_.TimeoutMs -ne 400 }).Count | Should -Be 0 -Because 'each body read has the body limit'
+            # STORE-BODY-DEADLINE-1: a read given up at its limit hands the
+            # answer to its read thread, so the caller does not dispose it. The
+            # stand-in passes -HandOff on: without it the caller disposes.
+            @($global:SrtBodies | Where-Object { -not $_.HandedOff }).Count | Should -Be 0 -Because 'each body read given up at its limit sets -HandOff.Response for the caller'
+            Assert-VmfEndedAtLimit -Watch @($global:SrtBodies.Watch) -Ended @($global:SrtBodies.Ended)
+            $script:svc.Requests | Should -Be 5 -Because 'the time a body takes is not counted against the limit on the whole request: the five attempts are as before'
+        }
+        finally {
+            foreach ($b in $global:SrtBodies) { $b.Watch.Dispose() }
+            Remove-Variable -Name SrtRealRead, SrtBodies -Scope Global -ErrorAction SilentlyContinue
+        }
     }
 
     It 'the time bodies take is not counted against the limit on the whole request' {
@@ -290,22 +373,48 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         $script:svc.Requests | Should -Be 3
     }
 
-    It 'a read sent together whose body stops coming is sent again, and the time of its body is not counted' {
+    It 'a read sent together whose body stops coming is sent again, and the time of its body is not counted' -Tag 'TimeBound' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 400 }
+        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the body of the read together has
+        # 1.5 s, longer than the 1 s slack of its control timer, so a limit
+        # twice its size fails. The request sent again gets 0.4 s for each of
+        # its five bodies, as before: the test above bounds those.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 2000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 1500 }
         # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: a body of 6 s, so the six reads
-        # take about 2.4 s at their limit, and 14 s when a handler drains.
+        # take about 3.5 s at their limit, and 14 s when a handler drains.
         $script:svc.TrickleMs = 1000
         Mock -ModuleName VmMigrationFactory Start-Sleep { }
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(& $script:Uri 'doc1.json') } {
-            try { $null = Invoke-VmfStorageGetMany -Uri $u; $null } catch { $_ }
+        # The control starts when the read together has its headers (the
+        # body stream is taken just before its limit), and the read ends when
+        # the request is sent again.
+        $global:SrtBatchWatch = $null
+        $global:SrtBatchEnded = $null
+        $global:SrtRealRequest = InModuleScope VmMigrationFactory { Get-Command Invoke-VmfStorageRequest -CommandType Function }
+        Mock -ModuleName VmMigrationFactory Get-VmfStorageBodyStream {
+            if ($null -eq $global:SrtBatchWatch) { $global:SrtBatchWatch = [VmfLimitWatch]::new(1500) }
+            $Response.Content.ReadAsStream()
         }
-        $err | Should -Not -BeNullOrEmpty
-        $err.Exception.Message | Should -Match 'stopped sending'
-        # One read together, then the request sent again with its five attempts, as before.
-        $script:svc.Requests | Should -Be 6
-        $clock.ElapsedMilliseconds | Should -BeLessThan 6000 -Because 'the read together ends at its 0.4 s body limit too, not when the 6 s body is all there'
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest {
+            if ($null -eq $global:SrtBatchEnded) { $global:SrtBatchEnded = $global:SrtBatchWatch.Now }
+            InModuleScope VmMigrationFactory { $script:VmfStoreBodyMs = 400 }
+            & $global:SrtRealRequest -Method $Method -Uri $Uri -SpentMs $SpentMs
+        }
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(& $script:Uri 'doc1.json') } {
+                try { $null = Invoke-VmfStorageGetMany -Uri $u; $null } catch { $_ }
+            }
+            $err | Should -Not -BeNullOrEmpty
+            $err.Exception.Message | Should -Match 'stopped sending'
+            # One read together, then the request sent again with its five attempts, as before.
+            $script:svc.Requests | Should -Be 6
+            # The read together ends at its 1.5 s body limit too, not when the 6 s body is all there.
+            $global:SrtBatchWatch | Should -Not -BeNullOrEmpty -Because 'the read together got its headers and read its body'
+            Assert-VmfEndedAtLimit -Watch $global:SrtBatchWatch -Ended $global:SrtBatchEnded
+        }
+        finally {
+            if ($global:SrtBatchWatch) { $global:SrtBatchWatch.Dispose() }
+            Remove-Variable -Name SrtBatchWatch, SrtBatchEnded, SrtRealRequest -Scope Global -ErrorAction SilentlyContinue
+        }
     }
 
     It 'a read sent together whose body its limit ends with a clean end is not taken as the document' {
@@ -319,7 +428,7 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         $err | Should -Not -BeOfType ([string]) -Because "a cut body must never come back as the document ($err)"
         $err.Exception.Message | Should -Match 'stopped sending'
     }
-    It 'a read sent together carries only its wait for headers, not its body, to the request sent again' {
+    It 'a read sent together carries only its wait for headers, not its body, to the request sent again' -Tag 'TimeBound' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: the back-off is 3.75 s (Get-Random
         # gives 0), so the waits for the six headers have 1.95 s of the 5.8 s.
@@ -401,13 +510,16 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         finally { Remove-Variable -Name SrtSent, SrtRealSend -Scope Global -ErrorAction SilentlyContinue }
     }
 
-    It 'reads sent together end at the attempt limit, and a read sent again keeps what the batch already spent' {
+    It 'reads sent together end at the attempt limit, and a read sent again keeps what the batch already spent' -Tag 'TimeBound' {
         $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
         # STORE-REQUEST-TIMEOUT-TEST-FLAKY-1: the read sent again starts with
-        # about 1 s spent, and gets one attempt of 1 s while the reads together
-        # took up to 2.2 s. Without what they spent, it would have 1.65 s, and a
-        # second attempt, after its 0.25 s wait (Get-Random gives 0).
-        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1000; $script:VmfStoreServiceRequestMs = 2900; $script:VmfStoreAttemptFloorMs = 700 }
+        # about 1.5 s spent, and gets one attempt of 1.4 s. Without what they
+        # spent, it would have 1.5 s, then 1.15 s left and a second attempt,
+        # after its 0.25 s wait (Get-Random gives 0).
+        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the attempt limit is 1.5 s, longer
+        # than the 1 s slack of the control timer, so a limit twice its size
+        # fails.
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1500; $script:VmfStoreServiceRequestMs = 2900; $script:VmfStoreAttemptFloorMs = 700 }
         Mock -ModuleName VmMigrationFactory Get-Random { 0 }
         $script:svc.LatencyMs = 20000
         # STORE-REQUEST-TIMEOUT-TEST-FLAKY-3: the time the batch gives the read
@@ -418,7 +530,11 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
         $global:SrtSpent = [System.Collections.Generic.List[double]]::new()
         $global:SrtTimeouts = [System.Collections.Generic.List[int]]::new()
         $global:SrtNoAnswerText = InModuleScope VmMigrationFactory { Get-Command Get-VmfStoreNoAnswerText -CommandType Function }
+        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the reads together end when the
+        # first read is sent again, beside a control timer of their limit.
+        $global:SrtBatchEnded = $null
         Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest {
+            if ($null -eq $global:SrtBatchEnded) { $global:SrtBatchEnded = $global:SrtBatchWatch.Now }
             $global:SrtSpent.Add($SpentMs)
             & $global:SrtRealRequest -Method $Method -Uri $Uri -SpentMs $SpentMs
         }
@@ -427,31 +543,34 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a request over HTTP' {
             $HeaderWait.Ms = [double]$TimeoutMs
             throw [System.TimeoutException]::new((& $global:SrtNoAnswerText -TimeoutMs $TimeoutMs))
         }
+        $global:SrtBatchWatch = [VmfLimitWatch]::new(1500)
         try {
-            $clock = [System.Diagnostics.Stopwatch]::StartNew()
             $err = InModuleScope VmMigrationFactory -Parameters @{ u = @(1..3 | ForEach-Object { & $script:Uri "doc$_.json" }) } {
                 try { $null = Invoke-VmfStorageGetMany -Uri $u; $null } catch { $_ }
             }
-            $clock.Stop()
             $err | Should -Not -BeNullOrEmpty
             $err.Exception.Message | Should -Match 'got no answer in 2\.9 seconds'
-            $clock.ElapsedMilliseconds | Should -BeLessThan 10000 -Because 'the reads end at their limits, not when the store answers after 20 s'
-            # 3 reads together (1 s each, at once), then the first read sent
+            # The reads end at their 1.5 s limit, not when the store answers after 20 s.
+            Assert-VmfEndedAtLimit -Watch $global:SrtBatchWatch -Ended $global:SrtBatchEnded
+            # 3 reads together (1.5 s each, at once), then the first read sent
             # again. The error ends the batch there.
             $global:SrtSpent.Count | Should -Be 1
-            # More than 950 ms, not 1000: the batch takes its start time after it
-            # makes the 1 s token, so a fast timeout gives a value just under
-            # 1000 (a review run measured 999.9). The decision below needs only
-            # more than 950 ms spent: 2900 - spent - 1000 - 250 is under 700.
-            $global:SrtSpent[0] | Should -BeGreaterThan 950 -Because 'a read sent again starts with the time its first attempt took: the read together waited about its whole 1 s limit'
-            # With about 1 s spent, at most 0.7 s is left after one attempt
-            # and its wait, and a second attempt needs 0.7 s. Without what the
-            # batch spent, a second attempt would start. More time spent on a
-            # loaded computer only leaves less.
+            # 1500 ms or more: a read is given up when its deadline (its send
+            # time and the 1.5 s attempt limit, STORE-BODY-DEADLINE-1) has
+            # passed, and its spent time is read after that, from the same send
+            # time. Then 2900 - spent is under 1.5 s, the read sent again gets
+            # one attempt of what is left, and then nothing is left.
+            $global:SrtSpent[0] | Should -BeGreaterOrEqual 1500 -Because 'a read sent again starts with the time its first attempt took: the read together waited about its whole 1.5 s limit'
+            # Without what the batch spent, a second attempt would start: 1.5 s,
+            # a wait of 0.25 s, and 1.15 s left. More time spent on a loaded
+            # computer only leaves less.
             $global:SrtTimeouts.Count | Should -BeLessOrEqual 1 -Because 'the read sent again has what is left after the time the batch spent'
             $script:svc.Requests | Should -BeLessOrEqual 3
         }
-        finally { Remove-Variable -Name SrtRealRequest, SrtSpent, SrtTimeouts, SrtNoAnswerText -Scope Global -ErrorAction SilentlyContinue }
+        finally {
+            $global:SrtBatchWatch.Dispose()
+            Remove-Variable -Name SrtRealRequest, SrtSpent, SrtTimeouts, SrtNoAnswerText, SrtBatchWatch, SrtBatchEnded -Scope Global -ErrorAction SilentlyContinue
+        }
     }
 
     It 'reads sent together that are answered in time are given back as before' {
@@ -675,5 +794,715 @@ Describe 'STORE-REQUEST-TIMEOUT-1: a write whose answer was lost' {
                 Write-VmfTextDocumentIfVersion -Path 'azblob://acct/cont/run-1/plan.json' -Content '{"a":2}' -ExpectedVersion $v
             } } | Should -Throw '409: Somebody changed the plan*'
         $global:LostStored | Should -Be '{"a":9}'
+    }
+}
+
+Describe 'STORE-BODY-DEADLINE-1: a run store request ends at its limit, whatever its connection does' {
+    # STORE-BODY-DEADLINE-1: a limit ended a store request only when the
+    # dispose its timer ran ended the blocked read, and the caller waited for
+    # that dispose. Seen in CI: a 0.4 s body limit that ended after 8.28 s;
+    # measured on this computer: a 0.3 s body limit after 3.08 s, and a 0.3 s
+    # header limit after 5 s, with a stream or a connection whose read does
+    # not stop when it is disposed. Now the caller's own wait is the limit: no
+    # timer, and no thread-pool thread. Each test bounds the end at the limit
+    # and 1 s, on a plain Stopwatch: these tests do not use the control timer
+    # of _LimitWatch.ps1 yet (STORE-DEADLINE-TESTS-LIMITWATCH-1), and a control
+    # that waits in the thread pool cannot bound a pool-held case. Each seam
+    # holds its read, or its dispose, 4 s or more, and the tests marked "pool
+    # held" hold every
+    # thread-pool thread 3 s (VmfPoolStarver), so a limit that waits for a
+    # timer callback, a dispose or the pool ends after the bound.
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '_ThreadPoolStarved.ps1')
+        if (-not ('VmfDeafStream' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+// A body stream whose read does not stop when the stream is disposed: it
+// gives a clean end after HoldMs, as a read on a socket that its dispose
+// did not close.
+public class VmfDeafStream : Stream
+{
+    public int HoldMs = 5000;
+    public override bool CanRead { get { return true; } }
+    public override bool CanSeek { get { return false; } }
+    public override bool CanWrite { get { return false; } }
+    public override long Length { get { throw new NotSupportedException(); } }
+    public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count) { Thread.Sleep(HoldMs); return 0; }
+    public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+    public override void SetLength(long value) { throw new NotSupportedException(); }
+    public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+}
+// A body stream whose first dispose ends the read at once, then itself
+// takes HoldMs; a second dispose returns at once, as the dispose of the
+// answer stream of SocketsHttpHandler does (HttpContentReadStream).
+public class VmfSlowDisposeStream : Stream
+{
+    public int HoldMs = 4000;
+    int disposed;
+    public bool Disposed { get { return Volatile.Read(ref disposed) != 0; } }
+    readonly ManualResetEventSlim gate = new ManualResetEventSlim(false);
+    public override bool CanRead { get { return true; } }
+    public override bool CanSeek { get { return false; } }
+    public override bool CanWrite { get { return false; } }
+    public override long Length { get { throw new NotSupportedException(); } }
+    public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+    public override void Flush() { }
+    // Bounded, so a run whose limit is broken ends too (a mutation check).
+    public override int Read(byte[] buffer, int offset, int count) { gate.Wait(HoldMs + 6000); return 0; }
+    public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+    public override void SetLength(long value) { throw new NotSupportedException(); }
+    public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+    protected override void Dispose(bool disposing)
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        gate.Set();
+        Thread.Sleep(HoldMs);
+        base.Dispose(disposing);
+    }
+}
+// A body stream whose read fails at once, before any limit.
+public class VmfResetStream : Stream
+{
+    public override bool CanRead { get { return true; } }
+    public override bool CanSeek { get { return false; } }
+    public override bool CanWrite { get { return false; } }
+    public override long Length { get { throw new NotSupportedException(); } }
+    public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count) { throw new IOException("The connection was reset."); }
+    public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+    public override void SetLength(long value) { throw new NotSupportedException(); }
+    public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+}
+// A connection whose reads do not stop when it is disposed: the store's
+// headers never come, and the dispose of the connection does not end the
+// wait (the review's seam, one layer along from VmfDeafStream).
+public class VmfDeafConnection : Stream
+{
+    readonly Stream inner;
+    public static int HoldMs = 5000;
+    public VmfDeafConnection(Stream s) { inner = s; }
+    public override bool CanRead { get { return true; } }
+    public override bool CanSeek { get { return false; } }
+    public override bool CanWrite { get { return true; } }
+    public override long Length { get { throw new NotSupportedException(); } }
+    public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+    public override void Flush() { inner.Flush(); }
+    public override int Read(byte[] b, int o, int c) { Thread.Sleep(HoldMs); return 0; }
+    public override int Read(Span<byte> b) { Thread.Sleep(HoldMs); return 0; }
+    public override long Seek(long o, SeekOrigin so) { throw new NotSupportedException(); }
+    public override void SetLength(long v) { throw new NotSupportedException(); }
+    public override void Write(byte[] b, int o, int c) { inner.Write(b, o, c); }
+    public override void Write(ReadOnlySpan<byte> b) { inner.Write(b); }
+    protected override void Dispose(bool d) { }
+}
+public static class VmfDeafClient
+{
+    public static HttpClient Make()
+    {
+        var h = new SocketsHttpHandler();
+        h.MaxResponseDrainSize = 0;
+        h.ResponseDrainTimeout = TimeSpan.Zero;
+        h.ConnectCallback = (ctx, ct) =>
+        {
+            var s = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            s.NoDelay = true;
+            s.Connect(ctx.DnsEndPoint);
+            return new ValueTask<Stream>(new VmfDeafConnection(new NetworkStream(s, true)));
+        };
+        return new HttpClient(h);
+    }
+}
+"@
+        }
+        if (-not ('VmfLateStream' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Threading;
+// A body stream that gives its first bytes only after DelayMs, then reads
+// the body it wraps: a store answer whose body is slow, and comes.
+public class VmfLateStream : Stream
+{
+    readonly Stream inner;
+    readonly int delayMs;
+    int waited;
+    public VmfLateStream(Stream s, int ms) { inner = s; delayMs = ms; }
+    public override bool CanRead { get { return true; } }
+    public override bool CanSeek { get { return false; } }
+    public override bool CanWrite { get { return false; } }
+    public override long Length { get { throw new NotSupportedException(); } }
+    public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (Interlocked.Exchange(ref waited, 1) == 0) { Thread.Sleep(delayMs); }
+        return inner.Read(buffer, offset, count);
+    }
+    public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+    public override void SetLength(long value) { throw new NotSupportedException(); }
+    public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+    protected override void Dispose(bool disposing) { if (disposing) { inner.Dispose(); } base.Dispose(disposing); }
+}
+// Runs a cancel action DelayMs later on a thread of its own: a cancel thread
+// that starts late, so a source that the caller disposed first is seen.
+public static class VmfLateCancel
+{
+    public static void Start(Action<object> action, object state, int delayMs)
+    {
+        var t = new Thread(() => { Thread.Sleep(delayMs); action(state); });
+        t.IsBackground = true;
+        t.Start();
+    }
+}
+"@
+        }
+        # A service that takes each connection and never answers.
+        function Global:New-SbdSilent {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $listener
+        }
+        # The time on -Clock when the client closed the next connection the
+        # listener took, or -1 when it did not close before -UntilMs on -Clock.
+        function Global:Measure-SbdClose {
+            param($Listener, $Clock, [int]$UntilMs)
+            while (-not $Listener.Pending()) {
+                if ($Clock.ElapsedMilliseconds -ge $UntilMs) { return -1 }
+                [System.Threading.Thread]::Sleep(10)
+            }
+            $sock = $Listener.AcceptSocket()
+            try {
+                $buf = [byte[]]::new(4096)
+                while ($true) {
+                    $left = $UntilMs - $Clock.ElapsedMilliseconds
+                    if ($left -le 0) { return -1 }
+                    $sock.ReceiveTimeout = [int]$left
+                    try { if ($sock.Receive($buf) -le 0) { return $Clock.ElapsedMilliseconds } }
+                    catch {
+                        if ($_.Exception.GetBaseException().SocketErrorCode -eq [System.Net.Sockets.SocketError]::TimedOut) { return -1 }
+                        return $Clock.ElapsedMilliseconds
+                    }
+                }
+            }
+            finally { $sock.Dispose() }
+        }
+        # Whether an answer was disposed (no public property says so: the
+        # field of dotnet/runtime HttpResponseMessage.cs).
+        function Global:Test-SbdDisposed {
+            param($Response)
+            [System.Net.Http.HttpResponseMessage].GetField('_disposed', [System.Reflection.BindingFlags]'NonPublic,Instance').GetValue($Response)
+        }
+        # Waits at most -WithinMs for -Condition; gives back whether it came.
+        function Global:Wait-SbdTrue {
+            param([scriptblock]$Condition, [int]$WithinMs)
+            $deadline = [datetime]::UtcNow.AddMilliseconds($WithinMs)
+            while (-not (& $Condition)) {
+                if ([datetime]::UtcNow -ge $deadline) { return $false }
+                [System.Threading.Thread]::Sleep(20)
+            }
+            $true
+        }
+        # An answer with no Content-Length, as a chunked answer has none.
+        function Global:New-SbdAnswer {
+            $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+            $resp.RequestMessage = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, 'http://localhost/c/x.json')
+            $resp.Content = [System.Net.Http.StreamContent]::new([System.IO.MemoryStream]::new())
+            $resp.Content.Headers.ContentLength = $null
+            $resp
+        }
+        # Every store request of the module goes through a client whose
+        # connection never gives the headers, to a service that takes the
+        # connection and never answers. Gives back what to put back.
+        function Global:Use-SbdDeafClient {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $old = InModuleScope VmMigrationFactory -Parameters @{ c = [VmfDeafClient]::Make() } {
+                $h = Get-VmfStorageHttpHolder
+                $was = $h.Client
+                $h.Client = $c
+                $h.SendHeaders = $null
+                $was
+            }
+            @{ Listener = $listener; Client = $old; Base = "http://127.0.0.1:$($listener.LocalEndpoint.Port)/c/" }
+        }
+        function Global:Restore-SbdClient {
+            param($Used)
+            InModuleScope VmMigrationFactory -Parameters @{ c = $Used.Client } {
+                $h = Get-VmfStorageHttpHolder
+                $h.Client = $c
+                $h.SendHeaders = $null
+            }
+            $Used.Listener.Stop()
+        }
+    }
+    AfterAll {
+        [VmfPoolStarver]::Release()
+        Remove-Item 'function:\New-SbdAnswer', 'function:\Use-SbdDeafClient', 'function:\Restore-SbdClient', 'function:\New-SbdSilent', 'function:\Measure-SbdClose', 'function:\Test-SbdDisposed', 'function:\Wait-SbdTrue' -ErrorAction SilentlyContinue
+    }
+
+    BeforeEach {
+        Mock -ModuleName VmMigrationFactory Get-AzAccessToken { [pscustomobject]@{ Token = 'timeout-token' } }
+        $script:svc.ResetCounts()
+        $script:svc.LatencyMs = 0
+        $script:svc.TrickleMs = 0
+    }
+    AfterEach {
+        [VmfPoolStarver]::Release()
+        $env:FUNCTIONS_WORKER_RUNTIME = $script:envAtLoad
+        Restore-StoreTimeoutLimits -Values $script:atLoad
+    }
+
+    It 'a body read whose stream does not stop when it is disposed ends at the body limit (<Kind>, pool held: <Pool>)' -Tag 'TimeBound' -ForEach @(
+        @{ Kind = 'VmfDeafStream'; Pool = $false }
+        @{ Kind = 'VmfSlowDisposeStream'; Pool = $false }
+        @{ Kind = 'VmfDeafStream'; Pool = $true }
+    ) {
+        $resp = New-SbdAnswer
+        if ($Pool) { [VmfPoolStarver]::Starve(3000) | Should -BeTrue }
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $err = InModuleScope VmMigrationFactory -Parameters @{ kind = $Kind; r = $resp } {
+            Mock Get-VmfStorageBodyStream { New-Object -TypeName $kind }
+            try { $null = Read-VmfStorageHttpBytes -Response $r -TimeoutMs 300; $null } catch { $_ }
+        }
+        $clock.Stop()
+        [VmfPoolStarver]::Release()
+        $resp.Dispose()
+        $err | Should -Not -BeNullOrEmpty -Because 'a body that never comes is an error'
+        $err.Exception | Should -BeOfType ([System.TimeoutException])
+        $err.Exception.Message | Should -Be 'The run store stopped sending its answer: the body did not arrive in 0.3 seconds.'
+        $clock.ElapsedMilliseconds | Should -BeLessThan 1300 -Because "the read ends at its 0.3 s limit; the $Kind holds the read or its dispose for 4 s or more, and a held pool 3 s"
+    }
+
+    It 'a send whose connection does not stop when it is disposed ends at the header limit (pool held: <Pool>)' -Tag 'TimeBound' -ForEach @(
+        @{ Pool = $false }
+        @{ Pool = $true }
+    ) {
+        $used = Use-SbdDeafClient
+        try {
+            if ($Pool) { [VmfPoolStarver]::Starve(3000) | Should -BeTrue }
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = "$($used.Base)doc1.json" } {
+                try { $null = Send-VmfStorageHttpRequest -Method GET -Uri $u -TimeoutMs 300 -BodyTimeoutMs 300; $null } catch { $_ }
+            }
+            $clock.Stop()
+            [VmfPoolStarver]::Release()
+            $err | Should -Not -BeNullOrEmpty -Because 'a store that never answers is an error'
+            $err.Exception | Should -BeOfType ([System.TimeoutException])
+            $err.Exception.Message | Should -Be 'No answer from the run store in 0.3 seconds: the request timed out.'
+            $clock.ElapsedMilliseconds | Should -BeLessThan 1300 -Because 'the wait for headers ends at its 0.3 s limit; the connection holds its read 5 s, and a held pool 3 s'
+        }
+        finally { Restore-SbdClient -Used $used }
+    }
+
+    It 'a read given up has its stream disposed, on a thread that is not the caller' {
+        $global:SbdStream = [VmfSlowDisposeStream]::new()
+        $resp = New-SbdAnswer
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ r = $resp } {
+                Mock Get-VmfStorageBodyStream { $global:SbdStream }
+                try { $null = Read-VmfStorageHttpBytes -Response $r -TimeoutMs 300; $null } catch { $_ }
+            }
+            $err.Exception.Message | Should -BeLike '*stopped sending*'
+            $deadline = [datetime]::UtcNow.AddSeconds(3)
+            while (-not $global:SbdStream.Disposed -and [datetime]::UtcNow -lt $deadline) { [System.Threading.Thread]::Sleep(20) }
+            $global:SbdStream.Disposed | Should -BeTrue -Because 'a read given up is asked to end: its stream is disposed'
+        }
+        finally { $resp.Dispose(); Remove-Variable -Name SbdStream -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'a send given up closes its connection, and so do reads sent together that are given up' {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 300; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100 }
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest { [pscustomobject]@{ StatusCode = 200; Content = '{}' } }
+        # A service that takes each connection and never answers. Each
+        # connection must close soon after its request is given up: without
+        # the cancel it stays open until the client's own 100 s timeout.
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $listener.Start()
+        $closedAt = {
+            $sock = $listener.AcceptSocket()
+            try {
+                $sock.ReceiveTimeout = 4000
+                $buf = [byte[]]::new(4096)
+                try { while ($sock.Receive($buf) -gt 0) { } ; $true }
+                catch { $_.Exception.GetBaseException().SocketErrorCode -ne [System.Net.Sockets.SocketError]::TimedOut }
+            }
+            finally { $sock.Dispose() }
+        }
+        try {
+            $base = "http://127.0.0.1:$($listener.LocalEndpoint.Port)/c/"
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = "${base}one.json" } {
+                try { $null = Send-VmfStorageHttpRequest -Method GET -Uri $u -TimeoutMs 300; $null } catch { $_ }
+            }
+            $err.Exception.Message | Should -Be 'No answer from the run store in 0.3 seconds: the request timed out.'
+            & $closedAt | Should -BeTrue -Because 'the send given up is cancelled, which closes its connection'
+            $null = InModuleScope VmMigrationFactory -Parameters @{ u = @("${base}a.json", "${base}b.json") } { Invoke-VmfStorageGetMany -Uri $u }
+            & $closedAt | Should -BeTrue -Because 'each read given up is cancelled, which closes its connection'
+            & $closedAt | Should -BeTrue -Because 'each read given up is cancelled, which closes its connection'
+        }
+        finally { $listener.Stop() }
+    }
+
+    It 'a send that fails at once gives its own error, not the header limit error' {
+        $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
+        $err = InModuleScope VmMigrationFactory -Parameters @{ u = "http://127.0.0.1:$port/c/x.json" } {
+            try { $null = Send-VmfStorageHttpRequest -Method GET -Uri $u -TimeoutMs 5000; $null } catch { $_ }
+        }
+        $err | Should -Not -BeNullOrEmpty
+        $err.Exception | Should -BeOfType ([System.Net.Http.HttpRequestException]) -Because 'the error HttpClient.Send gave, as before: no port takes the connection'
+    }
+
+    It 'a whole body is given back under its limit, and a read that fails before its limit gives its own error' {
+        InModuleScope VmMigrationFactory {
+            $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+            $resp.RequestMessage = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, 'http://localhost/c/x.json')
+            $resp.Content = [System.Net.Http.ByteArrayContent]::new([System.Text.Encoding]::UTF8.GetBytes('{"n":7}'))
+            try { [System.Text.Encoding]::UTF8.GetString((Read-VmfStorageHttpBytes -Response $resp -TimeoutMs 5000)) | Should -Be '{"n":7}' }
+            finally { $resp.Dispose() }
+            # The read itself fails at once: its own error, not the body limit error.
+            Mock Get-VmfStorageBodyStream { [VmfResetStream]::new() }
+            $resp = New-SbdAnswer
+            $err = try { $null = Read-VmfStorageHttpBytes -Response $resp -TimeoutMs 5000; $null } catch { $_ } finally { $resp.Dispose() }
+            $err.Exception | Should -BeOfType ([System.IO.IOException])
+            $err.Exception.Message | Should -Be 'The connection was reset.'
+        }
+    }
+
+    It 'a cancel runs on its own thread: the caller does not wait for a dispose that blocks, and the source is disposed after it' -Tag 'TimeBound' {
+        InModuleScope VmMigrationFactory {
+            $source = [System.Threading.CancellationTokenSource]::new()
+            $slow = [VmfSlowDisposeStream]::new()
+            $slow.HoldMs = 1500
+            $null = $source.Token.Register((Get-VmfStorageDisposeAction), $slow)
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            Start-VmfStorageCancel -Source $source
+            $clock.ElapsedMilliseconds | Should -BeLessThan 500 -Because 'the dispose of 1.5 s runs on the thread of the cancel, not the caller'
+            # CancelAfter throws ObjectDisposedException on a disposed source
+            # (Token no longer does, on .NET 9 and later).
+            $deadline = [datetime]::UtcNow.AddSeconds(8)
+            $gone = $false
+            while (-not $gone -and [datetime]::UtcNow -lt $deadline) {
+                try { $source.CancelAfter(600000); [System.Threading.Thread]::Sleep(20) } catch { if ($_.Exception.GetBaseException() -is [System.ObjectDisposedException]) { $gone = $true } else { throw } }
+            }
+            $gone | Should -BeTrue -Because 'the source is disposed when its callbacks ended'
+            $clock.ElapsedMilliseconds | Should -BeGreaterOrEqual 1400 -Because 'the source is disposed after the dispose that took 1.5 s, not while it runs'
+        }
+    }
+
+    It 'a read that was given up disposes what it holds when it ends, a late answer too, and its error is observed' {
+        InModuleScope VmMigrationFactory {
+            # A send given up: its request and the answer that comes later.
+            $sent = [System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]]::new()
+            $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Put, 'http://localhost/c/x.json')
+            $req.Content = [System.Net.Http.StreamContent]::new([System.IO.MemoryStream]::new())
+            Step-VmfStorageAbandon -Task $sent.Task -State $req
+            $late = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+            $lateBody = [System.IO.MemoryStream]::new()
+            $late.Content = [System.Net.Http.StreamContent]::new($lateBody)
+            $null = $late.Content.ReadAsStream()
+            { $null = $req.Content.ReadAsStream() } | Should -Not -Throw -Because 'the send has not ended, and it still holds its request'
+            $sent.SetResult($late)
+            $lateBody.CanRead | Should -BeFalse -Because 'an answer that came after the caller gave up holds a connection, and is disposed'
+            { $null = $req.Content.ReadAsStream() } | Should -Throw -Because 'the request is disposed when the send ended'
+            # A body read given up that then fails: its error is observed.
+            # Task.Exception marks it handled; no public property says so, so
+            # it is read by reflection - fields of dotnet/runtime Task.cs and
+            # TaskExceptionHolder.cs, pinned to the .NET that PowerShell 7.6
+            # runs (.NET 10).
+            $read = [System.Threading.Tasks.TaskCompletionSource[byte[]]]::new()
+            $answer = [System.IO.MemoryStream]::new()
+            Step-VmfStorageAbandon -Task $read.Task -State $answer
+            $read.SetException([System.IO.IOException]::new('The connection was reset.'))
+            $answer.CanRead | Should -BeFalse -Because 'the answer whose body was read is disposed when the read ended'
+            $bf = [System.Reflection.BindingFlags]'NonPublic,Instance'
+            $props = [System.Threading.Tasks.Task].GetField('m_contingentProperties', $bf).GetValue($read.Task)
+            $holder = $props.GetType().GetField('m_exceptionsHolder', $bf).GetValue($props)
+            $holder.GetType().GetField('m_isHandled', $bf).GetValue($holder) | Should -BeTrue -Because 'a read that was given up and then failed must not leave an unobserved exception'
+        }
+    }
+
+    It 'reads sent together give up only the reads past their deadline' {
+        InModuleScope VmMigrationFactory {
+            $due = [System.Collections.Generic.Dictionary[int, long]]::new()
+            $due[11] = 1000; $due[12] = 2000; $due[13] = 1500
+            ((@(Select-VmfStorageLateRead -DueOf $due -Now 1500) | Sort-Object) -join ',') | Should -Be '11,13'
+            @(Select-VmfStorageLateRead -DueOf $due -Now 999).Count | Should -Be 0
+        }
+    }
+
+    It 'a read sent together whose body stream does not stop when it is disposed ends at the body limit and is sent again; the other read goes on (<Kind>)' -Tag 'TimeBound' -ForEach @(
+        @{ Kind = 'VmfDeafStream' }
+        @{ Kind = 'VmfSlowDisposeStream' }
+    ) {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 3000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 600 }
+        $global:SbdClock = [System.Diagnostics.Stopwatch]::StartNew()
+        $global:SbdAgain = [System.Collections.Generic.List[object]]::new()
+        # doc1 has the stream that holds; doc2 is read from the store as it is.
+        Mock -ModuleName VmMigrationFactory Get-VmfStorageBodyStream -MockWith ([scriptblock]::Create(@"
+if (`$Response.RequestMessage.RequestUri.AbsolutePath -like '*doc1.json') { New-Object -TypeName $Kind } else { `$Response.Content.ReadAsStream() }
+"@))
+        # The read sent again is where the batch hands over: its time is when
+        # the batch gave up the read it sent together.
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest {
+            $global:SbdAgain.Add([pscustomobject]@{ Uri = $Uri; AtMs = $global:SbdClock.ElapsedMilliseconds; SpentMs = $SpentMs })
+            [pscustomobject]@{ StatusCode = 200; Content = '{"again":1}' }
+        }
+        try {
+            $out = InModuleScope VmMigrationFactory -Parameters @{ u = @((& $script:Uri 'doc1.json'), (& $script:Uri 'doc2.json')) } { Invoke-VmfStorageGetMany -Uri $u }
+            $global:SbdAgain.Count | Should -Be 1 -Because 'only the read whose body stopped is sent again'
+            $global:SbdAgain[0].Uri | Should -BeLike '*doc1.json'
+            $global:SbdAgain[0].SpentMs | Should -BeGreaterThan 0
+            $global:SbdAgain[0].SpentMs | Should -BeLessThan 600 -Because 'a read sent again carries its wait for headers only, never its body, which took its whole 0.6 s limit'
+            $global:SbdAgain[0].AtMs | Should -BeLessThan 1600 -Because "the read ends at its 0.6 s body limit; the $Kind holds the read or its dispose for 4 s or more"
+            ($out[0].Content | ConvertFrom-Json).again | Should -Be 1
+            ($out[1].Content | ConvertFrom-Json).n | Should -Be 2 -Because 'the other read goes on, and its body comes from the store'
+            $script:svc.Requests | Should -Be 2
+        }
+        finally { Remove-Variable -Name SbdClock, SbdAgain -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'reads sent together whose connection does not stop when it is disposed end at the header limit and are sent again (<Ms> ms, pool held: <Pool>)' -Tag 'TimeBound' -ForEach @(
+        @{ Ms = 300; Pool = $false; Bound = 1300 }
+        # A 1.5 s limit ends past 2.5 s when it is twice its size (3 s): the
+        # 0.3 s case cannot tell a limit from four times it.
+        @{ Ms = 1500; Pool = $false; Bound = 2500 }
+        # With the pool held 4 s, a wait that a pool thread ends (a timer, a
+        # Task.Delay) ends after the bound.
+        @{ Ms = 1500; Pool = $true; Bound = 2500 }
+    ) {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        InModuleScope VmMigrationFactory -Parameters @{ ms = $Ms } { $script:VmfStoreServiceAttemptMs = $ms; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 3000 }
+        $used = Use-SbdDeafClient
+        $global:SbdAgain = [System.Collections.Generic.List[object]]::new()
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest {
+            $global:SbdAgain.Add([pscustomobject]@{ AtMs = $global:SbdClock.ElapsedMilliseconds; SpentMs = $SpentMs })
+            [pscustomobject]@{ StatusCode = 200; Content = '{"n":1}' }
+        }
+        try {
+            if ($Pool) { [VmfPoolStarver]::Starve(4000) | Should -BeTrue }
+            $global:SbdClock = [System.Diagnostics.Stopwatch]::StartNew()
+            $null = InModuleScope VmMigrationFactory -Parameters @{ u = @("$($used.Base)a.json", "$($used.Base)b.json") } { Invoke-VmfStorageGetMany -Uri $u }
+            # The pool is held 4 s: a batch whose wait a pool thread ends (a
+            # timer, a Task.Delay) ends only when the hold ended.
+            if ($Pool) { [VmfPoolStarver]::IsStarved(50) | Should -BeTrue -Because 'the batch ends while the pool is still held' }
+            [VmfPoolStarver]::Release()
+            $global:SbdAgain.Count | Should -Be 2 -Because 'both reads got no headers in their limit and were sent again'
+            @($global:SbdAgain | Where-Object { $_.SpentMs -lt $Ms }).Count | Should -Be 0 -Because 'a read given up at its header limit waited that whole limit'
+            $global:SbdAgain[1].AtMs | Should -BeLessThan $Bound -Because "the reads end at their $Ms ms header limit; the connection holds its read 5 s"
+        }
+        finally {
+            [VmfPoolStarver]::Release()
+            Restore-SbdClient -Used $used
+            Remove-Variable -Name SbdClock, SbdAgain -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'a read sent together that is past its deadline is given up alone: a read with a later deadline goes on and gives its document' {
+        # a.json goes to a service that never answers (header limit 1 s);
+        # doc2 gets its headers at once, and its body comes after 1.5 s, inside
+        # its 3 s body limit. At 1 s only a.json is past its deadline.
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 1000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 3000 }
+        $silent = New-SbdSilent
+        $global:SbdAgain = [System.Collections.Generic.List[object]]::new()
+        Mock -ModuleName VmMigrationFactory Get-VmfStorageBodyStream { [VmfLateStream]::new($Response.Content.ReadAsStream(), 1500) }
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest {
+            $global:SbdAgain.Add($Uri)
+            [pscustomobject]@{ StatusCode = 200; Content = '{"again":1}' }
+        }
+        try {
+            $u = @("http://127.0.0.1:$($silent.LocalEndpoint.Port)/c/a.json", (& $script:Uri 'doc2.json'))
+            $out = InModuleScope VmMigrationFactory -Parameters @{ u = $u } { Invoke-VmfStorageGetMany -Uri $u }
+            @($global:SbdAgain) | Should -Be @($u[0]) -Because 'only the read past its deadline is given up and sent again'
+            ($out[1].Content | ConvertFrom-Json).n | Should -Be 2 -Because 'the read with the later deadline was not given up: its body came from the store'
+        }
+        finally {
+            $silent.Stop()
+            Remove-Variable -Name SbdAgain -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'a read given up is asked to end at once, also with every thread-pool thread held' -Tag 'TimeBound' {
+        # The cancel runs on a thread of its own. On a thread-pool thread it
+        # would wait for the pool, held here 4 s. (A send cannot show it here:
+        # with the pool held its connection is not made until the pool is free.)
+        $global:SbdStream = [VmfSlowDisposeStream]::new()
+        $global:SbdStream.HoldMs = 200
+        $resp = New-SbdAnswer
+        try {
+            [VmfPoolStarver]::Starve(4000) | Should -BeTrue
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $err = InModuleScope VmMigrationFactory -Parameters @{ r = $resp } {
+                Mock Get-VmfStorageBodyStream { $global:SbdStream }
+                try { $null = Read-VmfStorageHttpBytes -Response $r -TimeoutMs 300; $null } catch { $_ }
+            }
+            $asked = Wait-SbdTrue -Condition { $global:SbdStream.Disposed } -WithinMs 2000
+            $askedMs = $clock.ElapsedMilliseconds
+            [VmfPoolStarver]::IsStarved(50) | Should -BeTrue -Because 'the pool is held until the read was asked to end'
+            [VmfPoolStarver]::Release()
+            $err.Exception | Should -BeOfType ([System.TimeoutException])
+            $asked | Should -BeTrue -Because 'the cancel does not wait for a thread-pool thread'
+            $askedMs | Should -BeLessThan 1500 -Because 'the stream is disposed soon after the 0.3 s limit; the pool is held 4 s'
+        }
+        finally { [VmfPoolStarver]::Release(); $resp.Dispose(); Remove-Variable -Name SbdStream -Scope Global -ErrorAction SilentlyContinue }
+    }
+    It 'a body read given up hands its answer over: the caller does not dispose it, and it is disposed when the read ends' {
+        $global:SbdResp = $null
+        Mock -ModuleName VmMigrationFactory Get-VmfStorageBodyStream {
+            $global:SbdResp = $Response
+            $deaf = [VmfDeafStream]::new()
+            $deaf.HoldMs = 1500
+            $deaf
+        }
+        try {
+            $err = InModuleScope VmMigrationFactory -Parameters @{ u = (& $script:Uri 'doc1.json') } {
+                try { $null = Send-VmfStorageHttpRequest -Method GET -Uri $u -Headers @{ Authorization = 'Bearer timeout-token' } -TimeoutMs 5000 -BodyTimeoutMs 300; $null } catch { $_ }
+            }
+            $err.Exception.Message | Should -Be 'The run store stopped sending its answer: the body did not arrive in 0.3 seconds.'
+            Test-SbdDisposed -Response $global:SbdResp | Should -BeFalse -Because 'the read still holds its answer: a dispose by the caller could be the first one of its stream, and block'
+            Wait-SbdTrue -Condition { Test-SbdDisposed -Response $global:SbdResp } -WithinMs 4000 | Should -BeTrue -Because 'the answer is disposed when the read ends, at 1.5 s'
+        }
+        finally { Remove-Variable -Name SbdResp -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'a send given up disposes its request when it ends, and its error is observed' {
+        $silent = New-SbdSilent
+        try {
+            $global:SbdTask = $null
+            $req = InModuleScope VmMigrationFactory -Parameters @{ u = "http://127.0.0.1:$($silent.LocalEndpoint.Port)/c/x.json" } {
+                # The send task, kept for the test; the wait is the real one.
+                Mock Test-VmfStorageTaskEnded {
+                    $global:SbdTask = $Task
+                    [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($Task), $TimeoutMs) -ge 0
+                }
+                try { $null = Send-VmfStorageHttpRequest -Method PUT -Uri $u -Body ([byte[]](1, 2, 3)) -TimeoutMs 300 } catch { }
+                $global:SbdTask.AsyncState[0]
+            }
+            Wait-SbdTrue -Condition { $global:SbdTask.IsCompleted } -WithinMs 4000 | Should -BeTrue -Because 'the cancel ends the send'
+            Wait-SbdTrue -Condition { try { $null = $req.Content.ReadAsStream(); $false } catch { $true } } -WithinMs 2000 | Should -BeTrue -Because 'the request is disposed when the send ended'
+            $bf = [System.Reflection.BindingFlags]'NonPublic,Instance'
+            $props = [System.Threading.Tasks.Task].GetField('m_contingentProperties', $bf).GetValue($global:SbdTask)
+            $holder = $props.GetType().GetField('m_exceptionsHolder', $bf).GetValue($props)
+            $holder.GetType().GetField('m_isHandled', $bf).GetValue($holder) | Should -BeTrue -Because 'a send that was given up and then failed must not leave an unobserved exception'
+        }
+        finally { $silent.Stop(); Remove-Variable -Name SbdTask -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'the caller never disposes a source that a cancel will still use' -Tag 'TimeBound' {
+        # The cancel starts 0.4 s late: a source the caller disposed first
+        # cannot cancel, and the connection stays open.
+        $silent = New-SbdSilent
+        try {
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $null = InModuleScope VmMigrationFactory -Parameters @{ u = "http://127.0.0.1:$($silent.LocalEndpoint.Port)/c/x.json" } {
+                Mock Start-VmfStorageCancel { [VmfLateCancel]::Start((Get-VmfStorageCancelAction), $Source, 400) }
+                try { $null = Send-VmfStorageHttpRequest -Method GET -Uri $u -TimeoutMs 300 } catch { }
+            }
+            $closedMs = Measure-SbdClose -Listener $silent -Clock $clock -UntilMs 4000
+            $closedMs | Should -BeGreaterThan 0 -Because 'the source is still there when its cancel runs'
+            $closedMs | Should -BeLessThan 2000
+        }
+        finally { $silent.Stop() }
+    }
+
+    It 'a body read sent together and given up has its stream disposed at its limit, and its answer disposed when the read ends' {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 3000; $script:VmfStoreServiceRequestMs = 10000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 300 }
+        $global:SbdStream = [VmfSlowDisposeStream]::new()
+        $global:SbdStream.HoldMs = 200
+        $global:SbdResp = $null
+        Mock -ModuleName VmMigrationFactory Get-VmfStorageBodyStream { $global:SbdResp = $Response; $global:SbdStream }
+        Mock -ModuleName VmMigrationFactory Invoke-VmfStorageRequest { [pscustomobject]@{ StatusCode = 200; Content = '{"again":1}' } }
+        try {
+            $null = InModuleScope VmMigrationFactory -Parameters @{ u = @(& $script:Uri 'doc1.json') } { Invoke-VmfStorageGetMany -Uri $u }
+            # Without the dispose its limit asks for, the read ends after 6 s.
+            Wait-SbdTrue -Condition { $global:SbdStream.Disposed } -WithinMs 1500 | Should -BeTrue -Because 'a read given up is asked to end: its stream is disposed'
+            Wait-SbdTrue -Condition { Test-SbdDisposed -Response $global:SbdResp } -WithinMs 3000 | Should -BeTrue -Because 'the answer is disposed when the read ends'
+        }
+        finally { Remove-Variable -Name SbdStream, SbdResp -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'an error in the middle of a batch cancels the reads still in flight' -Tag 'TimeBound' {
+        $env:FUNCTIONS_WORKER_RUNTIME = 'powershell'
+        InModuleScope VmMigrationFactory { $script:VmfStoreServiceAttemptMs = 10000; $script:VmfStoreServiceRequestMs = 20000; $script:VmfStoreAttemptFloorMs = 100; $script:VmfStoreBodyMs = 3000 }
+        $silent = New-SbdSilent
+        Mock -ModuleName VmMigrationFactory Get-VmfStorageBodyStream { throw [System.IO.IOException]::new('The body stream failed.') }
+        try {
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $u = @("http://127.0.0.1:$($silent.LocalEndpoint.Port)/c/a.json", (& $script:Uri 'doc2.json'))
+            { InModuleScope VmMigrationFactory -Parameters @{ u = $u } { Invoke-VmfStorageGetMany -Uri $u } } | Should -Throw -ExpectedMessage 'The body stream failed.'
+            $closedMs = Measure-SbdClose -Listener $silent -Clock $clock -UntilMs 4000
+            $closedMs | Should -BeGreaterThan 0 -Because 'the read the batch left is cancelled, which closes its connection'
+            $closedMs | Should -BeLessThan 2000 -Because 'its own limit is 10 s'
+        }
+        finally { $silent.Stop() }
+    }
+
+    It 'a stop of the pipeline during the wait for headers gives up the send: its connection closes' -Tag 'TimeBound' {
+        # PowerShell.Stop (and Ctrl+C) ends the wait at its limit, then
+        # throws before any line after it.
+        $silent = New-SbdSilent
+        $ps = [powershell]::Create()
+        try {
+            $psd1 = Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1'
+            $null = $ps.AddScript({
+                    param($m, $u)
+                    Import-Module $m
+                    & (Get-Module VmMigrationFactory) { param($v) Send-VmfStorageHttpRequest -Method GET -Uri $v -TimeoutMs 2000 } $u
+                }).AddArgument($psd1).AddArgument("http://127.0.0.1:$($silent.LocalEndpoint.Port)/c/x.json")
+            $run = $ps.BeginInvoke()
+            # The send has started when its connection waits to be taken.
+            $deadline = [datetime]::UtcNow.AddSeconds(60)
+            while (-not $silent.Pending() -and [datetime]::UtcNow -lt $deadline) { [System.Threading.Thread]::Sleep(10) }
+            $silent.Pending() | Should -BeTrue -Because 'the send started'
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            [System.Threading.Thread]::Sleep(300)
+            $ps.Stop()
+            $closedMs = Measure-SbdClose -Listener $silent -Clock $clock -UntilMs 6000
+            $closedMs | Should -BeGreaterThan 0 -Because 'a send that a stop left is cancelled, as one past its limit'
+            $closedMs | Should -BeLessThan 3500 -Because 'the wait ends at its 2 s limit, and the cancel follows'
+            $null = $run
+        }
+        finally { $ps.Dispose(); $silent.Stop() }
+    }
+}
+Describe 'MAIN-RED-STORE-REQUEST-LATE-1: a wait given up at its limit builds nothing after the limit' {
+    # MAIN-RED-STORE-REQUEST-LATE-1: the cancel and the give-up delegates
+    # (Start-VmfStorageCancel, Step-VmfStorageAbandon) were built the first
+    # time a wait reached its limit, after the limit. MEASURED on this
+    # computer: the first given-up wait of a new process spent 39 ms after
+    # its limit, a later one 2 ms. Now they are built when the process makes
+    # its store client, before any wait starts. The test makes a new client
+    # in a slot of its own, so the client of the process is not touched.
+    It 'a new store client is made with the cancel and the give-up delegates already built' {
+        InModuleScope VmMigrationFactory {
+            $was = $script:VmfStorageHttpSlot
+            $slot = 'VmMigrationFactory.StorageHttp.test-' + [guid]::NewGuid().ToString('N')
+            $script:VmfStorageHttpSlot = $slot
+            try {
+                $held = Get-VmfStorageHttpHolder 6>$null
+                $held.CancelLimit | Should -BeOfType ([System.Action[object]]) -Because 'a cancel after a limit compiles nothing'
+                $held.AbandonRead | Should -BeOfType ([System.Action[System.Threading.Tasks.Task, object]]) -Because 'a give-up after a limit compiles nothing'
+                # The getters give back the delegates built with the client.
+                [object]::ReferenceEquals((Get-VmfStorageCancelAction), $held.CancelLimit) | Should -BeTrue
+                [object]::ReferenceEquals((Get-VmfStorageAbandonAction), $held.AbandonRead) | Should -BeTrue
+            }
+            finally {
+                $made = [System.AppDomain]::CurrentDomain.GetData($slot)
+                if ($made) { $made.Client.Dispose() }
+                [System.AppDomain]::CurrentDomain.SetData($slot, $null)
+                $script:VmfStorageHttpSlot = $was
+            }
+        }
     }
 }

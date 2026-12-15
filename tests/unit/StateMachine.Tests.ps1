@@ -1882,7 +1882,8 @@ Describe 'VAL-1: MANA validation on Boost targets' {
                 # Describe below, under the rule that now applies to it.
                 'mana-check.sh'     { [pscustomobject]@{ result = 'NEEDS_PREP'; checks = @(
                                         @{ name = 'mana module available'; status = 'PASS' },
-                                        @{ name = 'sriov vf bound'; status = 'PASS'; detail = 'eth1 (mlx5_core)' }
+                                        # AN-MELLANOX-WORDS-1: the line mana-check.sh really writes.
+                                        @{ name = 'sriov vf bound eth1'; status = 'PASS'; detail = 'using mlx5_core (SR-IOV VF, up)' }
                                       ); warnings = @() } }
                 default             { throw "unexpected guest script $ScriptName" }
             }
@@ -1892,10 +1893,11 @@ Describe 'VAL-1: MANA validation on Boost targets' {
             Invoke-VmfStateMachine -PlanEntry $plan -RunPath $rp -RunId 'val1-test'
         }
         $final.state | Should -Be 'MIGRATED'
-        # fabric recorded for the report/operator
+        # fabric recorded for the report/operator. AN-MELLANOX-WORDS-1: the line
+        # names the Mellanox adapter by its driver; it said "SR-IOV ... not MANA".
         InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
-            $fabricEvents = @(Read-VmfEvents -RunPath $rp -Step 'validate' | Where-Object { $_.detail -match 'SR-IOV' })
-            $fabricEvents.Count | Should -BeGreaterThan 0
+            $fabricEvents = @(Read-VmfEvents -RunPath $rp -Step 'validate' | Where-Object { $_.detail -like 'The network adapter is Mellanox (mlx5_core)*' })
+            $fabricEvents.Count | Should -Be 1
         }
     }
 
@@ -1910,7 +1912,8 @@ Describe 'VAL-1: MANA validation on Boost targets' {
                     'mana-check.sh' {
                         $checks = @(@{ name = 'mana module available'; status = 'PASS' })
                         if ((Script:EngineStep) -ne 'VALIDATING') { return [pscustomobject]@{ result = 'READY'; checks = $checks; warnings = @() } }
-                        $checks += @{ name = $global:smAtvAdapter; status = 'PASS'; detail = 'using MANA driver' }
+                        # AN-MELLANOX-WORDS-1: each adapter with the detail its guest line really has.
+                        $checks += @{ name = $global:smAtvAdapter; status = 'PASS'; detail = $(if ($global:smAtvAdapter -like 'sriov*') { 'using mlx5_core (SR-IOV VF, up)' } else { 'using MANA driver' }) }
                         $facts = [pscustomobject]@{ os = 'Linux' }
                         if ($global:smAtvTraffic) {
                             $facts | Add-Member -NotePropertyName vfTraffic -NotePropertyValue $global:smAtvTraffic
@@ -1949,7 +1952,10 @@ Describe 'VAL-1: MANA validation on Boost targets' {
             @($ev | Where-Object { $_.detail -eq 'The network adapter is MANA, and accelerated networking is in use.' -and $_.outcome -eq 'ok' }) | Should -HaveCount 1
         }
 
-        It 'an SR-IOV virtual function with traffic: the machine migrates, and its "in use" line is written' {
+        # AN-MELLANOX-WORDS-1: the line said "an SR-IOV virtual function that is not
+        # MANA", which an operator read as a warning. It names the Mellanox adapter
+        # now, by its driver; the outcome (info) is the same.
+        It 'a Mellanox virtual function with traffic: the machine migrates, and its "in use" line names Mellanox' {
             $global:smAtvTraffic = 'yes'
             $global:smAtvAdapter = 'sriov vf bound enP1s1'
             $plan = Script:NewPlanEntry -Os 'Linux' -Path 'A'
@@ -1958,12 +1964,13 @@ Describe 'VAL-1: MANA validation on Boost targets' {
             }
             $final.state | Should -Be 'MIGRATED'
             $ev = @(InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { Read-VmfEvents -RunPath $rp -Step 'validate' })
-            @($ev | Where-Object { $_.detail -like 'Accelerated networking is in use on an SR-IOV virtual function that is not MANA, on this host: *' }) | Should -HaveCount 1
+            @($ev | Where-Object { $_.detail -eq 'The network adapter is Mellanox (mlx5_core), and accelerated networking is in use.' -and $_.outcome -eq 'info' }) | Should -HaveCount 1
+            @($ev | Where-Object { $_.detail -match 'not MANA' }) | Should -HaveCount 0
         }
 
         It 'counters the guest could not read: the machine migrates, a warning says so, and nothing says "in use"' -ForEach @(
             @{ adapter = 'interface enP1s1'; line = 'The network adapter is MANA. The product could not read its traffic counters, so it cannot say that accelerated networking is in use.' },
-            @{ adapter = 'sriov vf bound enP1s1'; line = 'The network adapter is an SR-IOV virtual function that is not MANA, on this host: using MANA driver. The product could not read its traffic counters, so it cannot say that accelerated networking is in use.' }) {
+            @{ adapter = 'sriov vf bound enP1s1'; line = 'The network adapter is Mellanox (mlx5_core). The product could not read its traffic counters, so it cannot say that accelerated networking is in use.' }) {
             $global:smAtvTraffic = 'unknown'
             $global:smAtvAdapter = $adapter
             $plan = Script:NewPlanEntry -Os 'Linux' -Path 'A'
@@ -1998,7 +2005,8 @@ Describe 'AN-KEEP-1: a kernel with NO MANA driver, on a machine that uses accele
                 'guest-validate.sh' { [pscustomobject]@{ result = 'PASS'; checks = @(@{ name = 'root device bus'; status = 'INFO'; detail = 'nvme (/dev/nvme0n1p1)' }); warnings = @() } }
                 'mana-check.sh'     { [pscustomobject]@{ result = 'NEEDS_PREP'; checks = @(
                                         @{ name = 'mana module available'; status = 'WARN' },
-                                        @{ name = 'sriov vf bound'; status = 'PASS'; detail = 'eth1 (mlx5_core)' }
+                                        # AN-MELLANOX-WORDS-1: the line mana-check.sh really writes.
+                                        @{ name = 'sriov vf bound eth1'; status = 'PASS'; detail = 'using mlx5_core (SR-IOV VF, up)' }
                                       ); warnings = @() } }
                 default             { throw "unexpected guest script $ScriptName" }
             }

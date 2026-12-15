@@ -75,7 +75,7 @@ jobs:
                   }
               }
           }
-          foreach ($m in @(@('Pester', '5.9.1'), @('PSScriptAnalyzer', '1.25.0'))) {
+          foreach ($m in @(@('Pester', '5.9.2'), @('PSScriptAnalyzer', '1.25.0'))) {
               if (Get-Module -ListAvailable $m[0] | Where-Object { $_.Version -eq $m[1] }) {
                   Write-Host "$($m[0]) $($m[1]) already present"
                   continue

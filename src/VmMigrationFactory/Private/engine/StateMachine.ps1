@@ -3455,25 +3455,12 @@ function Invoke-VmfStepValidating {
         # wait above fails an adapter whose counters show none; counters the
         # guest could not read are said, and do not stop the move - the same
         # as an Instance Metadata Service reading with no answer.
-        $sawTraffic = $adapter.Traffic -and $adapter.Traffic.Verdict -eq 'yes'
-        if ($adapter.Fabric.Fabric -eq 'mana') {
-            if ($sawTraffic) {
-                Write-VmfStepLine -RunPath $Context.RunPath -Step 'validate' -Outcome ok -VmId $Context.VmId `
-                    -Detail 'The network adapter is MANA, and accelerated networking is in use.'
-            }
-            else {
-                Write-VmfStepLine -RunPath $Context.RunPath -Step 'validate' -Outcome warn -VmId $Context.VmId `
-                    -Detail 'The network adapter is MANA. The product could not read its traffic counters, so it cannot say that accelerated networking is in use.'
-            }
-        }
-        elseif ($sawTraffic) {
-            Write-VmfStepLine -RunPath $Context.RunPath -Step 'validate' -Outcome info -VmId $Context.VmId `
-                -Detail "Accelerated networking is in use on an SR-IOV virtual function that is not MANA, on this host: $($adapter.Fabric.Detail)"
-        }
-        else {
-            Write-VmfStepLine -RunPath $Context.RunPath -Step 'validate' -Outcome warn -VmId $Context.VmId `
-                -Detail "The network adapter is an SR-IOV virtual function that is not MANA, on this host: $($adapter.Fabric.Detail). The product could not read its traffic counters, so it cannot say that accelerated networking is in use."
-        }
+        $sawTraffic = [bool]($adapter.Traffic -and $adapter.Traffic.Verdict -eq 'yes')
+        # AN-MELLANOX-WORDS-1: the line names the adapter (MANA or Mellanox),
+        # never "not MANA"; the outcomes are as before.
+        $adapterLine = Get-VmfAcceleratedAdapterLine -Fabric $adapter.Fabric -SawTraffic $sawTraffic
+        Write-VmfStepLine -RunPath $Context.RunPath -Step 'validate' -Outcome $adapterLine.Outcome -VmId $Context.VmId `
+            -Detail $adapterLine.Detail
     }
 
     # Extension compare (MS operational validation). The in-place upgrade

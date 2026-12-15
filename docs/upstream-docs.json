@@ -5,7 +5,7 @@
   "why": "UPST-3: the v6/v7 migration documentation is the SOURCE of most rules this tool enforces - temp-disk categories, OS floors, hibernation, quota families, NVMe readiness. A change here can invalidate an engine rule with nothing in our code moving. Watched as a FOLDER so a NEW page is reported too.",
   "how": "DOCS-DRIFT-LEARN-1: each page is read from the site with Accept: text/markdown, and the sha256 of the text AFTER the front matter is pinned here. The accepted text itself is kept in textFolder, at the page's Learn path, so a change is shown as a difference from it. Each folder names the toc.json that lists its pages, so a NEW page is still found. A folder path is the Learn path of the GitHub folder it was watched in: articles/ became azure/ for azure-compute-docs and azure-docs, and docs/ became entra/ for entra-docs. Every page's own front matter (source_path) confirmed its GitHub path on 2026-10-03.",
   "license": "The stored text is Microsoft documentation, kept for comparison only. Microsoft publishes it under CC BY 4.0 (azure-compute-docs, azure-docs) and MIT (entra-docs), per each repository's LICENSE file, read 2026-10-03. Each file is named by the Learn page it came from.",
-  "checkedUtc": "2026-11-27T17:22:16.5190579Z",
+  "checkedUtc": "2026-12-12T12:29:34.6012972Z",
   "folders": [
     {
       "path": "azure/virtual-machines/sizes/lifecycle",
@@ -28,47 +28,47 @@
       "pages": [
         {
           "name": "end-of-life-sizes-list",
-          "sha256": "db8ae10428c465e8c68c6b65127a0727677de1c80d3f32b3e985a69bf65727f4"
+          "sha256": "e747f1f9f1537932c2fafc3a44e8836679d32ff072a76c509a3f8f5f79f753d0"
         },
         {
           "name": "lifecycle-overview",
-          "sha256": "dba16362f199de8a37777f2a9d035a5a8219adb50bdf9bf5caf73f8c0720375f"
+          "sha256": "c7e27fe8f13d7792e92fb344dc1556055a1d31ed0ff94b1426f4ef24cd96a243"
         },
         {
           "name": "retirements-and-capacity-restrictions",
-          "sha256": "25f01eeb1a2248b7f4d87cf35481a6001c9f3364825e752d523eddb160c79cd4"
+          "sha256": "3bbcff726f76d9d9592d520688eb1fa006ecd479555a329d84c3c68569be3f50"
         },
         {
           "name": "sizes-v5-modernization-overview",
-          "sha256": "1ad378f01429a75e034dc1a915448bbcbbb31ee2e1079559a0edbf8c5ad946af"
+          "sha256": "bde66b131ee8195a3755c6beeef67e083e3ca79558c372032176ddbdbfc5b396"
         },
         {
           "name": "sizes-v6-v7-modernization-assess",
-          "sha256": "7cd4e6003383c33be81f0011c89d493f2d972858da0d05a75de990e98c32b63f"
+          "sha256": "8c0b2fa0daf3abb4943475f10e4e1dbb828a16d6fa038aea0bb46572db8308a9"
         },
         {
           "name": "sizes-v6-v7-modernization-discover",
-          "sha256": "feaebc7f2adb18cc390329e30490637d2d86fa8e723a0ca89ccab5bd7b95dd0c"
+          "sha256": "6ab1a572cd18e7bfcc210f3d50a7bb6f7848edb95553e91f09feb72e9119f6c0"
         },
         {
           "name": "sizes-v6-v7-modernization-faq",
-          "sha256": "06f52bbd763000826f17caa6c0429b2c686efa9daaf166cef94a69b074e7e5f6"
+          "sha256": "c5030742638ceccade0f78c070b7ff4c06efa357a74a99513961b2cd09c08279"
         },
         {
           "name": "sizes-v6-v7-modernization-modernize",
-          "sha256": "521700aed0a445e20d022369373d9097409c262c585dd0ce99b644344d669c98"
+          "sha256": "064516b2713a3d9106d301757f7ef9181825db3c82a3b935f82c85872ad5cfa0"
         },
         {
           "name": "sizes-v6-v7-modernization-overview",
-          "sha256": "422f2c57311d3738954421a2caf5a5840bb30a75dadc39356611ff07d2375b92"
+          "sha256": "2b2d002e89d43c4d46aecca5d4c2738076e8ac08b0d67dd3f160016a9275dd79"
         },
         {
           "name": "sizes-v6-v7-modernization-plan",
-          "sha256": "eb913f64375d46ed490ed4eac512d0067d52a4eb17592d069db1da9bbba07589"
+          "sha256": "4be1eb2d535357cced68058edc5472bfd3bdcbe4a070bd1f480323c45d295937"
         },
         {
           "name": "sizes-v6-v7-modernization-validate",
-          "sha256": "03080277529d00cbe7efa0dcd4fffeb13d8917f3b2de65ad0839cf8d67364159"
+          "sha256": "b21bf1ba98ddf352e4f38bd40e759413e71773987796b719d16a3f3ea68a99be"
         }
       ]
     },
@@ -87,11 +87,11 @@
       "pages": [
         {
           "name": "av1-series-retirement",
-          "sha256": "7a8ddc79701e569120f56a9d1ff04ddb59e6ac616e25ccaa636b67320e908c25"
+          "sha256": "9055d5edeefa20552ccbf78cf65cd98feedb4d33f89402366c2596fc7530d4ec"
         },
         {
           "name": "retired-sizes-modernization-guide",
-          "sha256": "157b110567dd7b89a984c14d9781ff467f469b1478abd8842cfd008ce528dad2"
+          "sha256": "7ae7f7c3b88692d92e4327c54c42c2fde975ffe556bec13d762437c397b82f6b"
         }
       ]
     },
@@ -108,7 +108,7 @@
       "pages": [
         {
           "name": "scsi-to-nvme-migration",
-          "sha256": "fc33f91d57b01224d1ee20c86b9ba29cac63c0ea30b1c3e4817ed70a93d71f2b"
+          "sha256": "a54553684e91a15301f0e50257f60e59c56db378f457d56d4b6e1e91b82b1672"
         }
       ]
     },
@@ -123,7 +123,7 @@
       "pages": [
         {
           "name": "resize-vm",
-          "sha256": "4fae4579651342d433497969c57da3ed801f4def852fd69339c5e90497b2fc5f"
+          "sha256": "001c7fdd188263676c0845d9a60bcf9a8a6cf98a1c604dfafcc8f6ae22469ba5"
         }
       ]
     },
@@ -144,71 +144,71 @@
       "pages": [
         {
           "name": "constrained-vcpu",
-          "sha256": "62af9829d6230a7e3aa82b4c6a7c76b01bb21ad57d48091768482dd8753da730"
+          "sha256": "ec943b903c3f07a1a3d78627f53a2c40cae33afe50f00229c9e04ca9bc4ceb00"
         },
         {
           "name": "disk-encryption",
-          "sha256": "dfbd2a3bb1a9ed8fd92446a28f66cfd5bb926c33356b4ae8480bd12f8795a081"
+          "sha256": "43cd2845998a33382bb11da08862025559485699d1a564891928023eae59ed66"
         },
         {
           "name": "disks-hdd-os-retirement",
-          "sha256": "068bfa801e1a9805c1d725af083c42206d59126bb0a8141758dc86735a568046"
+          "sha256": "b1144d7d7c38207f52c87e88a3f9cf7b71f8bc8f19a8d2cc279dfc11d616eb2f"
         },
         {
           "name": "enable-nvme-faqs",
-          "sha256": "323258fa60de384ffa8f047780a55e39489e90c08f0df3bdecb81c67037ec424"
+          "sha256": "3470c503f15b6dd37c067cd0147b36e1fe58166d50a5f623f663b89a12cf86d1"
         },
         {
           "name": "enable-nvme-interface",
-          "sha256": "2cfc53ad5e4354a5f0b338747a0382f730ddd9dde4e2a9809c1eb02ef5b502ef"
+          "sha256": "d469d26be7234561f68b012e734e0ad199d55be73bb16291a77e64e24eacac5c"
         },
         {
           "name": "enable-nvme-remote-faqs",
-          "sha256": "61f2a08d4f8004f8cdb4055874a2d85bc408da878ca171b6f4dc4d3e093bb544"
+          "sha256": "7ab99b846c375395fc04cac1ad2f686d59d0710e1018deeba0e98ebf2ae22bc2"
         },
         {
           "name": "enable-nvme-temp-faqs",
-          "sha256": "6169b3b01ed164b7164ec65e54ff884734483e2533c8efb0e34defdec1f80aae"
+          "sha256": "a493d10ad370a7be51ea3fb9e97be8e563bbd44ce39c6462f511a96adc0e397c"
         },
         {
           "name": "ephemeral-os-disks",
-          "sha256": "afa5393c30b9e839cc84111ea08bfc05d14b2c8b058f9069410b22f3643774a4"
+          "sha256": "ae14debdb06306062c1a1c7b6d56f5cab22bde933ab285741e6650ff9da7746a"
         },
         {
           "name": "generation-2",
-          "sha256": "4969f2651edcc82afd0408b2728e883e5f4eb27acc740aa7179b8a44a6aa9541"
+          "sha256": "b56a2c9a663008b985daf98d133c5ab1e3c816af8d41cd5d79812fd090c3e7e3"
         },
         {
           "name": "hibernate-resume",
-          "sha256": "e1fad7e7340cff8e038b20cdf194e897bb24499a9dd82be8a6442fabe6b88be0"
+          "sha256": "ade40c27cb996aca60f4b217870b5d40ce539b6d8da63624184d9653f90bb0eb"
         },
         {
           "name": "nvme-linux",
-          "sha256": "d8850643fb6db13895b83e6e871333a5edd7d91131c34672d13a56a54e63a51c"
+          "sha256": "665919f46902d1bb4d6071bed58b7b8a59baa60585a4d36fd3ad13eb710631c7"
         },
         {
           "name": "nvme-overview",
-          "sha256": "7a0b1c66e57b822dbce2fbbb48131ffb353d19b3b0f118bad90985db759a6106"
+          "sha256": "3d37bb1c93d460db1d1da240c2cebcae8672c2a75e5930dc5a142a5c30c352f0"
         },
         {
           "name": "trusted-launch",
-          "sha256": "f7715a05edeb9b23e1c15701531108f90ae80af82b824a4f6423f71815ff6bd7"
+          "sha256": "eb83cb55154a714334d8376a9ae0844b70346bf54cd3406040a63e12e0db529e"
         },
         {
           "name": "trusted-launch-existing-vm",
-          "sha256": "9ae9adcb605f27764951c5d313c389cad84c4c8ba1595bc5328caf918569035d"
+          "sha256": "4e88c3f49b7662504cdee46c11722edfa048587b48e042c0d35740b66e00f138"
         },
         {
           "name": "trusted-launch-existing-vm-gen-1",
-          "sha256": "e549bf5367d18f05599e7d087327d0ec17231cbfa0bee1b1059c63b207eb0e16"
+          "sha256": "9e9f5759db06dafdfcd2e8822d6b7e2e5adb84c371dfd8865a7241352185e806"
         },
         {
           "name": "trusted-launch-faq",
-          "sha256": "25dd9236f55f2be79235fea9265689277be5695ea9e82d5407c685efedcfff0b"
+          "sha256": "0bc31c119ce0937e6b1629942c385c69d66cdc396cf242fee3ed982e49d983ae"
         },
         {
           "name": "vm-naming-conventions",
-          "sha256": "c43debeb016f01f7c5c819b9250f0cc748b2f0669677d4db4d169aa413a25481"
+          "sha256": "39a7fd6c4ff04a8cf0494cc06b6f05660f8ff29ef706f4712b4134f44975d565"
         }
       ]
     },
@@ -223,11 +223,11 @@
       "pages": [
         {
           "name": "client-images",
-          "sha256": "57da81469400424ac46edf7901a01906e548b6ea4ac7843a6d536d55cf6a36e1"
+          "sha256": "b51fbb0483891a5bafeb16131d2dcd5382f20865165c2b4a3a09a4df67ffaa9e"
         },
         {
           "name": "convert-unmanaged-to-managed-disks",
-          "sha256": "83734a6707ea50e36329677e4552e8174fb2465cb805f838daf223310c92e71b"
+          "sha256": "df548e5bd86d5a698627760daeb84258df616eeca8516fa7fa442d35c06613ae"
         }
       ]
     },
@@ -243,7 +243,7 @@
       "pages": [
         {
           "name": "endorsed-distros",
-          "sha256": "546a2ccc784a4ff880843fa71e52ffaa7510b3bbfc3de2f3b186dacfb459baf6"
+          "sha256": "d106327c43bc63ac129d4a2b29aa4c59c7d4d6bf54055b75e0b4186413a94955"
         }
       ]
     },
@@ -258,7 +258,7 @@
       "pages": [
         {
           "name": "azure-linux-vm-vmss-overview",
-          "sha256": "21180e0f025a3d051cd77d2495526ef199ec711ad56f06cb11285f5d3077a7a9"
+          "sha256": "b780f6a33ee5de8d8f1b644b87554b62b6e6eb2ed00b55f188c8d00ff6f54a5a"
         }
       ]
     },
@@ -319,127 +319,127 @@
       "pages": [
         {
           "name": "b-family",
-          "sha256": "53befa31bed94cea46346c45a434cdfd1ece164d34b763058875ae8aab27e5bc"
+          "sha256": "ecf3fd67efdcbec667ca2d00326af70f58e261f8a7f601cda743ba1c6bf345f1"
         },
         {
           "name": "bsv2-series",
-          "sha256": "83204c1cd0c8d33314bc78a8581f4ec4232ca28e73228ff072431e7fcdc32f3a"
+          "sha256": "e268782f7ae061f4dbb99cfa10765298d48e4102454ba01873fe6aa08e268f49"
         },
         {
           "name": "d-family",
-          "sha256": "d6887284aaf108ab1d3ab5b280e0819482d79ae303a9d571d0354d8d01c2ae4d"
+          "sha256": "077dbcca9090bc32c564748c5b1dc5461080dec947661fc3aa555ee1ed5bab35"
         },
         {
           "name": "dadsv5-series",
-          "sha256": "cd2febd9f7c4f63ed852a5004a909aa70a3f131975e5ee7450511eb691697c54"
+          "sha256": "a9e63a3ae74c715dafaa927e2b1dc4f13173e825bec1c2cc09efc35ade9bfe84"
         },
         {
           "name": "dadsv6-series",
-          "sha256": "6687f754a6b5dda4ad1de23ce7652e04643342d79103580957c75be1baf7da0f"
+          "sha256": "dc0f60250ec32f1c9101fe5297f35c835a6968db3f6e9f6e1fab07dd1a151deb"
         },
         {
           "name": "dadsv7-series",
-          "sha256": "7de44a6599801ee120c2c56ba0bb124c0343bb4d34f2bed04330677839c764cc"
+          "sha256": "b7b6d640cd83795fda3ad1d8d0f7f1736ef88fcfed3f1849409f1dabd1451df0"
         },
         {
           "name": "daldsv6-series",
-          "sha256": "29f1c7d77f3360f8af46dcb16b98c84a53e4c3b60e8793e9e6554b507ef3ce46"
+          "sha256": "15ee3394a4a6ae825e3426ca868f6f937986dac58afd6cf07122211cc034fa2c"
         },
         {
           "name": "daldsv7-series",
-          "sha256": "5368264936507368ac4724db02f19a22229e8b67609d89c568f0bee8d9ba2219"
+          "sha256": "273a3b255e80ee10a420d286e532b0d676c0216600c6da2254214dc42e9c6c4d"
         },
         {
           "name": "dalsv6-series",
-          "sha256": "7f4532d24e490cfa59e4cdd9d37946e03f0c0b7169b70b6a23228f95bead0986"
+          "sha256": "fd32a94bb28112ce4745ed260ef69c7ea7df271a059c7c517c3368945742c96d"
         },
         {
           "name": "dalsv7-series",
-          "sha256": "7645567619c3ce00040075c3775c57acb81514f3e6f7dcdf344ecfdb442eb4c2"
+          "sha256": "133a2669ef6a82810d60e87b44d781e2627f22ba3aa205ea32e9c7c1d49d5335"
         },
         {
           "name": "dasv4-series",
-          "sha256": "1c340eed5c171ccfa17bbc18deeaa6275fb11f7e14a3d4cff493e3652684c360"
+          "sha256": "c6daf31fbf62efa1ae4bea6b633da97d0032e253396b05fd464837905c2cd182"
         },
         {
           "name": "dasv5-series",
-          "sha256": "034b324ea9cf1abc572aeba45a1d168ef3080d64a78b34d779bfe27755d5e5ab"
+          "sha256": "c42925b9f5dd59100ece8518666137000669543e85652f9e110390840e3ef807"
         },
         {
           "name": "dasv6-series",
-          "sha256": "b5473cb7a61f4e3fa77500c338322d9812b61f5f1b3bb349945b6a3cb11f3cfb"
+          "sha256": "527f74e782d5762924803b72819acc4a776ea21206e9114e643f44fbe1975bd8"
         },
         {
           "name": "dasv7-series",
-          "sha256": "fc2b89efd9ea33b08d35b8c0c88e6323ae2d849089107246b3e7babcde49bb28"
+          "sha256": "d06e9a0707156a036be83ce202df7dbf99eb6b780bfc5bb946e34ae0042b13aa"
         },
         {
           "name": "dav4-series",
-          "sha256": "03612ac397798e60cf88920558b96f39880002c0cd5e3c523610a6aba14c6e1a"
+          "sha256": "1abbd64421e7fa05c735f5349dce99c6d894fb14533d7b03005eda8b1b7dff6e"
         },
         {
           "name": "ddsv5-series",
-          "sha256": "dcd59248c5b0d90ce5e3525191476a436c2615ea0e877919c9c589e008d32f55"
+          "sha256": "9222abe1892359968f7cd9601eb4fa2210f632d1dae3101b32fdbc58766891e0"
         },
         {
           "name": "ddsv6-series",
-          "sha256": "1b71115d4209c44a7f2cf876bb959e1b09e7fe6cf6b384348f57eb9e54bf372b"
+          "sha256": "13fc2090fb0431a6b09eb807df4f4b42a7988920282a9ea16807aeb28761ebc9"
         },
         {
           "name": "ddsv7-series",
-          "sha256": "360bc0dde7c3df4934c5902dd222581cc59febda8eabc833773c0d8ab599e0c8"
+          "sha256": "0401e0c425e6e37cd31b4921320362c147f1d78de5183da399a0d9b81a1f244d"
         },
         {
           "name": "ddv4-series",
-          "sha256": "33feb874e42f1a8755f0ec16a7845c718cc2288a6f74a280eafa8c00e1c7347e"
+          "sha256": "10cb9a41070cf3c0c31e65e935ae0644de482164054a44b4642f9b345b916396"
         },
         {
           "name": "ddv5-series",
-          "sha256": "7a354407e57aabf0184f0e0eed10d7eb7036b3a9940e85255c7062a5bb3ec075"
+          "sha256": "ebe496d8a5becf3c68a20dd39a534871a3b60560eb11016ce6b6c0fc142ab89e"
         },
         {
           "name": "dldsv5-series",
-          "sha256": "515b2a15f5a3d4ed5f8f0a6d38bfbf2709a183ece78ad668d9c63825e51d463d"
+          "sha256": "8c6789b3b3102e4fc978e693414229b3d06cf7a9faa956d538e4e0498d02537c"
         },
         {
           "name": "dldsv6-series",
-          "sha256": "ed5f3c81874837e59eaeb800cf2d256ee98c928573fa020dcdc23bdef7d6797a"
+          "sha256": "91335e35114ea0d26146cae3fd1763f11d1708e7021fbab2bb6627b65e27a591"
         },
         {
           "name": "dldsv7-series",
-          "sha256": "3bfd0d6f598acdb8e47e2c354eeeec93543584e2bc17549fcfba503f59e08093"
+          "sha256": "887d8e3d6f50b4a5850a88e56529778fd461d9e4eec482edec886c92ec63969f"
         },
         {
           "name": "dlsv5-series",
-          "sha256": "9a2ed3e5c2b7aaf5a3efd361453c5c7fc42d5664021bd49bd917f7cefd4dfd78"
+          "sha256": "ca9ddbf5468b00a114b13c50ce70a971f70d2fed48f80c6d2656a9c5b71d0ce4"
         },
         {
           "name": "dlsv6-series",
-          "sha256": "b1c9a60932180d750949f191fccc088aaa01bb8b11a0d06dd8d0d5269c0742da"
+          "sha256": "87b3a52f596f00a3106765f6498f89b966b950cac1fdc938dd6b6b47755c380d"
         },
         {
           "name": "dlsv7-series",
-          "sha256": "5242ab06abf4422eb03f46989d2a3a1e7e18bfef43de76f62cbf09579f177638"
+          "sha256": "ea624b65673a65e15d8b7456a944735e06ddcf5728fd272cfd407c81a3c0ece9"
         },
         {
           "name": "dsv5-series",
-          "sha256": "748f8e9b8e78ca8a2ce24982a0cae751b8edfcd1c39fe016b0fe3f1b310abafa"
+          "sha256": "af9f9e45d1aa58311049daeff9fe51371b27b4b7e15a84219d42d0df299d4c72"
         },
         {
           "name": "dsv6-series",
-          "sha256": "6b246db2db99e53194f23c5e7d25e35304b693685e17d03ead31722a143f7c06"
+          "sha256": "ed2b90c6aa6b76994ce1c871e3657196cd4bc01e0d008d5c1091a2ecedd6e6ba"
         },
         {
           "name": "dsv7-series",
-          "sha256": "4f496e4df09c011a228df13ee64aae3588bc2248bc0ab31d10c122405029c52a"
+          "sha256": "6f076ea48a02854b42d670a52a925c9b782be002c018eb6eaf8502681eadf258"
         },
         {
           "name": "dv4-series",
-          "sha256": "cf65c4bf232c35f0da565d1f1f7b6e7381d11d6bc92d7fc2d35f5cd95cfe4745"
+          "sha256": "9aa0dbed31df39e087c763cbbb841dea5fecbf9152efb2f102d7f974f3712cb3"
         },
         {
           "name": "dv5-series",
-          "sha256": "ba3c0a5369bf1e7961cd18fd3a663dd5f6e7510c8b68977a2d682b2611163334"
+          "sha256": "b66d4f1e7211445cd3d15f8e679457410e60c0a6d8c91037c2c03a4dfde09d4e"
         }
       ]
     },
@@ -491,119 +491,119 @@
       "pages": [
         {
           "name": "dndsv6-series",
-          "sha256": "e8f3ee00bb50107b42eae2a35af97eed0a54880aa4308c759f99c755e05ec4b5"
+          "sha256": "b34a6eac5a0ef1d2bbea9c6db6d685a44f5bdb3e091b348ce597fe693e583a3d"
         },
         {
           "name": "dnldsv6-series",
-          "sha256": "bf1503dedbd7e60a2ed92df19fb10abcc4fa0fba8ccb4ddc435bd2bc0bdcf847"
+          "sha256": "61f309e5158c779272949f425ff8d8f1e6e9a81508c38c49269d74f54ede7863"
         },
         {
           "name": "dnlsv6-series",
-          "sha256": "7ac8d12c16e61fc694ef0321e392d511b2187c62a2b4c4101ee3170c8b5015fa"
+          "sha256": "8adcde2fadf6dde81891e29d306eb75116b96e07818cfbc9d9c2b1195b1d53aa"
         },
         {
           "name": "dnsv6-series",
-          "sha256": "c903a35253b5107560fefff3f56fd8c6b51147c7d489e49b33a18c85bea38b1d"
+          "sha256": "2ec6afe57c963dc0312116b16688e0923b88cbb18a7c47d0fb039dc7501d7359"
         },
         {
           "name": "e-family",
-          "sha256": "5e3f8b73a7968781c7a38e57a3ddb488d3a04042b5ff007a74d7a2079961e722"
+          "sha256": "7b28d2994e1dc3a31d8d15529160cde440c7b58b1aae4d84818c11d6850535a4"
         },
         {
           "name": "eadsv5-series",
-          "sha256": "c13e953952a53183169ae29043ac7d97e22fd9ded6e0ea0e973c7758a09f6d4f"
+          "sha256": "c05031c6016f4ebd2445eb116b9fbad276b9f1971fe3408396b76662c4f74909"
         },
         {
           "name": "eadsv6-series",
-          "sha256": "e7eb0343bbbd27ceba37e5b05e6a3956f7f6e378d91d4401d2af3682fdd23483"
+          "sha256": "fee348579df93945a7d464a76a4a12bd0e9bfe1326f15031893550334126dbd9"
         },
         {
           "name": "eadsv7-series",
-          "sha256": "46e2be5ef0f506fde88fa65840c1da2f40c27ed05f80fe08ea75e1e1cc52fee5"
+          "sha256": "8c7778f6e76b4159aedf9e30d1559320c3c17c62981d1752a2446c556fe8e92d"
         },
         {
           "name": "easv4-series",
-          "sha256": "5df9ec835528ba46588e07c1638aed4f4e5a29da692a5978e9379b07cfc3eec5"
+          "sha256": "e0965caf83c108063b11aae155f18931247d45fd6ffc31a87baad12230f9ec20"
         },
         {
           "name": "easv5-series",
-          "sha256": "4603347369d420f9373b978c09c67733cb56297c5b26418820b8481c83a6e1b1"
+          "sha256": "beb08b43dfac5c308482e6ae8a57e22641e7ca916d01d7d70e90a50fd0a018d6"
         },
         {
           "name": "easv6-series",
-          "sha256": "bce14078061ad3e95a6a34f9ee9e428e4c31024caa5caad91bdb2a9eb42f2a85"
+          "sha256": "35cdbc3a467aa66cd6994bb26a0cd70de9be581f36cd439374e6e0344babf942"
         },
         {
           "name": "easv7-series",
-          "sha256": "06bc6d1e51ac1b78806fafe0b9b65d9d41f5af58e2c6081ac42e5e29b2bd38e5"
+          "sha256": "395e978946ded50c0f6fdbd73368f840cd0b1e785f7a18585b6071ff8102ed18"
         },
         {
           "name": "eav4-series",
-          "sha256": "37f29372785943ec5ec9dec5c3f623d59ce9b6b3f825a68c8d1f804aeea4e033"
+          "sha256": "8d360889a50c89c0a4a00d1a2797d77b0cab6a4fdb2ab92174ab2732adc04bcd"
         },
         {
           "name": "eb-family",
-          "sha256": "9777df981f75ee2182aa378d658ac2d746e5299c19a894fe964da6e9b85939ba"
+          "sha256": "df7cae35701a59c266f1a49e6610997827f26cbef46d067f067c8ea71ec043d9"
         },
         {
           "name": "ebdsv5-ebsv5-series",
-          "sha256": "346a82a3e6b0402e75d3daa78bfbbdf4087fd3674991ce84256336692a0a6e25"
+          "sha256": "46da81d3eeb0abe8ab3f74e1cbfee0c646901b7d54e77cb4c085f8c49494fee5"
         },
         {
           "name": "ebdsv6-series",
-          "sha256": "95e2f20d6fb6d1a64c42d68ec0cea283dcb1effe89885e33ee52362a33a6d15d"
+          "sha256": "91c2f8a7921b7521253f8363a1d73ca9009cb358b614254b16d9c6b0fc0a4fbd"
         },
         {
           "name": "ebsv6-series",
-          "sha256": "d593502e1c58c14af6b46bbc063dad6ebf635804a946bba67b9b35ccc2a338c2"
+          "sha256": "d1e307f4752b6a95838b228bcab6da2d7d84afa549f3a68ce32a1cc4a646d072"
         },
         {
           "name": "edsv5-series",
-          "sha256": "d5a74eeb080f5a1d094e74882c087a56ebb703ab2bbe2cf04d4a3dac4f67b025"
+          "sha256": "8827b6b527493cc0d6455e9439f34c46f009091ccc5403d2f71b7c35294270b5"
         },
         {
           "name": "edsv6-series",
-          "sha256": "4b00c3fbf938ea83941fdc9797887aea68af583ba2f711f6c6fcbb5b19b8e4db"
+          "sha256": "f3416db189928ed59c553ab810b684190800f324d29de0122426688c41a011f3"
         },
         {
           "name": "edsv7-series",
-          "sha256": "f832c71093998235902bf43b104fc64d20e7361165634cf796def2703c73ba63"
+          "sha256": "87511d8ee659ddd10bd9aae38963d87420a8c17b6e4bf13581c2af09ccc66c81"
         },
         {
           "name": "edv4-series",
-          "sha256": "672015dd434c5675a21a8614aab41126209cfbad9c168d32c29e232084da4add"
+          "sha256": "be67dfcb9dd4822921dd20e21a3769b42373a323fcb086735816c4df818ee8c3"
         },
         {
           "name": "edv5-series",
-          "sha256": "78defb17ee9b39a8c91912b60e35c10d7d7a477bb86fd23e071e79907946cff5"
+          "sha256": "6953cc6436995a92f5d530fbda052cd2c8473783092c92f172e2fa7f8fefad4f"
         },
         {
           "name": "endsv6-series",
-          "sha256": "b84a6b1cc1c1ac8c6478160758b7aa66da52eaa8220b18c86fc04ff1b6323a37"
+          "sha256": "5289b5ff80b4fbb6826b9ef652d3fb88c0ac94bd407c5dbb4475a5771676e492"
         },
         {
           "name": "ensv6-series",
-          "sha256": "eff0747613007f701cb97d93a559d08d03a779daa562973ba4ca535b0d057ba9"
+          "sha256": "82f5e8625ae4fbe6714b217777185145ab01267696e1cbdf99290a8f569b06b5"
         },
         {
           "name": "esv5-series",
-          "sha256": "0bedbf23a3daae935f22928f6d4e55b87c4ca2d6adbc7a1c5ca978cf7b6d19c1"
+          "sha256": "7eb528eda98e20dd8daa05a81c33f9f954527ed83f1ccd90c9db7991aa321226"
         },
         {
           "name": "esv6-series",
-          "sha256": "b73a474943437a0a29e6f598e0b77c7bc8d2ea975a0da7d46f9a604b0a4c04fd"
+          "sha256": "21137ddee885f65ed69704c919148fd006f2694bf91ae9aad7daf340ba21771b"
         },
         {
           "name": "esv7-series",
-          "sha256": "597e97d6f73bf87190e13e178051c6e39a59397cdc56308823b5c5c87ce68599"
+          "sha256": "650f14bd8573746ec05c6dba86788f7b518ae7e68d3b5235eb978311efd8e583"
         },
         {
           "name": "ev4-series",
-          "sha256": "cf801764eb5ec2441802d331f203845257dd4a515dbb3aa78142b34210424223"
+          "sha256": "d6ca81cafffa91ad5d51bbf3367cf7a1d5bba62f45dd249fc13b5889aefddc39"
         },
         {
           "name": "ev5-series",
-          "sha256": "d6f757a532da08b3b2fcd1efc8917ded44836549b5a04dc2eb7eeeaff574e966"
+          "sha256": "eb756a489091ce787ffa7b069054e5c6624c3aebeaa7d521813417332c8a2ee9"
         }
       ]
     },
@@ -620,39 +620,39 @@
       "pages": [
         {
           "name": "fadsv7-series",
-          "sha256": "9e88e81e9c88a19fd742b76a7bbaf77525353990c89fe9586c67995273052ff4"
+          "sha256": "9af931e10c84ce7c84706e56648324f5a65c715ed19bd589d5c4ef5818f386c6"
         },
         {
           "name": "faldsv7-series",
-          "sha256": "518f063efe3c59440d8d76706d2647c615156e4f777f3c86b272b92e8a23d3d4"
+          "sha256": "1f84f8af8ef5b5723fbbe1903bb92e968773e0e1b7df1750f8ce98a421d84a68"
         },
         {
           "name": "falsv6-series",
-          "sha256": "59cc1a551048f1c280d5561cf0add7cc3e726a57bf962a9b6971ea795a10853d"
+          "sha256": "56b02fbbf25f52737cce27f3d1c60f3dac06920e387bfa000b758ddc9b88826d"
         },
         {
           "name": "falsv7-series",
-          "sha256": "17903da9a400a185ab45639e95e7d6a5fbe7043f96b3273e8554bb4d3d8bfa6c"
+          "sha256": "264f214644b9021443ad4afedc6fd1b6d8685320247a9ce53802bbef00bf0fa5"
         },
         {
           "name": "famdsv7-series",
-          "sha256": "684c37d4f57ac7ef8889458c3c3e673c39375f87a109057122b878bbffb145c8"
+          "sha256": "7711aaec8b33a8d6e2c1537c609a059fefa665f78b1b18995d5db4dfacc08d20"
         },
         {
           "name": "famsv6-series",
-          "sha256": "89f09f61aa2b4488816a0275fd752367842d13cea93ee18d6f7808e07a16a520"
+          "sha256": "419fda1a5c5e2d3dea672350ef0a63194084fee942119264e28262fdd9434a60"
         },
         {
           "name": "famsv7-series",
-          "sha256": "4750594e94902f190d5c5e0dbe1d8c709c831fdb85279ee799a8adb0249ab390"
+          "sha256": "cca26b724fbb43c32d2f4d97b7cf49b30d409b640adfc0bb8a929b4c3e162bbe"
         },
         {
           "name": "fasv6-series",
-          "sha256": "d35b2533cb16d44cb0cd4a2adbcb72d9c7c043dff28d56ded413fd22702f6397"
+          "sha256": "a4d02a631b50eaa5827723c0aeb8b0789c038fa628e119ba4ac85dd32483980d"
         },
         {
           "name": "fasv7-series",
-          "sha256": "4140ae658e6bd761c30f1c67f9f389867aa34b060ec926614f4725d7a9c7455e"
+          "sha256": "47c9db8d489da0da469a0cadd57e9f6db809cdb043d4b987aa3ffe9c99d807fb"
         }
       ]
     },
@@ -671,23 +671,23 @@
       "pages": [
         {
           "name": "accelerated-networking-mana-existing-sizes",
-          "sha256": "01a35e0ca592de4cb2fb6d1e6dcf289c864311f9f833357c69a1e60c6e67af4c"
+          "sha256": "5da1312b792267eab44886766a5d4ce093aa14e8f6bab21440c5b3a521cc106f"
         },
         {
           "name": "accelerated-networking-mana-linux",
-          "sha256": "61df966e888cf793b66954a9bb8e7f3f3b72d41a2877482c76f2f06f3053308c"
+          "sha256": "6584d887f64f560f42f3f7bb6bd84ea1729c2732163e04cc82ada0b8526483cd"
         },
         {
           "name": "accelerated-networking-mana-overview",
-          "sha256": "9d81113ebabbd262b314e75c16ad79619f1484df1b859d2affe5856cd937be88"
+          "sha256": "b0a43cb80c120179265d4eeba33719bc3730d04c90fe68d7ecae9580e1ecae6f"
         },
         {
           "name": "accelerated-networking-mana-windows",
-          "sha256": "5147b783792f63e39caa2cac736fd528d689933958be921c8cc588f71a77672c"
+          "sha256": "83c69081db606c246c31927bc8b6dfce839b7992311bedad180f3988698ac6de"
         },
         {
           "name": "accelerated-networking-overview",
-          "sha256": "8d6e2a6e4918b98d0822307a4fb6d969a6a35fcb9ff67e2e896be130e495146d"
+          "sha256": "5d32e70867c97d16e7f8e7395f8d12f582501f5693b111b6ffe8aeb6ed5f17b6"
         }
       ]
     },
@@ -702,11 +702,11 @@
       "pages": [
         {
           "name": "public-ip-addresses",
-          "sha256": "118026d1e100a0b95a5e4b820e5fcb253c84498dcfa9a037b0d9856bd387cd74"
+          "sha256": "c74a250ea2787b291890582e977f9dd06fced19873be73f913063f876008aabf"
         },
         {
           "name": "public-ip-basic-upgrade-guidance",
-          "sha256": "927a86a71cf0f18ed35dafe38ff4efcc60dbc48faa8dfa28e237b8bcf772c83b"
+          "sha256": "98a00b72dcf9502b5e371c165df22a82dcc336aea9b5959d9fdb1a7ad2a9a7c9"
         }
       ]
     },
@@ -721,7 +721,7 @@
       "pages": [
         {
           "name": "managed-identities-faq",
-          "sha256": "12eb09c11525a0a7b2ad24d1c246613f1dccef1c76fd783ef780706c2b89cd0a"
+          "sha256": "0446f41209afef1c12bf49da77bb99837e49b137ad4e58bd0133391516a9b4bf"
         }
       ]
     },
@@ -738,7 +738,7 @@
       "pages": [
         {
           "name": "tag-nodes",
-          "sha256": "8e17ae2199a4d938744d7a58faff84e0f078311c387c09785c8f5447c79c6f5a"
+          "sha256": "69ea792ef90f0c83b6a45b75a31e0cf725236a5230219d507c4570867764675b"
         }
       ]
     },
@@ -753,11 +753,11 @@
       "pages": [
         {
           "name": "per-vm-quota-requests",
-          "sha256": "a2358aa504dad570d389d12fc2764b663d07bd96cf87885d6eab184b089853c4"
+          "sha256": "10c43f509ccd82fa4ea44f7fbf50855b72ba7dc0f5effadc9b9a314130bc4078"
         },
         {
           "name": "regional-quota-requests",
-          "sha256": "fb5690b372692ccabbdf30fea22a680dd8125cf7f581d27e661cd6ad59972a5f"
+          "sha256": "9e097968e5c6e0b90d7a3b6ce18082b79ce70d2129a0fc3f2bcf3b4bc9107c6f"
         }
       ]
     }

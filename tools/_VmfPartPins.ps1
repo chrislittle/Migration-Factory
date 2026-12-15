@@ -63,7 +63,7 @@ function Read-VmfPartPins {
                 throw "$Path pins $($part.key) with the commit '$(if ($commit) { $commit.Value })', which is not a full commit id (40 lower-case hex characters). Take it from GitHub with -UpdateBaseline."
             }
             if ([string]$part.latest.source -ne 'github' -or [string]$part.latest.repository -notmatch '^[\w.-]+/[\w.-]+$') {
-                throw "$Path pins $($part.key) with no GitHub repository to read its releases and tags from (latest.source 'github', latest.repository 'owner/name')."
+                throw "$Path pins $($part.key) with no GitHub repository to read its releases from (latest.source 'github', latest.repository 'owner/name')."
             }
         }
         # MANUAL-MERMAID-1: a floor, with the advisories it answers.
@@ -164,6 +164,20 @@ function Read-VmfPartPins {
 # loads as code, a style, a font or a vector picture. Each one is the
 # repository's own (ownFiles) or a pinned part's.
 $script:VmfBrowserFileTypes = @('.js', '.mjs', '.cjs', '.css', '.map', '.wasm', '.svg', '.woff', '.woff2', '.ttf', '.otf', '.eot')
+
+# DRIFT-GH-AW-SOURCE-1: the repository of an action, from its key
+# (action:<owner>/<repo>[/<path>]). Its tags name the commits a workflow
+# line pins. The releases that give the action's versions come from
+# latest.repository, which can be another repository: the gh aw CLI
+# publishes its releases on github/gh-aw, and its setup action is tagged on
+# github/gh-aw-actions.
+function Get-VmfActionRepository($Part) {
+    $segments = ([string]$Part.key -replace '^action:', '').Split('/')
+    if ([string]$Part.key -notlike 'action:*' -or $segments.Count -lt 2 -or -not $segments[0] -or -not $segments[1]) {
+        throw "$($Part.key) is not an action key (action:<owner>/<repo>)."
+    }
+    "$($segments[0])/$($segments[1])"
+}
 
 # SBOM-1: the address of the package a pinned part's files come from, the one
 # -UpdateBaseline downloads. Only an npm package has files today; another
@@ -461,10 +475,25 @@ function Find-VmfOutsidePartReferences {
         # 3. Workflow and action `uses:`. A local action (./) is our own code.
         # PUBLIC-PIPELINE-1: public/.github holds the public repository's
         # workflows, which the public export copies over .github there.
-        if (($rel -like '.github/*' -or $rel -like 'public/.github/*') -and ($name -like '*.yml' -or $name -like '*.yaml')) {
+        # DRIFT-AI-TRIAGE-1: a gh aw workflow file (.github/workflows/*.md)
+        # names the actions of its own steps in its front matter, and gh aw
+        # compile copies each line into the lock file. Only the front matter
+        # is read: the text after it is the agent's instructions.
+        $agentic = ($rel -like '.github/workflows/*.md' -or $rel -like 'public/.github/workflows/*.md')
+        if ((($rel -like '.github/*' -or $rel -like 'public/.github/*') -and ($name -like '*.yml' -or $name -like '*.yaml')) -or $agentic) {
             $n = 0
-            foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+            $all = [System.IO.File]::ReadAllLines($file)
+            $last = $all.Count
+            if ($agentic) {
+                # The front matter is between the first line, ---, and the next ---.
+                $last = 0
+                if ($all.Count -and $all[0].Trim() -eq '---') {
+                    for ($i = 1; $i -lt $all.Count; $i++) { if ($all[$i].Trim() -eq '---') { $last = $i; break } }
+                }
+            }
+            foreach ($line in $all) {
                 $n++
+                if ($n -gt $last) { break }
                 # PINS-COVER-2: a job's container, or a service container. An
                 # image from ${{ }} is chosen when the job runs.
                 $m = [regex]::Match($line, '^\s*(?:-\s+)?(?:image|container):\s*[''"]?(?<ref>[^''"\s#]+)')

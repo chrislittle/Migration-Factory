@@ -400,10 +400,15 @@ function overviewTiles(st) {
   const person = rows(migrations.filter(m => m.attention === null || m.attention > 0))
     .map(r => Object.assign(r, { machines: r.waiting }));
   const approval = rows(migrations.filter(m => m.waits)).map(r => Object.assign(r, { machines: r.planned }));
+  // OVERVIEW-TILE-COLOR-1: red only when a migration has a KNOWN count above
+  // 0, orange only when a wave waits. A box of 0, or of counts not known
+  // alone, looks like the other boxes: a red 0 read as "act now".
+  const personTone = migrations.some(m => m.attention > 0) ? 'bad' : '';
+  const approvalTone = approval.length ? 'warn' : '';
   return [
-    { key: 'person', label: UX.personTitle, hint: UX.personHint, empty: UX.personNone, tone: 'bad', rows: person,
+    { key: 'person', label: UX.personTitle, hint: UX.personHint, empty: UX.personNone, tone: personTone, rows: person,
       columns: [name, project, { head: UX.colStopped, kind: 'tag', key: 'stopped' }, { head: UX.colMachines, kind: 'num', key: 'machines' }, when] },
-    { key: 'approval', label: UX.approvalTitle, hint: UX.approvalHint, empty: UX.approvalNone, tone: 'warn', rows: approval,
+    { key: 'approval', label: UX.approvalTitle, hint: UX.approvalHint, empty: UX.approvalNone, tone: approvalTone, rows: approval,
       columns: [name, project, { head: UX.colNext, kind: 'tag', key: 'next' }, { head: UX.colMachines, kind: 'num', key: 'machines' }, when] },
     { key: 'running', label: UX.runningTitle, hint: UX.runningHint, empty: UX.runningNone, rows: rows(migrations.filter(m => m.running > 0)),
       columns: [name, project, { head: UX.colWave, kind: 'text', key: 'wave' }, { head: UX.colMoving, kind: 'num', key: 'moving' }, when] },

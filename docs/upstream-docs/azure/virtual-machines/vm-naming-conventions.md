@@ -1,4 +1,4 @@
-# Azure VM sizes naming conventions - Azure Virtual Machines | Microsoft Learn
+# Azure VM sizes naming conventions - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets ✔️ Uniform scale sets
 

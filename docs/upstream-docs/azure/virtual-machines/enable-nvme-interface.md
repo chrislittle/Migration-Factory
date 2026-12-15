@@ -1,4 +1,4 @@
-# Supported OS Images - Azure Virtual Machines | Microsoft Learn
+# Supported OS Images - Azure Virtual Machines
 
 The following lists provide up-to-date information on which OS images are tagged as supported for remote NVM Express (NVMe).
 

@@ -13,6 +13,8 @@ BeforeAll {
     Import-Module (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') -Force
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     . (Join-Path $PSScriptRoot '_RecordVersion.ps1')
+    # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the bound of a limit on the real clock.
+    . (Join-Path $PSScriptRoot '_LimitWatch.ps1')
     Block-VmfAzureCalls -TestFile $PSCommandPath
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
     . (Join-Path $PSScriptRoot '_WaveGate.ps1')
@@ -70,19 +72,25 @@ Describe 'PLAN-WRITE-RACE-1: the write checks the version in the same step' {
         Get-Content $script:file -Raw | Should -Be '{"a":2}'
     }
 
-    It 'a stale lock that cannot be taken over still ends in an answer, not a loop' {
+    It 'a stale lock that cannot be taken over still ends in an answer, not a loop' -Tag 'TimeBound' {
         # Found by the mutation run: a takeover that failed went round for ever.
+        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the wait ends at its limit, beside
+        # a control timer of the same limit (tests/unit/_LimitWatch.ps1). 2 s:
+        # longer than the 1 s slack of the control, so a limit twice its size
+        # fails, and longer than the 20 tries a wait always makes (each waits
+        # 50 ms, about 1 s), so a wait with no limit ends before it.
         $lock = New-Item -ItemType File -Path "$script:file.lock"
         $lock.LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-5)
         $held = [System.IO.File]::Open("$script:file.lock", [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+        $watch = [VmfLimitWatch]::new(2000)
         try {
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
             { InModuleScope VmMigrationFactory -Parameters @{ f = $script:file; v = $script:v1 } {
-                    Write-VmfTextDocumentIfVersion -Path $f -Content '{"a":2}' -ExpectedVersion $v -WaitMilliseconds 300 } } |
+                    Write-VmfTextDocumentIfVersion -Path $f -Content '{"a":2}' -ExpectedVersion $v -WaitMilliseconds 2000 } } |
                 Should -Throw '409: The product is saving another change to the plan*'
-            $sw.Elapsed.TotalSeconds | Should -BeLessThan 5
+            $ended = $watch.Now
+            Assert-VmfEndedAtLimit -Watch $watch -Ended $ended
         }
-        finally { $held.Dispose() }
+        finally { $held.Dispose(); $watch.Dispose() }
     }
 
     It 'a lock that is not ours is never removed by our write' {
@@ -106,7 +114,10 @@ Describe 'PLAN-WRITE-RACE-1: the write checks the version in the same step' {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         { InModuleScope VmMigrationFactory -Parameters @{ f = $gone; v = $script:v1 } {
                 Write-VmfTextDocumentIfVersion -Path $f -Content '{}' -ExpectedVersion $v } } | Should -Throw '409: Somebody changed the plan*'
-        $sw.Elapsed.TotalSeconds | Should -BeLessThan 3
+        # TIMING-TESTS-SWEEP-1: a guard against the wait for the lock, 10 s.
+        # The bound is far from the correct time (near 0), so a busy runner
+        # does not reach it, and the 10 s wait still fails it.
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 6
     }
 
     Context 'on blob storage' {

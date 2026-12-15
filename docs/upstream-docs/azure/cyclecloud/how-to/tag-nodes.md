@@ -1,4 +1,4 @@
-# Tagging Nodes - Azure CycleCloud | Microsoft Learn
+# Tagging Nodes - Azure CycleCloud
 
 Azure CycleCloud automatically creates and adds three tags to each node: a name, the cluster name, and the owner. These tags make it easier to audit ownership of the nodes when using non-CycleCloud tools.
 

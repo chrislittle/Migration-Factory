@@ -276,6 +276,79 @@ Describe 'UPST-3: drift detection (no network)' {
         $r.ExitCode | Should -Be 0
     }
 
+    # DRIFT-LEARN-TITLE-1: about 2026-12-07 Learn stopped ending the first
+    # heading of each page with " | Microsoft Learn", and all 116 watched pages
+    # read as changed in one run. 114 of them matched the stored text byte for
+    # byte once that suffix was gone. The suffix is Learn's site name, not the
+    # page: it is not compared, with it or without it. The title is.
+    It 'a first heading that only loses " | Microsoft Learn" is not a change' {
+        $bl = Script:PinnedBaseline
+        $noSuffix = $script:pageMd.Replace("`n# Example size series - Azure Virtual Machines | Microsoft Learn`n", "`n# Example size series - Azure Virtual Machines`n")
+        $noSuffix | Should -Not -BeExactly $script:pageMd -Because 'the test page must lose the suffix, or this test proves nothing'
+        $r = & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $noSuffix) }) -TocProvider $script:onlyA 6>$null
+        $r.ExitCode | Should -Be 0
+        $r.Checked | Should -Be 1
+        @($r.Drifted).Count | Should -Be 0
+        # The re-pin of a page that still had it stored the title without it.
+        $stored = Join-Path (Split-Path $bl -Parent) 'upstream-docs' 'azure' 'virtual-machines' 'sizes' 'example' 'a-series.md'
+        [System.IO.File]::ReadAllText($stored) | Should -Match '\A# Example size series - Azure Virtual Machines\n'
+    }
+
+    It 'and one that gains it again is not a change either, and the stored text keeps the title without it' {
+        $noSuffix = $script:pageMd.Replace("`n# Example size series - Azure Virtual Machines | Microsoft Learn`n", "`n# Example size series - Azure Virtual Machines`n")
+        $bl = Script:NewBaseline -Pages @(@{ name = 'a-series' })
+        & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $noSuffix) }) -TocProvider $script:onlyA -UpdateBaseline 6>$null | Out-Null
+        $stored = Join-Path (Split-Path $bl -Parent) 'upstream-docs' 'azure' 'virtual-machines' 'sizes' 'example' 'a-series.md'
+        $text = [System.IO.File]::ReadAllText($stored)
+        $text | Should -Match '\A# Example size series - Azure Virtual Machines\n'
+        $r = & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $script:pageMd) }) -TocProvider $script:onlyA 6>$null
+        $r.ExitCode | Should -Be 0
+        @($r.Drifted).Count | Should -Be 0
+    }
+
+    It 'a real change to the title is still a change' {
+        $bl = Script:PinnedBaseline
+        $retitled = $script:pageMd.Replace("`n# Example size series - Azure Virtual Machines | Microsoft Learn`n", "`n# Example size series (retired) - Azure Virtual Machines`n")
+        $retitled | Should -Not -BeExactly $script:pageMd
+        $r = & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $retitled) }) -TocProvider $script:onlyA 6>$null
+        $r.ExitCode | Should -Be 1
+        $r.Drifted[0].reason | Should -Match 'content changed'
+        $r.Drifted[0].diff | Should -Match '(?m)^\+ # Example size series \(retired\) - Azure Virtual Machines$'
+    }
+
+    It 'the suffix is taken only off the first heading - on any other line it is page text' {
+        $bl = Script:PinnedBaseline
+        $later = $script:pageMd.Replace('Premium storage is supported.', 'Premium storage is supported. | Microsoft Learn')
+        $later | Should -Not -BeExactly $script:pageMd
+        $r = & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $later) }) -TocProvider $script:onlyA 6>$null
+        $r.ExitCode | Should -Be 1
+        $r.Drifted[0].diff | Should -Match '(?m)^\+ Premium storage is supported\. \| Microsoft Learn$'
+    }
+
+    It 'and only off a heading - a first line that is not a "# " heading is page text' {
+        $noTitle = $script:pageMd.Replace("`n# Example size series - Azure Virtual Machines | Microsoft Learn`n", "`nThe example series.`n")
+        $noTitle | Should -Not -BeExactly $script:pageMd
+        $bl = Script:NewBaseline -Pages @(@{ name = 'a-series' })
+        & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $noTitle) }) -TocProvider $script:onlyA -UpdateBaseline 6>$null | Out-Null
+        $suffixed = $noTitle.Replace("`nThe example series.`n", "`nThe example series. | Microsoft Learn`n")
+        $r = & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $suffixed) }) -TocProvider $script:onlyA 6>$null
+        $r.ExitCode | Should -Be 1
+        $r.Drifted[0].diff | Should -Match '(?m)^\+ The example series\. \| Microsoft Learn$'
+    }
+
+    # Review note: a check of '#' alone survived its mutation - a second-level
+    # heading must keep the suffix as page text too.
+    It 'and only off a "# " heading - a first line that is a "## " heading is page text' {
+        $sub = $script:pageMd.Replace("`n# Example size series - Azure Virtual Machines | Microsoft Learn`n", "`n## Example size series`n")
+        $sub | Should -Not -BeExactly $script:pageMd
+        $bl = Script:NewBaseline -Pages @(@{ name = 'a-series' })
+        & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $sub) }) -TocProvider $script:onlyA -UpdateBaseline 6>$null | Out-Null
+        $suffixed = $sub.Replace("`n## Example size series`n", "`n## Example size series | Microsoft Learn`n")
+        $r = & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $suffixed) }) -TocProvider $script:onlyA 6>$null
+        $r.ExitCode | Should -Be 1
+        $r.Drifted[0].diff | Should -Match '(?m)^\+ ## Example size series \| Microsoft Learn$'
+    }
+
     It 'reports a page whose content changed, and shows what changed against the stored text' {
         $bl = Script:PinnedBaseline
         $r = & $script:tool -RetryDelaySeconds 0 -BaselinePath $bl -PageProvider (Script:Pages @{ 'a-series' = (Script:Md $script:changedMd) }) -TocProvider $script:onlyA 6>$null
@@ -506,147 +579,6 @@ Describe 'UPST-3: drift detection (no network)' {
         $file = Join-Path $script:temp 'v1.json'
         @{ schemaVersion = 1; repo = 'MicrosoftDocs/azure-compute-docs'; folders = @() } | ConvertTo-Json | Set-Content $file
         { & $script:tool -RetryDelaySeconds 0 -BaselinePath $file -PageProvider (Script:Pages @{}) -TocProvider $script:onlyA } | Should -Throw '*schemaVersion*'
-    }
-}
-
-# PUBLIC-SYNC-1: this repository's workflows do not ship to the public one.
-# There this runs on the public workflow (public/.github), once there is one.
-Describe 'UPST-3: it runs on the schedule with the script check' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.yml'))) {
-    BeforeAll { $script:wf = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.yml') -Raw }
-
-    It 'the daily workflow checks the docs too' {
-        $script:wf | Should -Match 'Test-DocsDrift\.ps1'
-    }
-
-    It 'and a docs failure is not swallowed by the script check passing' {
-        # Both results have to reach the exit code, or a red docs check hides
-        # behind a green script check.
-        $script:wf | Should -Match '(?s)Test-UpstreamDrift\.ps1.*Test-DocsDrift\.ps1'
-        $script:wf | Should -Match 'docsResult|\$docs'
-    }
-
-    It 'the issue shows what changed on a page, in a diff block' {
-        $script:wf | Should -Match '\$d\.diff'
-        $script:wf | Should -Match '\$\{fence\}diff'
-    }
-
-    It 'and an entry with no history link still gets its page link' {
-        # Learn has no history page. The other two checks still give one, so
-        # the line must work with and without it.
-        $script:wf | Should -Match '(?s)if \(\$d\.changesUrl\).*\[read the page\]\(\$\(\$d\.url\)\)'
-    }
-
-    It 'and an issue too long for GitHub drops the diffs rather than failing' {
-        # GitHub refuses an issue body over 65,536 characters; a refused issue
-        # is a lost report.
-        $script:wf | Should -Match '60000'
-    }
-}
-
-# The report step RUN, not read: its script is lifted out of the workflow and
-# run against stand-in checks, and the issue text it writes is measured.
-# PUBLIC-SYNC-1: this repository's workflows do not ship to the public one.
-# There this runs on the public workflow (public/.github), once there is one.
-Describe 'DOCS-DRIFT-LEARN-1: the drift issue the workflow writes' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'upstream-drift.yml'))) {
-    BeforeAll {
-        $wf = Get-Content (Join-Path $script:repoRoot '.github' 'workflows' 'upstream-drift.yml') -Raw
-        $m = [regex]::Match($wf, '(?ms)^\s+id: check\s*$.*?^\s+run: \|\s*$(?<body>.*?)^\s{6}- name:')
-        $script:checkStep = (($m.Groups['body'].Value -split "`r?`n") | ForEach-Object { if ($_.Length -ge 10) { $_.Substring(10) } else { $_.TrimStart() } }) -join "`n"
-
-        function Script:RunReport {
-            param($Docs)
-            $dir = Join-Path $script:temp ('wf-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-            $null = New-Item -ItemType Directory -Path (Join-Path $dir 'tools')
-            $quiet = '[pscustomobject]@{ Checked = 4; Drifted = @(); ExitCode = 0 }'
-            Set-Content (Join-Path $dir 'tools' 'Test-UpstreamDrift.ps1') $quiet
-            Set-Content (Join-Path $dir 'tools' 'Test-PolicyDrift.ps1') $quiet
-            # BICEP-PIN-1: the fourth check in the same step.
-            Set-Content (Join-Path $dir 'tools' 'Test-BicepPinDrift.ps1') $quiet
-            # DEPS-CURRENT-1: the fifth.
-            Set-Content (Join-Path $dir 'tools' 'Test-VmfPartPinDrift.ps1') $quiet
-            $Docs | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $dir 'docs.json')
-            Set-Content (Join-Path $dir 'tools' 'Test-DocsDrift.ps1') '$r = Get-Content (Join-Path $PSScriptRoot ".." "docs.json") -Raw | ConvertFrom-Json; [pscustomobject]@{ Checked = $r.Checked; Drifted = @($r.Drifted); ExitCode = 1 }'
-            Set-Content (Join-Path $dir 'step.ps1') $script:checkStep
-            $saved = @{ out = $env:GITHUB_OUTPUT; sum = $env:GITHUB_STEP_SUMMARY }
-            $env:GITHUB_OUTPUT = Join-Path $dir 'output.txt'
-            $env:GITHUB_STEP_SUMMARY = Join-Path $dir 'summary.md'
-            Push-Location $dir
-            try { & (Join-Path $dir 'step.ps1') 6>$null | Out-Null }
-            finally {
-                Pop-Location
-                $env:GITHUB_OUTPUT = $saved.out
-                $env:GITHUB_STEP_SUMMARY = $saved.sum
-            }
-            [pscustomobject]@{
-                Issue   = Get-Content (Join-Path $dir 'drift-report.md') -Raw
-                Summary = Get-Content (Join-Path $dir 'summary.md') -Raw
-                Output  = Get-Content (Join-Path $dir 'output.txt') -Raw
-            }
-        }
-    }
-
-    It 'lifted the step''s script, so the tests below run real code' {
-        $script:checkStep | Should -Match 'Test-DocsDrift\.ps1'
-        $script:checkStep | Should -Match 'function Add-Section'
-    }
-
-    It 'a changed Learn page gets its page link, its rules and what changed - and no dead history link' {
-        $docs = @{ Checked = 89; Drifted = @(@{
-                    path = 'azure/virtual-machines/sizes/example/a-series'; kind = 'changed'; reason = 'content changed (baseline 111..., now 222...)'
-                    url = 'https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/example/a-series'
-                    localDerivatives = @('engine:planner')
-                    diff = "@@ line 3 @@`n  context`n- Accelerated networking is supported.`n+ Accelerated networking is required."
-                }) }
-        $r = Script:RunReport $docs
-        $r.Issue | Should -Match ([regex]::Escape('[read the page](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/example/a-series)'))
-        $r.Issue | Should -Not -Match 'see what changed\]\(\)'
-        $r.Issue | Should -Match 're-evaluate: engine:planner'
-        $r.Issue | Should -Match '(?s)```diff.*- Accelerated networking is supported\..*\+ Accelerated networking is required\..*```'
-        $r.Output | Should -Match 'changed=1'
-    }
-
-    It 'a code fence quoted from the page does not close the diff block' {
-        # 93 stored lines are a bare fence; one in the context of a change
-        # would end the block early and leave the details open.
-        $fence3 = [string]::new([char]96, 3)
-        $docs = @{ Checked = 89; Drifted = @(@{
-                    path = 'azure/virtual-machines/nvme-linux'; kind = 'changed'; reason = 'content changed'
-                    url = 'https://learn.microsoft.com/en-us/azure/virtual-machines/nvme-linux'
-                    localDerivatives = @('src/guest/linux')
-                    diff = "@@ line 9 @@`n  $fence3`n- old command`n+ new command`n  $fence3"
-                }) }
-        $r = Script:RunReport $docs
-        $r.Issue | Should -Match '(?m)^  ````diff$'
-        $r.Issue | Should -Match '(?s)````diff.*- old command.*\+ new command.*\n  ````\n  </details>'
-    }
-
-    It 'every page reported at once still fits in one issue, and says where the rest is' {
-        # Each entry carries its folder's rules, about 1,000 characters for a
-        # size folder, so 89 entries pass GitHub's limit even with no diffs.
-        $rules = @('a long rule name ' * 60)
-        $docs = @{ Checked = 89; Drifted = @(1..89 | ForEach-Object {
-                    @{ path = "azure/virtual-machines/sizes/example/p$_-series"; kind = 'changed'; reason = 'content changed'
-                       url = "https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/example/p$_-series"; localDerivatives = $rules }
-                }) }
-        $r = Script:RunReport $docs
-        $r.Summary.Length | Should -BeGreaterThan 65536 -Because 'the test needs a report over the limit'
-        $r.Issue.Length | Should -BeLessThan 65536
-        $r.Issue | Should -Match 'The report was cut here'
-    }
-
-    It 'a report too long for one issue keeps the diffs in the run summary only' {
-        $big = (1..900 | ForEach-Object { "+ An added line of a long rewrite, number $_, written out to fill the report." }) -join "`n"
-        $docs = @{ Checked = 89; Drifted = @(@{
-                    path = 'azure/virtual-machines/sizes/example/a-series'; kind = 'changed'; reason = 'content changed'
-                    url = 'https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/example/a-series'
-                    localDerivatives = @('engine:planner'); diff = $big
-                }) }
-        $r = Script:RunReport $docs
-        $r.Issue.Length | Should -BeLessThan 60000
-        $r.Issue | Should -Not -Match '```diff'
-        $r.Issue | Should -Match 'too long for one issue'
-        $r.Issue | Should -Match ([regex]::Escape('[read the page]('))
-        $r.Summary | Should -Match '```diff'
     }
 }
 

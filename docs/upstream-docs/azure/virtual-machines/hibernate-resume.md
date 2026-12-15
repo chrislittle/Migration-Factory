@@ -1,4 +1,4 @@
-# Hibernation overview - Azure Virtual Machines | Microsoft Learn
+# Hibernation overview - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs
 

@@ -1,4 +1,4 @@
-# Microsoft Azure Network Adapter (MANA) support for existing VM Sizes | Microsoft Learn
+# Microsoft Azure Network Adapter (MANA) support for existing VM Sizes
 
 The following content is for customers running existing Virtual Machine (VM) Sizes using Accelerated Networking.
 

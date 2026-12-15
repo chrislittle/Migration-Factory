@@ -54,6 +54,57 @@ function Get-VmfAcceleratedFabric {
     @{ Bound = $false; Fabric = ''; Detail = '' }
 }
 
+function Get-VmfAcceleratedAdapterLine {
+    <#
+    .SYNOPSIS
+        AN-MELLANOX-WORDS-1: the Verifying line that names the adapter that
+        carries accelerated networking, and its outcome. Pure.
+    .DESCRIPTION
+        The line said "an SR-IOV virtual function that is not MANA", and an
+        operator read "not MANA" as a warning. Mellanox is accelerated
+        networking hardware as MANA is: the accelerated networking overview
+        lists NVIDIA ConnectX-3, ConnectX-4 Lx, ConnectX-5 and MANA
+        (docs/upstream-docs/azure/virtual-network/accelerated-networking-overview.md).
+        So the line names the adapter. Words only: the outcomes are the ones
+        VALIDATING always wrote (ok or warn for MANA, info or warn for the
+        others).
+
+        Every 'sriov' line is Mellanox: each guest writes it only for a
+        Mellanox adapter. The bracket holds what the guest names it by
+        (Get-VmfAcceleratedFabric's Detail):
+        - mana-check.sh: "using <driver> (SR-IOV VF, up)", only for a driver
+          that matches ^mlx[45] (case-insensitive): mlx4_core, mlx5_core,
+          mlx4_en. The bracket holds the driver.
+        - Test-ManaReady.ps1: "<name> (<adapter description>)[, ...]", only
+          for a description with Mellanox or ConnectX. Windows shows no driver
+          name, so the bracket holds the description of the first adapter.
+    .PARAMETER Fabric
+        The result of Get-VmfAcceleratedFabric.
+    .PARAMETER SawTraffic
+        $true when the virtual function counters showed traffic.
+    .OUTPUTS
+        @{ Outcome = 'ok' | 'info' | 'warn'; Detail = <the line> }
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Fabric,
+        [Parameter(Mandatory)][bool]$SawTraffic
+    )
+    $notRead = 'The product could not read its traffic counters, so it cannot say that accelerated networking is in use.'
+    if ([string]$Fabric.Fabric -eq 'mana') {
+        if ($SawTraffic) { return @{ Outcome = 'ok'; Detail = 'The network adapter is MANA, and accelerated networking is in use.' } }
+        return @{ Outcome = 'warn'; Detail = "The network adapter is MANA. $notRead" }
+    }
+    $detail = ([string]$Fabric.Detail).Trim()
+    $adapterName = $detail
+    if ($detail -match '^using (?<n>\S+) \(') { $adapterName = $Matches['n'] }
+    elseif ($detail -match '^[^,(]*\((?<n>[^)]+)\)') { $adapterName = $Matches['n'].Trim() }
+    $say = "The network adapter is Mellanox ($adapterName)"
+    if ($SawTraffic) { return @{ Outcome = 'info'; Detail = "$say, and accelerated networking is in use." } }
+    @{ Outcome = 'warn'; Detail = "$say. $notRead" }
+}
+
 function Get-VmfVfTrafficVerdict {
     <#
     .SYNOPSIS

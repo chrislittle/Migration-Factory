@@ -6,7 +6,7 @@
 .DESCRIPTION
     infra/part-versions.json pins every part the product ships that does not
     update by itself. Nothing moves those pins, so a newer version, or a
-    security notice, is found here: the daily upstream-drift workflow runs
+    security notice, is found here: the weekly upstream-drift workflow runs
     this with its other checks and reports the result in the same issue.
 
     For each pinned part, one question of the place its releases are listed:
@@ -245,7 +245,9 @@ if (-not $CommitProvider) {
         param($p, $version)
         # PIN-ACTIONS-1: the commit the tag names. An annotated tag is its own
         # object, which names the commit; follow it (a tag can name a tag).
-        $repo = [string]$p.latest.repository
+        # The tag is the action's own, in the repository its key names, which
+        # can differ from the repository of its releases (DRIFT-GH-AW-SOURCE-1).
+        $repo = Get-VmfActionRepository $p
         $object = (Invoke-RestMethod -Uri ('https://api.github.com/repos/' + $repo + '/git/ref/tags/v' + $version) -Headers (Get-VmfGitHubHeaders) -TimeoutSec 60).object
         for ($hop = 0; $object -and $object.type -eq 'tag' -and $hop -lt 5; $hop++) {
             $object = (Invoke-RestMethod -Uri ('https://api.github.com/repos/' + $repo + '/git/tags/' + $object.sha) -Headers (Get-VmfGitHubHeaders) -TimeoutSec 60).object
@@ -621,15 +623,19 @@ else {
         # PIN-ACTIONS-1: the tag of the pinned version still names the pinned
         # commit, or its publisher moved it.
         if ([string]$p.key -like 'action:*') {
-            $repo = [string]$p.latest.repository
+            # DRIFT-GH-AW-SOURCE-1: a key with no owner and repository is one
+            # unreachable entry, never a stopped run.
+            $repo = $null
             try {
+                $repo = Get-VmfActionRepository $p
                 $now = [string](& $CommitProvider $p $p.version)
                 if ($now -ne [string]$p.commit) {
                     $drifted.Add((New-VmfPartEntry $p 'changed' "The tag v$($p.version) of $repo now names the commit $now, and the pin is $($p.commit). Its publisher moved the tag: read both commits before you trust either." "https://github.com/$repo/releases/tag/v$($p.version)"))
                 }
             }
             catch {
-                $drifted.Add((New-VmfPartEntry $p 'unreachable' "could not read the tag v$($p.version) of $($repo): $($_.Exception.Message)" "https://github.com/$repo/releases/tag/v$($p.version)"))
+                if ($repo) { $drifted.Add((New-VmfPartEntry $p 'unreachable' "could not read the tag v$($p.version) of $($repo): $($_.Exception.Message)" "https://github.com/$repo/releases/tag/v$($p.version)")) }
+                else { $drifted.Add((New-VmfPartEntry $p 'unreachable' "could not read the tag v$($p.version) of $($p.key): $($_.Exception.Message)" ([string]$p.releaseNotes))) }
             }
         }
 

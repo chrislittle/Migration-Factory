@@ -1,4 +1,4 @@
-# Ephemeral OS disks - Azure Virtual Machines | Microsoft Learn
+# Ephemeral OS disks - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs ✔️ Flexible scale sets ✔️ Uniform scale sets
 

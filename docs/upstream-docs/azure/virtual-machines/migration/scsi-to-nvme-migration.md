@@ -1,4 +1,4 @@
-# Convert a VM from SCSI to NVMe in place - Azure Virtual Machines | Microsoft Learn
+# Convert a VM from SCSI to NVMe in place - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs
 

@@ -170,6 +170,7 @@
     "GuestManifest.Tests.ps1": 0.4,
     "GuestOps.Tests.ps1": 0.6,
     "GuestOutputContract.Tests.ps1": 0.9,
+    "GuestPackageManagerLimit.Tests.ps1": 12.0,
     "GuestScriptHygiene.Tests.ps1": 0.4,
     "HddOsDisk.Tests.ps1": 4.6,
     "Health.Tests.ps1": 0.4,

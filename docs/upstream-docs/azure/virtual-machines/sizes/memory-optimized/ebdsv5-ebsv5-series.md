@@ -1,4 +1,4 @@
-# Ebdsv5 and Ebsv5 series - Azure Virtual Machines | Microsoft Learn
+# Ebdsv5 and Ebsv5 series - Azure Virtual Machines
 
 The memory-optimized Ebsv5 and Ebdsv5 Azure virtual machine (VM) series deliver higher remote storage performance in each VM size than the [Ev4 series](ev4-series). The increased remote storage performance of the Ebsv5 and Ebdsv5 VMs is ideal for storage throughput-intensive workloads. For example, relational databases and data analytics applications.
 

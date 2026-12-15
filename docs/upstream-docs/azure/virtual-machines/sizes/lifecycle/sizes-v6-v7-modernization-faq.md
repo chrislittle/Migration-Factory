@@ -1,4 +1,4 @@
-# Frequently asked questions about modernization to v6 and v7 VM series - Azure Virtual Machines | Microsoft Learn
+# Frequently asked questions about modernization to v6 and v7 VM series - Azure Virtual Machines
 
 This article answers common questions about moving workloads to the v6 and v7 Azure VM series.
 

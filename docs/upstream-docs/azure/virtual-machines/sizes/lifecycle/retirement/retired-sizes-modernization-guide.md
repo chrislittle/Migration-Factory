@@ -1,4 +1,4 @@
-# Retired VM sizes modernization guide - Azure Virtual Machines | Microsoft Learn
+# Retired VM sizes modernization guide - Azure Virtual Machines
 
 This modernization guide is designed for users of Azure virtual machines (VMs) scheduled for retirement. This guide helps you transition to Current or Extended VM series, helping you minimize disruptions while optimizing cost and performance. The guide covers General Purpose, Storage Optimized, and other VM series. It also surfaces critical information for HPC HBv2-series VMs undergoing retirement; specialized workload validation is recommended when modernizing HPC workloads.
 

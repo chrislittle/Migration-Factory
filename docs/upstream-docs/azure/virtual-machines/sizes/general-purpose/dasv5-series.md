@@ -1,4 +1,4 @@
-# Dasv5 size series - Azure Virtual Machines | Microsoft Learn
+# Dasv5 size series - Azure Virtual Machines
 
 Dasv5-series VMs utilize AMD's 3rd Generation EPYC™ 7763v and AMD's 4th Generation EPYC™ 9004 processors. The Dasv5-series sizes offer a combination of vCPU and memory for most production workloads. The new VMs with no local disk provide a better value proposition for workloads that do not require local temp disk.
 

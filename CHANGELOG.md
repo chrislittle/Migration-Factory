@@ -2,6 +2,24 @@
 
 This file lists the changes of each release of the product. The newest release is first.
 
+## 1.2.2 - 2026-12-15
+
+### Fixes
+
+- The Verifying line now says Mellanox for a Mellanox adapter, and no longer calls that adapter not MANA.
+- A count tile on the Overview and Reports pages is red, orange or green only when its count is more than zero.
+- Each request of the quota check to the Azure retail price list now stops after 20 seconds, also when the answer stops in the middle.
+- When the MANA driver download does not end in 10 minutes, the machine stops before the size changes, and nothing is installed.
+- A run store request now stops at its time limit, also when the storage connection does not close at once.
+- The Instance Metadata Service check on Windows counts its 70 seconds of tries on a clock that a time correction does not change.
+- If the clock of a Linux machine changes during the validation, the IMDS check still does all its tries for 70 seconds.
+- If the package manager does not end in 45 minutes during Update the kernel, the product stops it and rolls the machine back.
+- The dashboard signs in with MSAL 5.31.2.
+
+### After you update
+
+- Run `azd up` on each installation, because an installation does not update without it.
+
 ## 1.2.1 - 2026-12-11
 
 ### Fixes

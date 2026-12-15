@@ -1,4 +1,4 @@
-# Upgrade Basic Public IP Address to Standard SKU in Azure | Microsoft Learn
+# Upgrade Basic Public IP Address to Standard SKU in Azure
 
 Important
 

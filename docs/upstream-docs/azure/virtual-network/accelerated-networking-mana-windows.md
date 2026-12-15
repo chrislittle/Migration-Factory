@@ -1,4 +1,4 @@
-# Windows VMs with the Microsoft Azure Network Adapter | Microsoft Learn
+# Windows VMs with the Microsoft Azure Network Adapter
 
 Learn how to use the Microsoft Azure Network Adapter (MANA) to improve the performance and availability of Windows virtual machines (VMs) in Azure.
 

@@ -1,4 +1,4 @@
-# Assess readiness for the v6 and v7 VM series - Azure Virtual Machines | Microsoft Learn
+# Assess readiness for the v6 and v7 VM series - Azure Virtual Machines
 
 **Applies to:** ✔️ Linux VMs ✔️ Windows VMs
 

@@ -1,4 +1,4 @@
-# Increase regional vCPU quotas - Azure Quotas | Microsoft Learn
+# Increase regional vCPU quotas - Azure Quotas
 
 Azure Resource Manager enforces two types of vCPU quotas for virtual machines:
 

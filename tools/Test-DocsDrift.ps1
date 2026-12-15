@@ -140,6 +140,13 @@ if (-not $TocProvider) {
 
 # The text that is compared: everything after the front matter, with line
 # endings made LF so a checkout on Windows hashes the same as the runner.
+#
+# DRIFT-LEARN-TITLE-1: the first heading loses Learn's site name. Until about
+# 2026-12-07 Learn ended it with " | Microsoft Learn"; then it stopped, and all
+# 116 watched pages read as changed in one run with no word of the guidance
+# moved. The suffix names the site, not the page, so it is taken off that one
+# line and only there - the title itself, and every other line, are compared.
+$learnTitleSuffix = ' | Microsoft Learn'
 function Get-VmfPageText {
     param([string]$Markdown)
     $text = $Markdown -replace "`r`n", "`n"
@@ -147,6 +154,12 @@ function Get-VmfPageText {
     $end = $text.IndexOf("`n---`n", 3, [System.StringComparison]::Ordinal)
     if ($end -lt 0) { return $null }
     $body = $text.Substring($end + 5).Trim("`n").TrimEnd()
+    $lineEnd = $body.IndexOf("`n")
+    $first = if ($lineEnd -lt 0) { $body } else { $body.Substring(0, $lineEnd) }
+    if ($first.StartsWith('# ', [System.StringComparison]::Ordinal) -and
+        $first.EndsWith($learnTitleSuffix, [System.StringComparison]::Ordinal)) {
+        $body = $first.Substring(0, $first.Length - $learnTitleSuffix.Length).TrimEnd() + $body.Substring($first.Length)
+    }
     $body + "`n"
 }
 

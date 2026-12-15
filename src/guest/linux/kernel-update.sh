@@ -38,12 +38,16 @@
 #              installed (and on Red Hat and Oracle Linux, the default boot
 #              kernel), and waits for a restart
 #   NO_CHANGE  the newest installed kernel is the running one
-#   BLOCKED    the package manager failed, or this distribution has no rule
+#   BLOCKED    the package manager failed, or did not end in its time limit,
+#              or this distribution has no rule
+#
+# GUEST-PACKAGE-MANAGER-LIMIT-1 (2026-12-14): ONE time limit for all the
+# package manager work of this script (PM_LIMIT, below pm_limited).
 #
 # Emits ONE JSON object per schemas/guest-output.schema.json. RunCommand keeps
 # only the last 4096 bytes of output, so the package manager's own output is
 # cut to its last lines and only on a failure.
-VMF_VERSION="1.3.0"
+VMF_VERSION="1.4.0"
 SCRIPT_NAME="kernel-update.sh"
 
 CHECKS="[]"
@@ -196,25 +200,81 @@ if ! command -v "$PM" >/dev/null 2>&1; then
 fi
 
 LOG=$(mktemp 2>/dev/null || echo "/tmp/vmf-kernel-update.$$")
+
+# GUEST-PACKAGE-MANAGER-LIMIT-1: every package manager call goes through
+# pm_limited, with ONE limit for all of them together: the RHUI client
+# update, apt-get update and apt-get install share it, and a call that starts
+# late gets only the time that is left. Before, a repository or a proxy that
+# sent one byte now and then held the script until Azure ended the Run
+# Command (90 minutes), and the machine then rolled back 90 minutes late.
+# No setting of the package managers limits the whole download:
+#   apt      Acquire::http::Timeout "applies to the connection as well as the
+#            data timeout" (apt-transport-http(1)): time with no data.
+#            Acquire::Retries is a count of tries (apt.conf(5)).
+#   dnf      timeout is the "Number of seconds to wait for a connection",
+#            and minrate (default 1000 bytes a second) aborts only a transfer
+#            at or below that speed for timeout seconds; retries is a count,
+#            "0 makes dnf try forever" (dnf.conf(5)).
+#   yum 3    timeout is for the connection, and minrate (default 1000) aborts
+#            only a transfer slower than that for timeout seconds; retries is
+#            a count, "0" makes yum "try forever" (yum.conf(5), upstream
+#            rpm-software-management/yum docs/yum.conf.5).
+#   zypper   zypp.conf(5) calls download.transfer_timeout (180 s) the
+#            "Maximum time in seconds that you allow a transfer operation to
+#            take"; libzypp's maintainer-docs/07-media-and-downloads.md says
+#            the real check is time with no data, with a hard cap of 3600 s
+#            for each transfer. Neither bounds the whole set of files.
+#   tdnf     timeout and minrate are 0 unless a repository sets them, and 0
+#            is no limit (tdnf common/config.h, client/repoutils.c).
+# So each call runs under timeout (GNU coreutils: "Start COMMAND, and kill it
+# if still running after DURATION"; exit 124), which signals the process
+# group, so the package manager's download helpers stop too. -k sends KILL
+# PM_KILL_AFTER seconds later to one that does not stop on TERM (exit 137).
+# The limit is named only when it was reached: the exit code is 124 or 137
+# AND the time is up, so a failure of its own keeps its own words.
+# 45 minutes: a kernel update in the lab took about 4 minutes on Ubuntu
+# (linux-azure), and 26 min 47 s with dnf held to 100 KB/s for 143 MB of UEK
+# R8 packages. 45 minutes fits those 143 MB at about 55 KB/s. With the 30 s
+# before KILL, the script ends before 46 minutes, well inside the 90 minutes
+# that Azure gives a Run Command script. A package manager stopped in the
+# middle may have changed the machine; the answer says the package manager
+# ran, so the engine rolls the machine back from the first safety copy.
+PM_LIMIT=2700
+PM_KILL_AFTER=30
+PM_DEADLINE=""
+PM_LIMIT_REACHED=""
+limit_words() {
+    if [ $((PM_LIMIT % 60)) -eq 0 ]; then printf '%s minutes' "$((PM_LIMIT / 60))"; else printf '%s seconds' "$PM_LIMIT"; fi
+}
+pm_limited() {
+    [ -n "$PM_DEADLINE" ] || PM_DEADLINE=$((SECONDS + PM_LIMIT))
+    local left=$((PM_DEADLINE - SECONDS)) rc
+    if [ "$left" -le 0 ]; then PM_LIMIT_REACHED=1; return 124; fi
+    timeout -k "$PM_KILL_AFTER" "$left" "$@"
+    rc=$?
+    if { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ "$SECONDS" -ge "$PM_DEADLINE" ]; then PM_LIMIT_REACHED=1; fi
+    return "$rc"
+}
+add_check "package manager time limit" "INFO" "$(limit_words)"
 trap 'rm -f "$LOG"' EXIT
 
 run_pm() {
     case "$PM" in
         apt-get)
             export DEBIAN_FRONTEND=noninteractive
-            apt-get -o DPkg::Lock::Timeout=120 update >>"$LOG" 2>&1 &&
-                apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+            pm_limited apt-get -o DPkg::Lock::Timeout=120 update >>"$LOG" 2>&1 &&
+                pm_limited apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
                     install "$PKG" >>"$LOG" 2>&1 ;;
         dnf)
             # An installed kernel package is upgraded to the newest one the
             # configured repositories carry; a missing one is installed.
-            if rpm -q "$PKG" >/dev/null 2>&1; then dnf -y upgrade "$PKG" >>"$LOG" 2>&1; else dnf -y install "$PKG" >>"$LOG" 2>&1; fi ;;
+            if rpm -q "$PKG" >/dev/null 2>&1; then pm_limited dnf -y upgrade "$PKG" >>"$LOG" 2>&1; else pm_limited dnf -y install "$PKG" >>"$LOG" 2>&1; fi ;;
         yum)
-            if rpm -q "$PKG" >/dev/null 2>&1; then yum -y update "$PKG" >>"$LOG" 2>&1; else yum -y install "$PKG" >>"$LOG" 2>&1; fi ;;
+            if rpm -q "$PKG" >/dev/null 2>&1; then pm_limited yum -y update "$PKG" >>"$LOG" 2>&1; else pm_limited yum -y install "$PKG" >>"$LOG" 2>&1; fi ;;
         zypper)
-            if rpm -q "$PKG" >/dev/null 2>&1; then zypper --non-interactive update "$PKG" >>"$LOG" 2>&1; else zypper --non-interactive install "$PKG" >>"$LOG" 2>&1; fi ;;
+            if rpm -q "$PKG" >/dev/null 2>&1; then pm_limited zypper --non-interactive update "$PKG" >>"$LOG" 2>&1; else pm_limited zypper --non-interactive install "$PKG" >>"$LOG" 2>&1; fi ;;
         tdnf)
-            if rpm -q "$PKG" >/dev/null 2>&1; then tdnf -y upgrade "$PKG" >>"$LOG" 2>&1; else tdnf -y install "$PKG" >>"$LOG" 2>&1; fi ;;
+            if rpm -q "$PKG" >/dev/null 2>&1; then pm_limited tdnf -y upgrade "$PKG" >>"$LOG" 2>&1; else pm_limited tdnf -y install "$PKG" >>"$LOG" 2>&1; fi ;;
     esac
 }
 
@@ -231,7 +291,7 @@ if [ "$DISTRO_ID" = "rhel" ] && { [ "$PM" = "dnf" ] || [ "$PM" = "yum" ]; }; the
         # shellcheck disable=SC2086
         RHUI_BEFORE=$(rpm -q $RHUI_PKGS 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
         # shellcheck disable=SC2086
-        if "$PM" update -y --disablerepo='*' --enablerepo='*microsoft-azure*' $RHUI_PKGS >>"$LOG" 2>&1; then
+        if pm_limited "$PM" update -y --disablerepo='*' --enablerepo='*microsoft-azure*' $RHUI_PKGS >>"$LOG" 2>&1; then
             # shellcheck disable=SC2086
             RHUI_AFTER=$(rpm -q $RHUI_PKGS 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
             if [ -n "$RHUI_AFTER" ] && [ "$RHUI_AFTER" != "$RHUI_BEFORE" ]; then
@@ -242,6 +302,11 @@ if [ "$DISTRO_ID" = "rhel" ] && { [ "$PM" = "dnf" ] || [ "$PM" = "yum" ]; }; the
         else
             RC=$?
             TAIL=$(tail -c 400 "$LOG" 2>/dev/null)
+            if [ -n "$PM_LIMIT_REACHED" ]; then
+                add_check "rhui client" "WARN" "The update of $RHUI_PKGS did not end in $(limit_words)."
+                emit "BLOCKED" "$PM did not end in $(limit_words), the time limit of the package manager for the kernel update. It did not update the RHUI client package $RHUI_PKGS. The product stopped $PM. The last lines of the log: $TAIL"
+                exit 0
+            fi
             add_check "rhui client" "WARN" "The update of $RHUI_PKGS stopped with exit code $RC."
             emit "BLOCKED" "$PM did not update the RHUI client package $RHUI_PKGS from the Microsoft repository. It stopped with exit code $RC. The last lines of the log: $TAIL"
             exit 0
@@ -261,6 +326,11 @@ if [ "$RC" -ne 0 ]; then
     # Its own words, cut short: RunCommand keeps only the last 4096 bytes, and
     # stderr is the part that says why.
     TAIL=$(tail -c 400 "$LOG" 2>/dev/null)
+    if [ -n "$PM_LIMIT_REACHED" ]; then
+        add_check "package manager output" "WARN" "The time limit of $(limit_words) was reached."
+        emit "BLOCKED" "$PM did not end in $(limit_words), the time limit of the package manager for the kernel update. The product stopped $PM. The last lines of the log: $TAIL"
+        exit 0
+    fi
     add_check "package manager output" "WARN" "exit code $RC"
     emit "BLOCKED" "$PM could not install $PKG (exit code $RC): $TAIL"
     exit 0

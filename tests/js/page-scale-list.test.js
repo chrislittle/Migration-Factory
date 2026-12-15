@@ -113,7 +113,9 @@ test('each tile is a real button that says whether it is selected, with its coun
 });
 
 test('a tile tone is one of the known tones, else none', () => {
-  ok(!H.listTilesHtml([{ key: 'a', label: 'A', tone: '" onclick="x', rows: [] }], 'a').includes('onclick'), 'not written');
+  // OVERVIEW-TILE-COLOR-1: a tile with no row gets no tone at all, so the
+  // tile needs a row here, or this test passes without the allow-list.
+  ok(!H.listTilesHtml([{ key: 'a', label: 'A', tone: '" onclick="x', rows: rows(1) }], 'a').includes('onclick'), 'not written');
   eq(H.listTone('warn'), 'warn');
   eq(H.listTone('nope'), '');
 });

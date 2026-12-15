@@ -9,17 +9,19 @@
 # verification is a full Invoke-VmfTests.ps1 run.
 param([string]$RepoRoot = 'C:\dev-work\vm-migration-factory')
 
-Import-Module Pester -RequiredVersion 5.9.1
+Import-Module Pester -RequiredVersion 5.9.2
 Set-Location $RepoRoot
 
 $mutations = @(
-    @{ n = 'CI-RUNNER-3: upstream-drift back on a GitHub runner'
-       f = '.github/workflows/upstream-drift.yml'; t = 'tests/unit/CiRunner.Tests.ps1'
-       # CI-MOVE-TO-ON-DEMAND-1: the line names the on-demand Linux labels.
-       a = 'runs-on: [self-hosted, Linux, vmf-ondemand-linux]'; b = 'runs-on: ubuntu-latest' }
+    # DRIFT-AI-TRIAGE-1: the drift check runs on a GitHub-hosted runner on
+    # purpose now, so these two break the Release workflow's runner instead.
+    @{ n = 'CI-RUNNER-3: release back on a GitHub runner'
+       f = '.github/workflows/release.yml'; t = 'tests/unit/CiRunner.Tests.ps1'
+       # CI-MOVE-TO-ON-DEMAND-1: the line names the on-demand Windows labels.
+       a = 'runs-on: [self-hosted, Windows, vmf-ondemand]'; b = 'runs-on: windows-latest' }
     @{ n = 'CI-RUNNER-3: a runner label this project does not own'
-       f = '.github/workflows/upstream-drift.yml'; t = 'tests/unit/CiRunner.Tests.ps1'
-       a = 'runs-on: [self-hosted, Linux, vmf-ondemand-linux]'; b = 'runs-on: [self-hosted, Linux, vmf-imaginary]' }
+       f = '.github/workflows/release.yml'; t = 'tests/unit/CiRunner.Tests.ps1'
+       a = 'runs-on: [self-hosted, Windows, vmf-ondemand]'; b = 'runs-on: [self-hosted, Windows, vmf-imaginary]' }
 
     @{ n = 'DRILL-SWITCH-1: take -ReportPath back out of the flow drill'
        f = 'tests/lab/Invoke-FlowDrill.ps1'; t = 'tests/unit/DrillFlow.Tests.ps1'
@@ -74,7 +76,7 @@ $mutations = @(
        f = 'tests/lab/_FacadeApi.ps1'; t = 'tests/unit/DrillFlow.Tests.ps1'
        a = '[System.Security.Cryptography.SHA256]::Create()'; b = '[System.Security.Cryptography.SHA512]::Create()' }
     @{ n = 'INSTALL-DRILL-1: schedule the drill that spends money'
-       f = '.github/workflows/upstream-drift.yml'; t = 'tests/unit/DrillFlow.Tests.ps1'
+       f = '.github/workflows/release.yml'; t = 'tests/unit/DrillFlow.Tests.ps1'
        a = 'jobs:'; b = "jobs:`r`n  # Invoke-InstallDigestDrill.ps1" }
     @{ n = 'DOC-ADDRESS-1: refuse over a plan without saying which plan'
        f = 'src/VmMigrationFactory/Public/Confirm-VmfWaveOptions.ps1'; t = 'tests/unit/WaveApproval.Tests.ps1'

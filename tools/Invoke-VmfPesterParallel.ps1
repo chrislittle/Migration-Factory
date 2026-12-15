@@ -19,6 +19,17 @@
     machine (kept in the temp folder), and by file size when there is no
     record yet. CI's shares are balanced on the measured times in the
     repository instead (tests/test-timings.json), the same on every runner.
+
+    TIMING-TESTS-SWEEP-1: a test tagged TimeBound (a near bound on a real
+    wait) does not run in those groups. When they have all ended, one more
+    group runs only those tests, alone, so no other group takes the
+    processors while they measure a time.
+
+    TIMING-CHECKS-RETRY-ALONE-1: a file whose TimeBound test failed there runs
+    again, once, in a group alone. If it passes, the run passes and the first
+    failure is printed as a warning (in GitHub Actions also an annotation and
+    a table in the job summary). If it fails again, the run fails. No other
+    failure runs again.
 .PARAMETER TestPath
     A folder of *.Tests.ps1 files, or one file. Default tests/unit.
 .PARAMETER Groups
@@ -64,7 +75,7 @@ param(
     [Parameter()][string]$TestPath = 'tests/unit',
     # 0: the default, worked out below (Get-VmfDefaultGroups).
     [Parameter()][ValidateRange(0, 32)][int]$Groups = 0,
-    [Parameter()][string]$PesterVersion = '5.9.1',
+    [Parameter()][string]$PesterVersion = '5.9.2',
     [Parameter()][ValidateRange(1, 32)][int]$Shard,
     [Parameter()][ValidateRange(1, 32)][int]$ShardCount,
     [Parameter()][string]$TimingsFile = (Join-Path $PSScriptRoot '..' 'tests' 'test-timings.json'),
@@ -79,10 +90,25 @@ param(
     # Internal: the file of test paths ONE group runs, and where it writes its
     # result. The parent calls this same script with these.
     [Parameter()][string]$GroupFile,
-    [Parameter()][string]$ResultFile
+    [Parameter()][string]$ResultFile,
+    # Internal: which tests the group runs. 'parallel', a group that runs
+    # beside others: every test but those tagged TimeBound. 'serial', the one
+    # group that runs alone after them: only those (TIMING-TESTS-SWEEP-1).
+    [Parameter()][ValidateSet('parallel', 'serial')][string]$Phase = 'parallel'
 )
 
 $ErrorActionPreference = 'Stop'
+
+# TIMING-TESTS-SWEEP-1: THE TESTS THAT BOUND A TIME RUN IN ONE GROUP ALONE. A
+# test that bounds a real wait near its correct time (a limit and a slack of
+# about 1 s) failed CI on the small runners, where 4 groups run at once: the
+# other groups take the processors, and the test reads a late end with nothing
+# broken (main run 49022295659 and run 49114387770: a 2 s limit ended at 3.05
+# and 3.21 s). Such a test is tagged TimeBound (`It '...' -Tag TimeBound`).
+# The groups at once leave it out, and after every one of them has ended ONE
+# group runs only these tests, alone. A test that guards a wait with no limit
+# needs no tag: it takes a bound far from its correct time.
+$script:VmfTimeBoundTag = 'TimeBound'
 
 function Get-VmfDefaultGroups {
     <#
@@ -345,8 +371,16 @@ function ConvertTo-VmfGroupResult {
         # fails a group whose verdict is Failed even when nothing below names
         # why, so a case Pester reports in a new way is never green.
         run     = [ordered]@{ result = [string]$Result.Result; failedContainers = [int]$Result.FailedContainersCount }
+        # TIMING-CHECKS-RETRY-ALONE-1: with the file each test is in, so a
+        # TimeBound file that failed can run again (Get-VmfTimeBoundRetryFiles).
         tests   = @($Result.Failed | ForEach-Object {
-                [ordered]@{ name = $_.ExpandedPath; why = Get-VmfFirstLines ([string]$_.ErrorRecord.Exception.Message) } })
+                [ordered]@{ name = $_.ExpandedPath; why = Get-VmfFirstLines ([string]$_.ErrorRecord.Exception.Message); file = [string]$_.Block.BlockContainer.Item } })
+        # TIMING-CHECKS-RETRY-ALONE-1: each test that passed, by name and file,
+        # so the second run of a file forgives a failed test only when THAT
+        # test passed. A count per file forgave a test that was skipped on the
+        # second run while a test beside it passed (review of this item).
+        passedTests = @($Result.Passed | ForEach-Object {
+                [ordered]@{ name = [string]$_.ExpandedPath; file = [string]$_.Block.BlockContainer.Item } })
         # A file whose discovery or set-up threw has no failed TEST to show,
         # and would otherwise pass unnoticed. TEST-DISCOVERY-DROP-1: that
         # includes a file whose container says Passed but holds an error -
@@ -409,6 +443,93 @@ function Measure-VmfGroupResult {
     [pscustomobject]@{ Passed = [int]$Group.passed; Failed = $failed; Skipped = [int]$Group.skipped; Failures = @($failures) }
 }
 
+# ---------------------------------------------------------------- a timing test that failed
+# TIMING-CHECKS-RETRY-ALONE-1: A TEST THAT BOUNDS A TIME AND FAILS RUNS AGAIN,
+# ONCE, ALONE. Main CI went red at random for five days on tests tagged
+# TimeBound, on busy shared runners, with nothing broken: main run
+# 49581524264, "a wall clock that moves back 12 seconds adds no try", read
+# 10205 ms on a bound of 8000 while the count of tries it checks passed. A
+# file whose TimeBound test failed in the group alone runs again, once, in a
+# group alone. If every test of it passes, the run passes and each first
+# failure is a warning, with its name and its message (the measured value). If
+# it fails again, the run fails as before: a rule that is broken fails twice.
+# What is never run again: a failure in the groups at once (no test there is
+# tagged TimeBound), and a set-up, discovery or run failure of the group alone
+# - none of those is a time that a busy runner made late. A rule assertion in
+# a TimeBound test (a count of tries) gets the second run too: a failure
+# message does not say which kind of assertion failed.
+
+function Test-VmfGroupOnlyTestFailures {
+    <#
+    .SYNOPSIS
+        True when a group result can be judged and every failure in it is a
+        failed test with a known file: it has a run record, no file, block or
+        file-level error, no test with no file, and no Failed verdict from
+        Pester with no failed test named.
+    #>
+    param([AllowNull()]$Group)
+    if (-not $Group -or -not $Group.run) { return $false }
+    if (@($Group.files | Where-Object { $_ }).Count -or @($Group.blocks | Where-Object { $_ }).Count -or @($Group.fileErrors | Where-Object { $_ }).Count) { return $false }
+    $tests = @($Group.tests | Where-Object { $_ })
+    if (@($tests | Where-Object { -not [string]$_.file }).Count) { return $false }
+    if ($tests.Count -eq 0 -and ([string]$Group.run.result -eq 'Failed' -or [int]$Group.run.failedContainers -gt 0)) { return $false }
+    $true
+}
+
+function Get-VmfTimeBoundRetryFiles {
+    <#
+    .SYNOPSIS
+        TIMING-CHECKS-RETRY-ALONE-1: the files the group alone runs again: each
+        file with a failed test, once, in ordinal order (one path each, so a caller wraps the call in @()). None when the group
+        alone ended with no result, or has a failure that is not a failed test
+        of a known file (Test-VmfGroupOnlyTestFailures).
+    #>
+    param([AllowNull()]$Group)
+    if (-not (Test-VmfGroupOnlyTestFailures -Group $Group)) { return }
+    $files = [string[]]@($Group.tests | Where-Object { $_ } | ForEach-Object { [string]$_.file } | Select-Object -Unique)
+    [Array]::Sort($files, [System.StringComparer]::Ordinal)
+    $files
+}
+
+function Resolve-VmfTimeBoundRetry {
+    <#
+    .SYNOPSIS
+        TIMING-CHECKS-RETRY-ALONE-1: what the second run of the files decides.
+    .DESCRIPTION
+        A file passed again when the second run can be judged with only test
+        failures (Test-VmfGroupOnlyTestFailures), no test of the file failed,
+        and each test of the file that failed the first time is, by its name,
+        among the tests that passed the second time (a test that was skipped
+        or not run is not forgiven). Every other file failed again, and so
+        does every file when the second run ended with no result.
+    .OUTPUTS
+        Passed: the files that passed again. FailedAgain: the others.
+        Warnings: the first failures of the files that passed again. Again:
+        the second failures of the files that failed again.
+    #>
+    param([Parameter(Mandatory)]$First, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Files, [AllowNull()]$Again)
+    $judged = Test-VmfGroupOnlyTestFailures -Group $Again
+    $passed = [System.Collections.Generic.List[string]]::new()
+    $failedAgain = [System.Collections.Generic.List[string]]::new()
+    foreach ($file in $Files) {
+        $firstNames = @($First.tests | Where-Object { $_ -and [string]$_.file -eq $file } | ForEach-Object { [string]$_.name })
+        $ok = $false
+        if ($judged) {
+            $againFailures = @($Again.tests | Where-Object { $_ -and [string]$_.file -eq $file }).Count
+            $passedNames = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Again.passedTests | Where-Object { $_ -and [string]$_.file -eq $file } | ForEach-Object { [string]$_.name }), [System.StringComparer]::Ordinal)
+            $missing = @($firstNames | Where-Object { -not $passedNames.Contains($_) })
+            $ok = $firstNames.Count -gt 0 -and $againFailures -eq 0 -and $missing.Count -eq 0
+        }
+        if ($ok) { $passed.Add($file) } else { $failedAgain.Add($file) }
+    }
+    [pscustomobject]@{
+        Passed      = $passed.ToArray()
+        FailedAgain = $failedAgain.ToArray()
+        Warnings    = @($First.tests | Where-Object { $_ -and $passed.Contains([string]$_.file) })
+        Again       = @(if ($Again) { $Again.tests | Where-Object { $_ -and $failedAgain.Contains([string]$_.file) } })
+    }
+}
+
 # ---------------------------------------------------------------- one group
 if ($GroupFile) {
     Import-Module Pester -RequiredVersion $PesterVersion -Force
@@ -425,6 +546,12 @@ if ($GroupFile) {
     # TestRegistry, so turning it off removes no coverage: 9.7 minutes, every
     # test passing. CI has one process per runner and never saw it.
     $config.TestRegistry.Enabled = $false
+    # TIMING-TESTS-SWEEP-1: the tests tagged TimeBound run only in the group
+    # alone. The value is in the environment too, so a test can say which
+    # group it ran in.
+    if ($Phase -eq 'serial') { $config.Filter.Tag = $script:VmfTimeBoundTag }
+    else { $config.Filter.ExcludeTag = $script:VmfTimeBoundTag }
+    $env:VMF_TEST_PHASE = $Phase
     $result = Invoke-Pester -Configuration $config
     ConvertTo-VmfGroupResult -Result $result | ConvertTo-Json -Depth 6 | Set-Content $ResultFile -Encoding utf8
     exit 0
@@ -570,48 +697,111 @@ $tempNames = @('TMP', 'TEMP', 'TMPDIR')
 $floorNames += $tempNames
 $callerValues = @{}
 foreach ($name in $floorNames) { $callerValues[$name] = [Environment]::GetEnvironmentVariable($name) }
-try {
-    foreach ($name in $floorNames) { if ($name -notin $tempNames) { [Environment]::SetEnvironmentVariable($name, $floor[$name.ToUpperInvariant()]) } }
-    $procs = for ($i = 0; $i -lt $split.Count; $i++) {
-        $groupFile = Join-Path $work "group-$i.txt"
-        $resultFile = Join-Path $work "result-$i.json"
-        Set-Content $groupFile @($split[$i])
-        $groupTemp = Join-Path $work "temp-$i"
-        New-Item -ItemType Directory -Path $groupTemp | Out-Null
+# One group's process, with the floor above and a temp folder of its own. The
+# caller's own values are put back as soon as the process has started.
+function Start-VmfTestGroup {
+    param([Parameter(Mandatory)][int]$Index, [Parameter(Mandatory)][string[]]$Files, [Parameter(Mandatory)][string]$GroupPhase, [Parameter(Mandatory)][string]$Label)
+    $groupFile = Join-Path $work "group-$Index.txt"
+    $resultFile = Join-Path $work "result-$Index.json"
+    Set-Content $groupFile $Files
+    $groupTemp = Join-Path $work "temp-$Index"
+    New-Item -ItemType Directory -Path $groupTemp | Out-Null
+    try {
+        foreach ($name in $floorNames) { if ($name -notin $tempNames) { [Environment]::SetEnvironmentVariable($name, $floor[$name.ToUpperInvariant()]) } }
         foreach ($name in $tempNames) { [Environment]::SetEnvironmentVariable($name, $groupTemp) }
-        $argsList = @('-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-GroupFile', $groupFile, '-ResultFile', $resultFile, '-PesterVersion', $PesterVersion)
+        $argsList = @('-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-GroupFile', $groupFile, '-ResultFile', $resultFile, '-PesterVersion', $PesterVersion, '-Phase', $GroupPhase)
         [pscustomobject]@{
-            Index = $i; ResultFile = $resultFile; Files = @($split[$i]).Count
+            Index = $Index; ResultFile = $resultFile; Files = $Files.Count; Label = $Label
             Process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argsList -NoNewWindow -PassThru `
-                -RedirectStandardOutput (Join-Path $work "out-$i.txt") -RedirectStandardError (Join-Path $work "err-$i.txt")
+                -RedirectStandardOutput (Join-Path $work "out-$Index.txt") -RedirectStandardError (Join-Path $work "err-$Index.txt")
         }
     }
+    finally {
+        foreach ($name in $floorNames) { [Environment]::SetEnvironmentVariable($name, $callerValues[$name]) }
+    }
 }
-finally {
-    foreach ($name in $floorNames) { [Environment]::SetEnvironmentVariable($name, $callerValues[$name]) }
-}
+$procs = @(for ($i = 0; $i -lt $split.Count; $i++) {
+        Start-VmfTestGroup -Index $i -Files @($split[$i]) -GroupPhase 'parallel' -Label "group $($i + 1) ($(@($split[$i]).Count) files)"
+    })
 $fileNote = if ($shardNote) { "$($allFiles.Count) of $suiteCount" } else { "$($allFiles.Count)" }
 Write-Host ("Pester {0}: {1}{2} test files in {3} groups at once..." -f $PesterVersion, $shardNote, $fileNote, $procs.Count) -ForegroundColor Cyan
 $procs | ForEach-Object { $_.Process.WaitForExit() }
 
+# TIMING-TESTS-SWEEP-1: then the tests tagged TimeBound, in one group alone.
+# Every file whose text names the tag, in any case (Pester reads a tag in any
+# case), goes to it: a file it reads in vain costs one discovery, and a file
+# it missed would lose its tests in silence.
+$alone = $null
+$timeBoundFiles = @($allFiles | Where-Object { [System.IO.File]::ReadAllText($_) -match "\b$($script:VmfTimeBoundTag)\b" })
+if ($timeBoundFiles.Count) {
+    Write-Host ("Tests that bound a time: {0} test files, in one group alone after the others..." -f $timeBoundFiles.Count) -ForegroundColor Cyan
+    $alone = Start-VmfTestGroup -Index $procs.Count -Files $timeBoundFiles -GroupPhase 'serial' -Label "the group alone ($($timeBoundFiles.Count) files)"
+    $alone.Process.WaitForExit()
+    $procs += $alone
+}
+
+# TIMING-CHECKS-RETRY-ALONE-1: each file whose TimeBound test failed in the
+# group alone runs again, once, in a group alone (Get-VmfTimeBoundRetryFiles).
+# The second run is not in $procs: its counts and seconds are not added, and
+# Resolve-VmfTimeBoundRetry decides what its first failures become.
+$retry = $null
+if ($alone -and (Test-Path $alone.ResultFile)) {
+    $aloneResult = Get-Content $alone.ResultFile -Raw | ConvertFrom-Json
+    $retryFiles = @(Get-VmfTimeBoundRetryFiles -Group $aloneResult)
+    if ($retryFiles.Count) {
+        $fileWord = if ($retryFiles.Count -eq 1) { 'test file runs' } else { 'test files run' }
+        Write-Host ("A test that bounds a time failed. {0} {1} again, once, alone..." -f $retryFiles.Count, $fileWord) -ForegroundColor Yellow
+        $again = Start-VmfTestGroup -Index $procs.Count -Files $retryFiles -GroupPhase 'serial' -Label "the group alone, run again ($($retryFiles.Count) files)"
+        $again.Process.WaitForExit()
+        $againResult = if (Test-Path $again.ResultFile) { Get-Content $again.ResultFile -Raw | ConvertFrom-Json } else { $null }
+        $retry = Resolve-VmfTimeBoundRetry -First $aloneResult -Files $retryFiles -Again $againResult
+        if (-not $againResult) {
+            # The second run ended with no result (its process stopped): say
+            # so, with the start of its error output, beside the first failures.
+            $err = Get-Content (Join-Path $work "err-$($again.Index).txt") -Raw -ErrorAction SilentlyContinue
+            $retryCrash = [pscustomobject]@{ name = "$($again.Label) ended without a result, so every file it ran fails"; why = @(([string]$err).Trim() -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 4) }
+        }
+    }
+}
+
 $passed = 0; $failed = 0; $skipped = 0
 $failures = [System.Collections.Generic.List[object]]::new()
-$seconds = @{}
-$fileSeconds = [System.Collections.Generic.List[object]]::new()
+# A file with tests in both phases has one time: the sum of both.
+$fileTotals = [ordered]@{}
 foreach ($g in $procs) {
     if (-not (Test-Path $g.ResultFile)) {
         # A group that died without a result is a failure of every file in it,
         # never a silent pass.
         $err = (Get-Content (Join-Path $work "err-$($g.Index).txt") -Raw -ErrorAction SilentlyContinue)
-        $failures.Add([pscustomobject]@{ name = "group $($g.Index + 1) ($($g.Files) files) ended without a result"; why = @(([string]$err).Trim() -split "`r?`n" | Select-Object -First 4) })
+        $failures.Add([pscustomobject]@{ name = "$($g.Label) ended without a result"; why = @(([string]$err).Trim() -split "`r?`n" | Select-Object -First 4) })
         $failed++
         continue
     }
     $r = Get-Content $g.ResultFile -Raw | ConvertFrom-Json
-    $verdict = Measure-VmfGroupResult -Group $r -Label "group $($g.Index + 1) ($($g.Files) files)"
-    $passed += $verdict.Passed; $failed += $verdict.Failed; $skipped += $verdict.Skipped
-    foreach ($t in $verdict.Failures) { $failures.Add($t) }
-    foreach ($s in @($r.seconds)) { $seconds[(Split-Path $s.file -Leaf)] = $s.s; $fileSeconds.Add($s) }
+    $verdict = Measure-VmfGroupResult -Group $r -Label $g.Label
+    $groupFailures = @($verdict.Failures)
+    $groupFailed = $verdict.Failed; $groupPassed = $verdict.Passed
+    if ($retry -and $g -eq $alone) {
+        # TIMING-CHECKS-RETRY-ALONE-1: a test of a file that passed again is a
+        # warning, not a failure, and counts as passed. A file that failed
+        # again keeps its failures, and its second failures are added beside
+        # them as reasons (not counted twice).
+        $pardoned = @($groupFailures | Where-Object { $_.file -and $retry.Passed -contains [string]$_.file })
+        $groupFailures = @($groupFailures | Where-Object { -not ($_.file -and $retry.Passed -contains [string]$_.file) })
+        $groupFailed -= $pardoned.Count; $groupPassed += $pardoned.Count
+        foreach ($t in @($retry.Again)) { $groupFailures += [pscustomobject]@{ name = "$($t.name) (run again alone: it failed again)"; why = $t.why } }
+        if ($retryCrash) { $groupFailures += $retryCrash }
+    }
+    $passed += $groupPassed; $failed += $groupFailed; $skipped += $verdict.Skipped
+    foreach ($t in $groupFailures) { $failures.Add($t) }
+    foreach ($s in @($r.seconds)) { $fileTotals[[string]$s.file] = [double]$fileTotals[[string]$s.file] + [double]$s.s }
+}
+$seconds = @{}
+$fileSeconds = [System.Collections.Generic.List[object]]::new()
+foreach ($file in $fileTotals.Keys) {
+    $s = [math]::Round($fileTotals[$file], 2)
+    $seconds[(Split-Path $file -Leaf)] = $s
+    $fileSeconds.Add([pscustomobject]@{ file = $file; s = $s })
 }
 
 # Remember this run's times, so the next one balances its groups on them.
@@ -634,7 +824,35 @@ if ($ShowTimings -or $shardNote) {
 $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds)
 Write-Host ''
 $colour = if ($failed) { 'Red' } else { 'Green' }
-Write-Host ("{0} passed, {1} failed, {2} skipped ({3} groups, {4}s)" -f $passed, $failed, $skipped, $procs.Count, $elapsed) -ForegroundColor $colour
+Write-Host ("{0} passed, {1} failed, {2} skipped ({3} groups, {4}s)" -f $passed, $failed, $skipped, $split.Count, $elapsed) -ForegroundColor $colour
+# TIMING-CHECKS-RETRY-ALONE-1: each first failure of a file that passed again,
+# with its name and its message, so a time that came close to its bound is
+# seen and a bound that is too near gets an item. In GitHub Actions also an
+# annotation (on the run's page) and a table in the job summary.
+$warnings = @(if ($retry) { $retry.Warnings })
+if ($warnings.Count) {
+    $testWord = if ($warnings.Count -eq 1) { 'test' } else { 'tests' }
+    Write-Host ("WARNING: {0} {1} that bounds a time failed, then passed when its file ran again alone. The run does not fail for it." -f $warnings.Count, $testWord) -ForegroundColor Yellow
+    foreach ($w in $warnings) {
+        $leaf = Split-Path ([string]$w.file) -Leaf
+        Write-Host ("  TIMING {0} ({1})" -f $w.name, $leaf) -ForegroundColor Yellow
+        foreach ($line in @($w.why)) { Write-Host ("       {0}" -f ([string]$line).Trim()) -ForegroundColor DarkYellow }
+        if ($env:GITHUB_ACTIONS) {
+            # A workflow command takes one line: the message lines are joined,
+            # and the characters the command reads are escaped.
+            $message = ("{0} ({1}): {2}" -f $w.name, $leaf, ((@($w.why) | ForEach-Object { ([string]$_).Trim() }) -join ' ')).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host ("::warning title=A timing test passed only when run again::{0}" -f $message)
+        }
+    }
+    if ($env:GITHUB_STEP_SUMMARY) {
+        $rows = foreach ($w in $warnings) {
+            $cells = @([string]$w.name, (Split-Path ([string]$w.file) -Leaf), ((@($w.why) | ForEach-Object { ([string]$_).Trim() }) -join ' ')) | ForEach-Object { $_.Replace('|', '\|') }
+            "| $($cells -join ' | ') |"
+        }
+        $table = @('', '### A timing test failed once, then passed when run again alone', '', '| Test | File | First failure |', '|---|---|---|') + @($rows) + @('')
+        [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, (($table -join "`n") + "`n"))
+    }
+}
 foreach ($t in $failures) {
     Write-Host ("  FAIL {0}" -f $t.name) -ForegroundColor Red
     foreach ($line in @($t.why)) { Write-Host ("       {0}" -f ([string]$line).Trim()) -ForegroundColor DarkRed }

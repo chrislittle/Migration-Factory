@@ -145,7 +145,9 @@ Describe 'VERIFY-FP-1: reading the guest' {
 
 Describe 'VERIFY-FP-1: the guest scripts' {
     It '<Name> is in the manifest, sends the header, never goes through a proxy, and asks a version that has securityType' -ForEach @(
-        @{ Name = 'Test-Imds.ps1'; Os = 'windows'; NoProxy = '\$req\.Proxy = \$null'; Header = "Headers\.Add\('Metadata', 'true'\)" },
+        # GUEST-HTTP-WHOLE-LIMIT-1: the request is made in
+        # Invoke-HttpGetWithLimit, which sets no proxy for -WithoutProxy.
+        @{ Name = 'Test-Imds.ps1'; Os = 'windows'; NoProxy = 'if \(\$WithoutProxy\) \{ \$req\.Proxy = \$null \}[\s\S]*-Headers @\{ Metadata = ''true'' \} -WithoutProxy'; Header = 'Headers\.Add\(\[string\]\$key, \[string\]\$Headers\[\$key\]\)' },
         @{ Name = 'imds-check.sh'; Os = 'linux'; NoProxy = "--noproxy '\*'"; Header = "-H 'Metadata: true'" }) {
         $manifest = Get-Content (Join-Path $script:repoRoot 'src' 'guest' 'manifest.json') -Raw | ConvertFrom-Json
         @($manifest.scripts | Where-Object name -EQ $Name).Count | Should -Be 1
