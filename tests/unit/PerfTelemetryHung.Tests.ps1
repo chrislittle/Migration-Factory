@@ -54,11 +54,12 @@ BeforeAll {
     # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: the job ends by itself after 30 s, as
     # a request that answers late, so a wait with no limit ends with no error,
     # and the test of the limit fails rather than wait for ever.
+    # LIMIT-WATCH-START-1: a job that has not started in 30 s fails the test
+    # with its name (Wait-VmfThreadJobStarted, tests/unit/_LimitWatch.ps1);
+    # the wait gave back a job still NotStarted, and the test went on.
     function Global:New-HungJob {
         $j = Start-ThreadJob -ScriptBlock { $until = [DateTime]::UtcNow.AddSeconds(30); while ([DateTime]::UtcNow -lt $until) { [System.Threading.Thread]::Sleep(20) } }
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        while ($j.State -eq 'NotStarted' -and $clock.ElapsedMilliseconds -lt 30000) { Start-Sleep -Milliseconds 10 }
-        $j
+        Wait-VmfThreadJobStarted -Job $j -LimitMs 30000 -What 'The job that stands for a request with no answer'
     }
     $script:sub = 'aaaa0a0a-bb1b-cc2c-dd3d-eeeeee4e4e4e'
     # The values the module loads with, before any test changes them.
@@ -94,31 +95,22 @@ Describe 'PERF-TELEMETRY-HUNG-1: an ARM request has a time limit' {
         $limitMs | Should -BeLessThan 300000
     }
 
-    It 'a request that gets no answer ends at the limit, is a failed call with no status, and the job is stopped and removed' -Tag 'TimeBound' {
-        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: 1.5 s, longer than the 1 s slack of
-        # the control timer (tests/unit/_LimitWatch.ps1), so a limit twice its
-        # size fails. The control starts when the job runs, just before the
-        # wait for its answer, and the wait ends when the job is stopped.
-        InModuleScope VmMigrationFactory { $script:VmfArmAnswerLimitMs = 1500 }
-        $global:HungWatch = $null
-        $global:HungEnded = $null
-        Mock -ModuleName VmMigrationFactory Invoke-AzRestMethod { $j = New-HungJob; $global:VmfHungJobs.Add($j); $global:HungWatch = [VmfLimitWatch]::new(1500); $j }
+    It 'a request that gets no answer ends at the limit, is a failed call with no status, and the job is stopped and removed' {
+        # LIMIT-WATCH-START-1: the time of the limit is bounded in the test
+        # below, on the wait that holds it (Receive-VmfArmAnswer, which
+        # Invoke-VmfArmRequest calls with the job at once). Here the control
+        # started in the mock of Invoke-AzRestMethod and the end was read in
+        # the mock of Stop-Job: two Pester mock calls counted against the 1 s
+        # slack.
+        Mock -ModuleName VmMigrationFactory Invoke-AzRestMethod { $j = New-HungJob; $global:VmfHungJobs.Add($j); $j }
         # Stop-Job is what was measured to end Az's job at once; Remove-Job
         # -Force alone would also stop a thread job, so the stop is asked for.
-        Mock -ModuleName VmMigrationFactory Stop-Job { $global:HungEnded = $global:HungWatch.Now; Microsoft.PowerShell.Core\Stop-Job -Job $Job }
-        try {
-            InModuleScope VmMigrationFactory -Parameters @{ s = $script:sub } {
-                Start-VmfCallTimings
-                { Invoke-VmfArmRequest -Method GET -Path "/subscriptions/$s/resourceGroups/rg-a/providers/Microsoft.Compute/snapshots/snap-a?api-version=1" } |
-                    Should -Throw '*did not answer*timed out*'
-                Complete-VmfCallTimings
-            }
-            $global:HungEnded | Should -Not -BeNullOrEmpty -Because 'the wait ended at its limit and stopped the job'
-            Assert-VmfEndedAtLimit -Watch $global:HungWatch -Ended $global:HungEnded
-        }
-        finally {
-            if ($global:HungWatch) { $global:HungWatch.Dispose() }
-            Remove-Variable -Name HungWatch, HungEnded -Scope Global -ErrorAction SilentlyContinue
+        Mock -ModuleName VmMigrationFactory Stop-Job { Microsoft.PowerShell.Core\Stop-Job -Job $Job }
+        InModuleScope VmMigrationFactory -Parameters @{ s = $script:sub } {
+            Start-VmfCallTimings
+            { Invoke-VmfArmRequest -Method GET -Path "/subscriptions/$s/resourceGroups/rg-a/providers/Microsoft.Compute/snapshots/snap-a?api-version=1" } |
+                Should -Throw '*did not answer*timed out*'
+            Complete-VmfCallTimings
         }
         Should -Invoke -ModuleName VmMigrationFactory Invoke-AzRestMethod -Times 1 -Exactly -ParameterFilter { $AsJob }
         Should -Invoke -ModuleName VmMigrationFactory Stop-Job -Times 1 -Exactly
@@ -137,12 +129,73 @@ Describe 'PERF-TELEMETRY-HUNG-1: an ARM request has a time limit' {
         @(Get-Job -Id $global:VmfHungJobs[0].Id -ErrorAction SilentlyContinue).Count | Should -Be 0 -Because 'the stopped job is removed'
     }
 
-    It 'the hung-job stand-in gives back a job that has started' {
-        # PERF-TELEMETRY-HUNG-TEST-FLAKE-1: Start-ThreadJob gives back NotStarted
-        # every time, so this fails at once without the wait in New-HungJob.
+    It 'the wait for the answer of a request with no answer ends at its limit' -Tag 'TimeBound' {
+        # CLOCK-LIMIT-TESTS-CONTROL-TIMER-1: 1.5 s, longer than the 1 s slack of
+        # the control timer (tests/unit/_LimitWatch.ps1), so a limit twice its
+        # size fails. LIMIT-WATCH-START-1: the job runs before the wait starts,
+        # the control starts as the wait starts, and the end is read as the
+        # wait throws (Measure-VmfBoundedCall). A first call with an answer
+        # that is not a job compiles the function before the limit starts.
         $j = New-HungJob
         $global:VmfHungJobs.Add($j)
-        $j.State | Should -Not -Be 'NotStarted'
+        $r = InModuleScope VmMigrationFactory -Parameters @{ hung = $j } {
+            $script:VmfArmAnswerLimitMs = 1500
+            $null = Receive-VmfArmAnswer -Answer 'not a job' -Method GET
+            Measure-VmfBoundedCall -LimitMs 1500 -Bounded { Receive-VmfArmAnswer -Answer $hung -Method GET -Target '/subscriptions/x/resourceGroups/rg-a' }
+        }
+        try {
+            $r.Error | Should -Not -BeNullOrEmpty -Because 'the wait ends at its limit with an error'
+            $r.Error.Exception.Message | Should -BeLike '*did not answer*timed out*'
+            Assert-VmfEndedAtLimit -Watch $r.Watch -Ended $r.Ended
+        }
+        finally { $r.Watch.Dispose() }
+        $j.State | Should -Be 'Stopped' -Because 'the job of a request with no answer is stopped at the limit'
+        @(Get-Job -Id $j.Id -ErrorAction SilentlyContinue).Count | Should -Be 0 -Because 'the stopped job is removed'
+    }
+
+    It 'the hung-job stand-in gives back a job that has started' {
+        # PERF-TELEMETRY-HUNG-TEST-FLAKE-1: Start-ThreadJob gives back NotStarted
+        # every time. LIMIT-WATCH-START-1 review: the job may run before the
+        # state is read, so the state alone also passes with no wait. So a
+        # stand-in of the wait records the job it was asked to wait for.
+        $global:HungWaited = $null
+        Mock Wait-VmfThreadJobStarted { $global:HungWaited = $Job; $Job }
+        $j = New-HungJob
+        $global:VmfHungJobs.Add($j)
+        try {
+            [object]::ReferenceEquals($global:HungWaited, $j) | Should -BeTrue -Because 'New-HungJob waits for the job it gives back to start'
+            Should -Invoke Wait-VmfThreadJobStarted -Times 1 -Exactly -ParameterFilter { -not $PSBoundParameters.ContainsKey('Ready') }
+        }
+        finally { Remove-Variable -Name HungWaited -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'a request with no answer ends near the limit when the job is given to the wait at once' -Tag 'TimeBound' {
+        # LIMIT-WATCH-START-1 review: the test above bounds the wait alone, so
+        # a step added in Invoke-VmfArmRequest before the wait was not bounded
+        # (a mutation that waited 3 s there passed). Here the whole request is
+        # bounded, with a job that runs before the request starts, a first
+        # request that compiles each function and mock on the path, and a slack
+        # of 2 s for the Pester mock call: a limit twice its size is the test
+        # above.
+        $hung = New-HungJob
+        $global:VmfHungJobs.Add($hung)
+        $global:HungAnswer = [pscustomobject]@{ StatusCode = 200; Content = '{}' }
+        Mock -ModuleName VmMigrationFactory Invoke-AzRestMethod { $global:HungAnswer }
+        $r = InModuleScope VmMigrationFactory -Parameters @{ s = $script:sub; hung = $hung } {
+            $script:VmfArmAnswerLimitMs = 1500
+            Start-VmfCallTimings
+            $null = Invoke-VmfArmRequest -Method GET -Path "/subscriptions/$s/resourceGroups/rg-a?api-version=1"
+            $global:HungAnswer = $hung
+            Measure-VmfBoundedCall -LimitMs 1500 -Bounded { Invoke-VmfArmRequest -Method GET -Path "/subscriptions/$s/resourceGroups/rg-a?api-version=1" }
+            Complete-VmfCallTimings
+        }
+        try {
+            $r.Error | Should -Not -BeNullOrEmpty -Because 'the request ends at its limit with an error'
+            $r.Error.Exception.Message | Should -BeLike '*did not answer*timed out*'
+            Assert-VmfEndedAtLimit -Watch $r.Watch -Ended $r.Ended -SlackSeconds 2
+        }
+        finally { $r.Watch.Dispose(); Remove-Variable -Name HungAnswer -Scope Global -ErrorAction SilentlyContinue }
+        $hung.State | Should -Be 'Stopped'
     }
 
     It 'the error is a timeout to the retry rule, and names no subscription or resource' {

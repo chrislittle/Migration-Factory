@@ -260,7 +260,7 @@ The scan can find SQL Server on a machine. If the size you chose has an NVMe tem
 
 Accelerated networking after the move depends only on the Linux release and on the network adapter of the target size. The number of network interfaces does not change it. A machine with one network interface is affected in the same way as a machine with more.
 
-| Target size | Network adapter | Release on Microsoft's MANA list, for example Ubuntu 22.04 or Red Hat Enterprise Linux 9.6 | Release not on the list, for example Ubuntu 18.04 or Red Hat Enterprise Linux 8 | Windows |
+| Target size | Network adapter | Release on Microsoft's MANA list, for example Ubuntu 22.04 or Red Hat Enterprise Linux 9.6 | Release not on the list, for example Ubuntu 18.04 or Rocky Linux 8 | Windows |
 |---|---|---|---|---|
 | v6 | MANA, and on AMD v6 also Mellanox, by host | On | Not offered | On |
 | v7 | MANA | On | Not offered | On |
@@ -276,7 +276,7 @@ An Intel machine on such a release has no target, so you cannot select it on **C
 
 On **Choose the machines**, the row of an Intel machine of this kind says what to do. On this step, the **Details** of an AMD machine of this kind start with the same words. For example: **Microsoft does not list Ubuntu 18.04 for MANA, so this machine cannot move to a size that can give the MANA adapter. Upgrade the operating system to Ubuntu 22.04 or a later release, then assess again.** The release it names is the first release of the same distribution on the list. Select **?** beside **Other options** to read the table above, and **Close** or Escape to close it.
 
-Red Hat Enterprise Linux, Rocky Linux and AlmaLinux 9.4 are on the list through 9.6. A normal update within the major release reaches 9.6, so the step offers v6 and v7 with **Update the kernel**. See [The MANA network driver of a Linux machine](#the-mana-network-driver-of-a-linux-machine). SUSE Linux Enterprise Server 15 SP4 is not on the list, because a service pack is not a normal update. Ubuntu 24.10 is not on the list, because Microsoft lists only Ubuntu 22.04, 24.04 and 26.04.
+Red Hat Enterprise Linux, Rocky Linux and AlmaLinux 9.4 are on the list through 9.6. A normal update within the major release reaches 9.6, so the step offers v6 and v7 with **Update the kernel**. Red Hat Enterprise Linux 8.0 to 8.9 are on the list through 8.10, so the step offers v6 and v7 with **Update the kernel** too. Rocky Linux 8 and AlmaLinux 8 are not on the list. See [The MANA network driver of a Linux machine](#the-mana-network-driver-of-a-linux-machine). SUSE Linux Enterprise Server 15 SP4 is not on the list, because a service pack is not a normal update. Ubuntu 24.10 is not on the list, because Microsoft lists only Ubuntu 22.04, 24.04 and 26.04.
 
 ![A Linux release with no MANA driver: an AMD machine on AMD v5, and Details say which release to upgrade to](../images/wizard-targets-nomana.png)
 

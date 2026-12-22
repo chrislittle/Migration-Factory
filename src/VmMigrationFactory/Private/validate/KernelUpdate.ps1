@@ -72,8 +72,9 @@ function Resolve-VmfKernelUpdate {
         not change the release. So the update goes ahead only for a release the
         table lists (Find-VmfManaTableEntry finds its row): a kernel below that
         row's minimum, or with no MANA module, gets the distribution's current
-        kernel. A release the table does not list - Ubuntu 18.04 or 20.04, Red
-        Hat 8 - stops as it did before, untouched, and the words say why.
+        kernel. A release the table does not list - Ubuntu 18.04 or 20.04,
+        Rocky Linux 8 - stops as it did before, untouched, and the words say
+        why.
     .OUTPUTS
         @{ Update = <bool>; Detail = <words when there is no update>;
            Unlisted = $true when the release is one Microsoft does not list;

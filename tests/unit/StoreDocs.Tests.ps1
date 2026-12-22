@@ -263,7 +263,7 @@ Describe 'PAGE-LOAD-1: over HTTP, on blob storage' {
         Remove-Item Env:\VMF_STORE_PATH -ErrorAction SilentlyContinue
         $env:VMF_STORE_ACCOUNT = 'acct'
         $env:VMF_STORE_CONTAINER = 'cont'
-        $script:svc = [VmfFakeBlobService]::new($script:root, 20)
+        $script:svc = [VmfFakeBlobService]::new($script:root, 0)
         $script:svc.RequireToken = 'Bearer docs-token'
         Mock -ModuleName VmMigrationFactory Get-AzAccessToken { [pscustomobject]@{ Token = 'docs-token' } }
         Mock -ModuleName FacadeCore Get-VmfFacadeContainerUri { "$($script:svc.BaseUri)cont" }
@@ -284,11 +284,24 @@ Describe 'PAGE-LOAD-1: over HTTP, on blob storage' {
         $raw | Should -BeExactly $script:want[$name]
     }
     It 'one listing and one read for each document, at most 8 in flight' {
+        # STORE-OVERLAP-HOLD-1: each document read (not the listing) waits
+        # until all of them, or 8, are in flight together (a meeting, at most
+        # 15 s), so a cold runner that starts a read late cannot make the
+        # reads look serial.
+        $docCount = @(($script:want[$script:fixture.cases[0].name] | ConvertFrom-Json).docs).Count
+        $docCount | Should -BeGreaterThan 1 -Because 'a meeting of one read proves nothing'
+        $together = [Math]::Min(8, $docCount)
         $script:svc.ResetCounts()
-        $out = & $script:Docs $script:fixture.cases[0].query
-        $script:svc.Requests | Should -Be (1 + @($out.docs).Count)
-        $script:svc.MaxInFlight | Should -BeGreaterThan 1 -Because 'one after another is what made the page wait'
-        $script:svc.MaxInFlight | Should -BeLessOrEqual 8 -Because 'the same limit the pages keep'
+        $script:svc.MeetCount = $together
+        $script:svc.MeetPattern = '^(?!.*comp=list)'
+        try {
+            $out = & $script:Docs $script:fixture.cases[0].query
+            $script:svc.Requests | Should -Be (1 + @($out.docs).Count)
+            $script:svc.Met | Should -BeTrue -Because 'one after another is what made the page wait; the reads are sent together'
+            $script:svc.MeetTimedOut | Should -BeFalse
+            $script:svc.MaxInFlight | Should -Be $together -Because 'the same limit the pages keep'
+        }
+        finally { $script:svc.MeetCount = 0; $script:svc.MeetPattern = $null; $script:svc.ResetCounts() }
     }
     It 'a document gone between the listing and the read is given back with no text' {
         Mock -ModuleName FacadeCore Get-VmfFacadeStoreListing { [pscustomobject]@{ names = @('proj/a1/run.json', 'proj/gone/run.json'); prefixes = @(); truncated = $false } }

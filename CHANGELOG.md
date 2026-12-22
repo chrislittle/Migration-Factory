@@ -2,6 +2,17 @@
 
 This file lists the changes of each release of the product. The newest release is first.
 
+## 1.2.3 - 2026-12-22
+
+### Fixes
+
+- The dashboard signs in with MSAL 5.32.0.
+- Choose each target now offers v6 and v7 sizes to a Red Hat Enterprise Linux 8 machine, because Microsoft lists Red Hat 8.10 for MANA.
+
+### After you update
+
+- Run `azd up` on each installation, because an installation does not update without it.
+
 ## 1.2.2 - 2026-12-15
 
 ### Fixes

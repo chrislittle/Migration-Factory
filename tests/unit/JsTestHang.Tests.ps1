@@ -17,6 +17,7 @@ BeforeAll {
     $script:harness  = (Join-Path $script:repoRoot 'tests' 'js' '_harness.js') -replace '\\', '/'
     $script:runner   = Join-Path $script:repoRoot 'tools' 'Invoke-VmfJsTests.ps1'
     $script:node     = (Get-Command node -ErrorAction SilentlyContinue)?.Source
+    . (Join-Path $PSScriptRoot '_BoundedProcess.ps1')
 
     # A test file that loads the real harness. $body is the file's tests.
     function New-HangFixture([string]$Folder, [string]$Name, [string]$Body) {
@@ -91,24 +92,13 @@ BeforeAll {
         "{ const fs = require('fs'), path = require('path'); const t = path.join(__dirname, '$Name.tmp'); fs.writeFileSync(t, String($Value)); fs.renameSync(t, path.join(__dirname, '$Name')); }"
     }
 
+    # CHILD-PROCESS-LIMIT-1: through the shared helper (_BoundedProcess.ps1),
+    # which kills the whole tree at the limit and bounds the pipe reads: a
+    # process a broken runner left running inherits and holds these pipes.
+    # Code is 'did not end' when it was stopped.
     function Invoke-Bounded([string]$Exe, [string[]]$Arguments, [int]$Seconds) {
-        $info = [System.Diagnostics.ProcessStartInfo]::new($Exe)
-        foreach ($a in $Arguments) { $info.ArgumentList.Add($a) }
-        $info.UseShellExecute = $false
-        $info.RedirectStandardOutput = $true
-        $info.RedirectStandardError = $true
-        $proc = [System.Diagnostics.Process]::Start($info)
-        try {
-            $stdout = $proc.StandardOutput.ReadToEndAsync()
-            $stderr = $proc.StandardError.ReadToEndAsync()
-            $ended = $proc.WaitForExit($Seconds * 1000)
-            if (-not $ended) { try { $proc.Kill($true) } catch { $null = $_ }; $null = $proc.WaitForExit(10000) }
-            # Bounded, and a read that has not finished gives nothing: a process
-            # a broken runner left running inherits and holds these pipes.
-            try { $null = [System.Threading.Tasks.Task]::WaitAll(@($stdout, $stderr), 10000) } catch { $null = $_ }
-            $text = @($stdout, $stderr) | ForEach-Object { if ($_.IsCompletedSuccessfully) { $_.Result } else { '(not read: the pipe stayed open)' } }
-            [pscustomobject]@{ Code = $(if ($ended) { $proc.ExitCode } else { 'did not end' }); Text = ($text -join "`n") }
-        } finally { $proc.Dispose() }
+        $r = Invoke-VmfBoundedProcess -FilePath $Exe -ArgumentList $Arguments -TimeoutSeconds $Seconds
+        [pscustomobject]@{ Code = $(if ($r.TimedOut) { 'did not end' } else { $r.ExitCode }); Text = $r.Text }
     }
 }
 
@@ -254,8 +244,17 @@ run('broken');
 # one; each failure names what did not end.
 Describe 'TEST-JS-TIMER-HANG-1: the runner stops a file that does not end' {
     BeforeAll {
+        # The runner limits these tests try, in turn, while the stand-in file
+        # is missing (Invoke-RunnerUntilWritten).
+        $script:busyLimits = @(4, 16, 64)
+        $script:busyOutLimits = @(3, 12, 48)
         # A test that waits forever while a repeating timer keeps node busy.
+        # CHILD-PROCESS-LIMIT-1: its own test limit is above every runner
+        # limit above. With the harness default (60 s) the harness stopped the
+        # test first on the 64 s try, the file then ended, and the line "did
+        # not end in 64 seconds" that the test reads was never printed.
         $script:busyHang = @'
+require(HARNESS).testLimit(600);
 test('first, passes', () => { eq(1, 1); });
 test('waits forever while a timer repeats', async () => { setInterval(() => {}, 50); await new Promise(() => {}); });
 run('busy');
@@ -269,20 +268,26 @@ run('busy');
 test('passes', () => { eq(1, 1); });
 run('after');
 '@
-        $w = Invoke-RunnerUntilWritten -Folder $folder -Name 'pid.txt' -Limits @(4, 16, 64)
-        $w.Written | Should -BeTrue -Because $w.Message
-        $r = $w.Result
-        $limit = $w.Limit
-        $r.Code | Should -Be 1 -Because "a file that never ended did not prove its tests. Output: $($r.Text)"
-        $r.Text | Should -Match "a-busy\.test\.js \(did not end in $limit seconds\)"
-        $r.Text | Should -Match '(?<!\d)1 JavaScript test file\(s\) failed' -Because 'the file is counted once'
-        $r.Text | Should -Not -Match 'b-after\.test\.js \(' -Because 'the file after it ended and passed'
-        $r.Text | Should -Match 'after: 1/1 passed' -Because 'the run goes on to the next file'
-        Test-StoppedInTime -Seconds $w.Seconds -Limit $limit | Should -BeTrue -Because "the run took $($w.Seconds) s and the limit was $limit seconds, not the harness limit or none"
-        $nodePid = $w.ProcessId
-        $alive = Get-Process -Id $nodePid -ErrorAction SilentlyContinue
-        if ($alive) { Stop-Process -Id $nodePid -Force -ErrorAction SilentlyContinue }
-        $alive | Should -BeNullOrEmpty -Because 'the runner stops the node process it gave up on'
+        # CHILD-PROCESS-LIMIT-1: the stand-in can live 600 s (its own test
+        # limit), so the stop of a node a broken runner left is in a finally,
+        # and runs when an assertion fails too.
+        $w = $null
+        try {
+            $w = Invoke-RunnerUntilWritten -Folder $folder -Name 'pid.txt' -Limits $script:busyLimits
+            $w.Written | Should -BeTrue -Because $w.Message
+            $r = $w.Result
+            $limit = $w.Limit
+            $r.Code | Should -Be 1 -Because "a file that never ended did not prove its tests. Output: $($r.Text)"
+            $r.Text | Should -Match "a-busy\.test\.js \(did not end in $limit seconds\)"
+            $r.Text | Should -Match '(?<!\d)1 JavaScript test file\(s\) failed' -Because 'the file is counted once'
+            $r.Text | Should -Not -Match 'b-after\.test\.js \(' -Because 'the file after it ended and passed'
+            $r.Text | Should -Match 'after: 1/1 passed' -Because 'the run goes on to the next file'
+            Test-StoppedInTime -Seconds $w.Seconds -Limit $limit | Should -BeTrue -Because "the run took $($w.Seconds) s and the limit was $limit seconds, not the harness limit or none"
+            Get-Process -Id $w.ProcessId -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'the runner stops the node process it gave up on'
+        }
+        finally {
+            if ($w -and $w.Written) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+        }
     }
 
     It 'prints what the file wrote before it was stopped, and the line that says it was stopped' {
@@ -290,12 +295,18 @@ run('after');
         # The line is printed before pid.txt is written, so a written pid.txt
         # means the line was printed (node writes to a pipe synchronously).
         $null = New-HangFixture $folder 'busy.test.js' ("console.log('written before the wait');`n" + (Get-WriteIdLine 'pid.txt' 'process.pid') + "`n" + $script:busyHang)
-        $w = Invoke-RunnerUntilWritten -Folder $folder -Name 'pid.txt' -Limits @(3, 12, 48)
-        if ($w.Written) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue } # only a broken runner leaves it
-        $w.Written | Should -BeTrue -Because $w.Message
-        $r = $w.Result
-        $r.Text | Should -Match 'written before the wait'
-        $r.Text | Should -Match "busy\.test\.js: did not end in $($w.Limit) seconds"
+        $w = $null
+        try {
+            $w = Invoke-RunnerUntilWritten -Folder $folder -Name 'pid.txt' -Limits $script:busyOutLimits
+            $w.Written | Should -BeTrue -Because $w.Message
+            $r = $w.Result
+            $r.Text | Should -Match 'written before the wait'
+            $r.Text | Should -Match "busy\.test\.js: did not end in $($w.Limit) seconds"
+        }
+        finally {
+            # Only a broken runner leaves it; the stand-in can live 600 s.
+            if ($w -and $w.Written) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+        }
     }
 
     It 'stops the processes the file started as well' {
@@ -325,9 +336,20 @@ for (let i = 0; i < 1024; i++) { process.stdout.write(chunk); }
 test('passes', () => { eq(1, 1); });
 run('loud');
 '@
-        $r = Invoke-RunnerBounded $folder 20
+        # CHILD-PROCESS-LIMIT-1: a test that must pass gets a wide limit; a
+        # cold node start took over 3 s in CI.
+        $r = Invoke-RunnerBounded $folder 60
         $r.Code | Should -Be 0 -Because 'the file ended and passed'
         @($r.Text -split '\r?\n' | Where-Object { $_ -match '^x{1023}$' }).Count | Should -Be 2048 -Because 'every line of both streams is printed'
+    }
+
+    It 'the busy stand-in''s own test limit is above every runner limit these tests try, so the runner stops it first' {
+        $script:busyHang | Should -Match '(?m)^require\(HARNESS\)\.testLimit\((\d+)\);$'
+        $null = $script:busyHang -match '(?m)^require\(HARNESS\)\.testLimit\((\d+)\);$'
+        $own = [int]$Matches[1]
+        foreach ($limit in @($script:busyLimits) + @($script:busyOutLimits)) {
+            $own | Should -BeGreaterThan $limit -Because "with a lower limit the harness, not the runner, stops the test on the try of $limit s"
+        }
     }
 
     It 'a file that ends inside the limit passes as before' {
@@ -336,7 +358,7 @@ run('loud');
 test('waits 200 ms', async () => { await new Promise(r => setTimeout(r, 200)); eq(1, 1); });
 run('quick');
 '@
-        $r = Invoke-RunnerBounded $folder 10
+        $r = Invoke-RunnerBounded $folder 60
         $r.Code | Should -Be 0 -Because "the file ended inside the limit. Output: $($r.Text)"
         $r.Text | Should -Match 'quick: 1/1 passed'
     }

@@ -436,6 +436,9 @@ Describe 'VF-UNMANAGED-CONFIG-1: the Linux script, run here with stand-ins' {
         $script:suBash = @(@(Get-Command bash -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source) +
             @(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Git' 'bin' 'bash.exe' }) |
             Where-Object { $_ -and (Test-Path $_) -and $_ -notmatch 'WindowsApps|System32' }) | Select-Object -First 1
+        # SHELL-STANDIN-LIMIT-1: this bash runs through Invoke-VmfTestBash,
+        # with its time limit; the same bash and the same path form as before.
+        $script:suBashChoice = if ($script:suBash) { Select-VmfTestBash -OnWindows ([bool]$IsWindows) -Want 'git' -GitBash $script:suBash -NativeBash $script:suBash }
         # AN-TRAFFIC-VERIFY-FLAKY-1 (VF-UNMANAGED-TEST-FLAKY-1): a path goes to
         # Git's bash as /c/<rest>, never as cygpath gives it. Under the temp
         # folder cygpath gives /tmp/<rest>, and the next bash can read /tmp in the
@@ -463,7 +466,7 @@ Describe 'VF-UNMANAGED-CONFIG-1: the Linux script, run here with stand-ins' {
                 $unixRoot = & $u (Join-Path $work 'root')
                 $unixScript = & $u (Join-Path $script:repoRoot 'src' 'guest' 'linux' 'sriov-unmanaged-check.sh')
                 # Only the stand-ins and the basic tools: no cloud-init of this PC.
-                $out = & $script:suBash -c "chmod +x '$unixBin'/*; PATH='$($unixBin):/usr/bin:/bin' VMF_ROOT='$unixRoot' bash '$unixScript'"
+                $out = Invoke-VmfTestBash -Bash $script:suBashChoice -ArgumentList @('-c', "chmod +x '$unixBin'/*; PATH='$($unixBin):/usr/bin:/bin' VMF_ROOT='$unixRoot' bash '$unixScript'")
                 ($out | Out-String).Trim()
             }
             finally { [System.IO.Directory]::Delete($work, $true) }
@@ -520,9 +523,9 @@ Describe 'VF-UNMANAGED-CONFIG-1: the Linux script, run here with stand-ins' {
             $unixBin = & $u $bin
             $unixScript = & $u (Join-Path $script:repoRoot 'src' 'guest' 'linux' 'sriov-unmanaged-check.sh')
             foreach ($tool in 'sed', 'tr', 'grep', 'head', 'cat', 'basename', 'sort', 'awk') {
-                & $script:suBash -c "ln -s `"`$(command -v $tool)`" '$unixBin/$tool' 2>/dev/null || cp `"`$(command -v $tool)`" '$unixBin/$tool'" | Out-Null
+                Invoke-VmfTestBash -Bash $script:suBashChoice -ArgumentList @('-c', "ln -s `"`$(command -v $tool)`" '$unixBin/$tool' 2>/dev/null || cp `"`$(command -v $tool)`" '$unixBin/$tool'") | Out-Null
             }
-            $json = (& $script:suBash -c "PATH='$unixBin' VMF_ROOT='$(& $u $work)' /bin/bash '$unixScript'" | Out-String).Trim()
+            $json = (Invoke-VmfTestBash -Bash $script:suBashChoice -ArgumentList @('-c', "PATH='$unixBin' VMF_ROOT='$(& $u $work)' /bin/bash '$unixScript'") | Out-String).Trim()
             $doc = ConvertFrom-VmfGuestOutput -RawOutput $json
             $doc.result | Should -Be 'BLOCKED'
             (SuVerdict $doc).Verdict | Should -Be 'unknown'

@@ -57,6 +57,15 @@
     CI-FASTER-RUNNERS-1: with -Shard in a GitHub Actions job, the name of the
     job output to write the split id to (in the file GITHUB_OUTPUT names), so
     the job "CI result" can check that every share made the same split.
+.PARAMETER GroupLimitMinutes
+    TEST-SILENT-CARRY-ON-1: the most minutes each phase may take: the groups
+    at once, the group alone, and its run again. Default 45: a CI share of
+    two jobs runs its tests in about 35 minutes (ci.yml, from the committed
+    timings), and a CI test job stops at 50 minutes. A group that has not
+    ended then is stopped with every process it started, and the run fails
+    and names the group and its files. Before, the wait had no limit: a
+    test that hung held a local run, and the suite slot, for ever, and a CI
+    job to its own limit, with no line that named the group.
 .PARAMETER ShowTimings
     CI-SHARD-MEASURE-1: write the seconds of each test file to the output,
     one line each, for tools/Update-VmfTestTimings.ps1 to read. A share run
@@ -87,6 +96,10 @@ param(
     # CI-FASTER-RUNNERS-1 (review): the job output this share writes its split
     # id to, in the file GITHUB_OUTPUT names; "CI result" compares them.
     [Parameter()][ValidatePattern('^[A-Za-z0-9_]*$')][string]$GitHubOutputName = '',
+    # TEST-SILENT-CARRY-ON-1: how long each phase (the groups at once, the
+    # group alone, its run again) may take. A group still running then is
+    # stopped with its children, and every file it ran fails.
+    [Parameter()][ValidateRange(0.01, 1440)][double]$GroupLimitMinutes = 45,
     # Internal: the file of test paths ONE group runs, and where it writes its
     # result. The parent calls this same script with these.
     [Parameter()][string]$GroupFile,
@@ -109,6 +122,56 @@ $ErrorActionPreference = 'Stop'
 # group runs only these tests, alone. A test that guards a wait with no limit
 # needs no tag: it takes a bound far from its correct time.
 $script:VmfTimeBoundTag = 'TimeBound'
+
+function Wait-VmfTestGroups {
+    <#
+    .SYNOPSIS
+        TEST-SILENT-CARRY-ON-1: waits for the processes of one phase, all
+        within one limit counted on a Stopwatch from the start of the wait.
+        A group whose process has not ended then is stopped with every process
+        it started, and gets TimedOut = $true; the caller fails each file it
+        ran. Before, each wait was WaitForExit() with no limit: a test that
+        hung held the run until the CI job's own time limit, and the job log
+        ended with no line that named the group.
+    #>
+    param(
+        [Parameter(Mandatory)][object[]]$Group,
+        [Parameter(Mandatory)][double]$LimitMinutes,
+        # A test's stand-in clock (anything with ElapsedMilliseconds); a
+        # Stopwatch started here when none is given.
+        [Parameter()][object]$Clock
+    )
+    if ($null -eq $Clock) { $Clock = [System.Diagnostics.Stopwatch]::StartNew() }
+    $limitMs = [long]($LimitMinutes * 60000)
+    foreach ($g in $Group) {
+        # One limit for the phase: each group gets only what is left of it.
+        $leftMs = [long][Math]::Max([long]0, $limitMs - [long]$Clock.ElapsedMilliseconds)
+        if (-not $g.Process.WaitForExit([int][Math]::Min($leftMs, [long][int]::MaxValue))) {
+            $g.TimedOut = $true
+            # A kill that throws (the process ended just then, or access is
+            # refused) is judged by the wait after it, not by the throw.
+            try { $g.Process.Kill($true) } catch { $null = $_ }
+            # The kill is asynchronous: give the process a moment to go, so
+            # its files are closed before the caller reads them.
+            if (-not $g.Process.WaitForExit(10000)) { $g.StillRunning = $true }
+        }
+    }
+}
+
+function Get-VmfGroupLimitFailure {
+    <#
+    .SYNOPSIS
+        TEST-SILENT-CARRY-ON-1: the failure of a group that Wait-VmfTestGroups
+        stopped at the limit: its label, the limit, its files and the start of
+        its error output; and, when its process was still there after the
+        kill, its id and that it may still run.
+    #>
+    param([Parameter(Mandatory)]$Group, [Parameter(Mandatory)][double]$LimitMinutes, [AllowNull()][AllowEmptyString()][string]$ErrorText)
+    $name = "$($Group.Label) did not end in $LimitMinutes minutes, so it was stopped, and every file it ran fails"
+    if ($Group.StillRunning) { $name += ". Its process $($Group.Process.Id) was still there 10 s after the kill, and may still run" }
+    $files = 'Files: ' + ((@($Group.Paths) | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')
+    [pscustomobject]@{ name = $name; why = @(@($files) + @("$ErrorText".Trim() -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 4)) }
+}
 
 function Get-VmfDefaultGroups {
     <#
@@ -711,7 +774,7 @@ function Start-VmfTestGroup {
         foreach ($name in $tempNames) { [Environment]::SetEnvironmentVariable($name, $groupTemp) }
         $argsList = @('-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-GroupFile', $groupFile, '-ResultFile', $resultFile, '-PesterVersion', $PesterVersion, '-Phase', $GroupPhase)
         [pscustomobject]@{
-            Index = $Index; ResultFile = $resultFile; Files = $Files.Count; Label = $Label
+            Index = $Index; ResultFile = $resultFile; Files = $Files.Count; Label = $Label; TimedOut = $false; StillRunning = $false; Paths = $Files
             Process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argsList -NoNewWindow -PassThru `
                 -RedirectStandardOutput (Join-Path $work "out-$Index.txt") -RedirectStandardError (Join-Path $work "err-$Index.txt")
         }
@@ -725,7 +788,7 @@ $procs = @(for ($i = 0; $i -lt $split.Count; $i++) {
     })
 $fileNote = if ($shardNote) { "$($allFiles.Count) of $suiteCount" } else { "$($allFiles.Count)" }
 Write-Host ("Pester {0}: {1}{2} test files in {3} groups at once..." -f $PesterVersion, $shardNote, $fileNote, $procs.Count) -ForegroundColor Cyan
-$procs | ForEach-Object { $_.Process.WaitForExit() }
+Wait-VmfTestGroups -Group $procs -LimitMinutes $GroupLimitMinutes
 
 # TIMING-TESTS-SWEEP-1: then the tests tagged TimeBound, in one group alone.
 # Every file whose text names the tag, in any case (Pester reads a tag in any
@@ -736,7 +799,7 @@ $timeBoundFiles = @($allFiles | Where-Object { [System.IO.File]::ReadAllText($_)
 if ($timeBoundFiles.Count) {
     Write-Host ("Tests that bound a time: {0} test files, in one group alone after the others..." -f $timeBoundFiles.Count) -ForegroundColor Cyan
     $alone = Start-VmfTestGroup -Index $procs.Count -Files $timeBoundFiles -GroupPhase 'serial' -Label "the group alone ($($timeBoundFiles.Count) files)"
-    $alone.Process.WaitForExit()
+    Wait-VmfTestGroups -Group @($alone) -LimitMinutes $GroupLimitMinutes
     $procs += $alone
 }
 
@@ -745,21 +808,31 @@ if ($timeBoundFiles.Count) {
 # The second run is not in $procs: its counts and seconds are not added, and
 # Resolve-VmfTimeBoundRetry decides what its first failures become.
 $retry = $null
-if ($alone -and (Test-Path $alone.ResultFile)) {
+# TEST-SILENT-CARRY-ON-1: no second run after a group alone that was stopped
+# at the limit, even when it wrote a result first: a hang is not a timing
+# flake, and a second run could use the whole limit again. It fails as it is.
+if ($alone -and -not $alone.TimedOut -and (Test-Path $alone.ResultFile)) {
     $aloneResult = Get-Content $alone.ResultFile -Raw | ConvertFrom-Json
     $retryFiles = @(Get-VmfTimeBoundRetryFiles -Group $aloneResult)
     if ($retryFiles.Count) {
         $fileWord = if ($retryFiles.Count -eq 1) { 'test file runs' } else { 'test files run' }
         Write-Host ("A test that bounds a time failed. {0} {1} again, once, alone..." -f $retryFiles.Count, $fileWord) -ForegroundColor Yellow
         $again = Start-VmfTestGroup -Index $procs.Count -Files $retryFiles -GroupPhase 'serial' -Label "the group alone, run again ($($retryFiles.Count) files)"
-        $again.Process.WaitForExit()
+        Wait-VmfTestGroups -Group @($again) -LimitMinutes $GroupLimitMinutes
         $againResult = if (Test-Path $again.ResultFile) { Get-Content $again.ResultFile -Raw | ConvertFrom-Json } else { $null }
+        # TEST-SILENT-CARRY-ON-1: a second run stopped at the limit forgives
+        # nothing, even when it wrote a passing result before it hung.
+        if ($again.TimedOut) { $againResult = $null }
         $retry = Resolve-VmfTimeBoundRetry -First $aloneResult -Files $retryFiles -Again $againResult
-        if (-not $againResult) {
+        if ($again.TimedOut) {
+            $err = Get-Content (Join-Path $work "err-$($again.Index).txt") -Raw -ErrorAction SilentlyContinue
+            $retryCrash = Get-VmfGroupLimitFailure -Group $again -LimitMinutes $GroupLimitMinutes -ErrorText "$err"
+        }
+        elseif (-not $againResult) {
             # The second run ended with no result (its process stopped): say
             # so, with the start of its error output, beside the first failures.
             $err = Get-Content (Join-Path $work "err-$($again.Index).txt") -Raw -ErrorAction SilentlyContinue
-            $retryCrash = [pscustomobject]@{ name = "$($again.Label) ended without a result, so every file it ran fails"; why = @(([string]$err).Trim() -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 4) }
+            $retryCrash = [pscustomobject]@{ name = "$($again.Label) ended without a result, so every file it ran fails"; why = @("$err".Trim() -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 4) }
         }
     }
 }
@@ -769,11 +842,23 @@ $failures = [System.Collections.Generic.List[object]]::new()
 # A file with tests in both phases has one time: the sum of both.
 $fileTotals = [ordered]@{}
 foreach ($g in $procs) {
+    if ($g.TimedOut) {
+        # TEST-SILENT-CARRY-ON-1: stopped at the limit (Wait-VmfTestGroups),
+        # with or without a result: a failure of every file in it.
+        $err = (Get-Content (Join-Path $work "err-$($g.Index).txt") -Raw -ErrorAction SilentlyContinue)
+        $failures.Add((Get-VmfGroupLimitFailure -Group $g -LimitMinutes $GroupLimitMinutes -ErrorText "$err"))
+        $failed++
+        continue
+    }
     if (-not (Test-Path $g.ResultFile)) {
         # A group that died without a result is a failure of every file in it,
-        # never a silent pass.
+        # never a silent pass. TEST-SILENT-CARRY-ON-1: "$err", not [string]$err:
+        # Get-Content -Raw of an empty or missing file gives AutomationNull, and
+        # [string] of it is $null (measured on PowerShell 7.6), so .Trim()
+        # threw, and a group that died with no error output stopped the tool
+        # with no total. The same in the two other places that read err-<n>.txt.
         $err = (Get-Content (Join-Path $work "err-$($g.Index).txt") -Raw -ErrorAction SilentlyContinue)
-        $failures.Add([pscustomobject]@{ name = "$($g.Label) ended without a result"; why = @(([string]$err).Trim() -split "`r?`n" | Select-Object -First 4) })
+        $failures.Add([pscustomobject]@{ name = "$($g.Label) ended without a result"; why = @("$err".Trim() -split "`r?`n" | Select-Object -First 4) })
         $failed++
         continue
     }

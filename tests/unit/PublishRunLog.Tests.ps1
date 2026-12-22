@@ -180,7 +180,7 @@ Describe 'PUBLISH-RUN-LOG-1: the wait keeps what the run wrote' {
     AfterAll {
         # TEST-STUB-1: the function:global: form removes nothing.
         Remove-Item 'function:\az' -ErrorAction SilentlyContinue
-        Remove-Variable -Scope Global -Name PrlStatuses, PrlStatusCalls, PrlLateReads, PrlLateExit, PrlLateText -ErrorAction SilentlyContinue
+        Remove-Variable -Scope Global -Name PrlStatuses, PrlStatusCalls, PrlLateReads, PrlLateExit, PrlLateText, PrlClockReads -ErrorAction SilentlyContinue
     }
 
     BeforeEach {
@@ -208,7 +208,15 @@ Describe 'PUBLISH-RUN-LOG-1: the wait keeps what the run wrote' {
         Mock Start-Sleep { }
         # Start-Sleep is mocked, so a run that never ends would spin for the
         # whole default wait. A short limit makes a broken rule fail fast.
-        $PSDefaultParameterValues['Wait-VmfJobRun:TimeoutMinutes'] = 0.05
+        # TEST-SILENT-CARRY-ON-1: the limit was 3 s of the real clock, for
+        # loops of 2 to 5 passes of Pester's stand-ins, so a slow runner could
+        # end a correct wait early. The wait reads its clock with Get-Date
+        # (at its start and once before each poll), and here that clock moves
+        # 1 s for each read and never by itself: the limit of 1 minute is 59
+        # polls on any machine.
+        $global:PrlClockReads = 0
+        Mock Get-Date { $global:PrlClockReads++; [datetime]::new(2026, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc).AddSeconds($global:PrlClockReads) }
+        $PSDefaultParameterValues['Wait-VmfJobRun:TimeoutMinutes'] = 1
     }
 
     It 'a failed run comes back with what it wrote, in the file' {
@@ -360,11 +368,22 @@ Describe 'PUBLISH-RUN-LOG-1: the wait keeps what the run wrote' {
         }
     }
 
+    # TEST-SILENT-CARRY-ON-1: on the stand-in clock, a limit of 3 s is the
+    # start read and 3 more: 2 polls, then the limit. Before, the limit was
+    # 120 ms of the real clock, and a stall before the first poll gave none.
     It 'a run that does not end in time comes back with no status' {
         $global:PrlStatuses = @('Running')
-        $r = Wait-VmfJobRun -ResourceGroup 'rg' -JobName 'job' -Execution 'job-1' -Container 'publish' -ConsolePath $script:consolePath -TimeoutMinutes 0.002
-        $global:PrlStatusCalls | Should -BeGreaterThan 0 -Because 'the run must have been asked, and said Running'
+        $r = Wait-VmfJobRun -ResourceGroup 'rg' -JobName 'job' -Execution 'job-1' -Container 'publish' -ConsolePath $script:consolePath -TimeoutMinutes 0.05
+        $global:PrlStatusCalls | Should -Be 2 -Because 'the run is asked before each of 2 seconds of the stand-in clock, and says Running'
+        $global:PrlClockReads | Should -Be 4 -Because 'the wait reads its clock at the start and before each poll'
         $r.Status | Should -Be '' -Because 'Running is not how a run ended'
+    }
+
+    It 'a run that never ends stops at the default limit of these tests, on the stand-in clock, not the real one' {
+        $global:PrlStatuses = @('Running')
+        $r = Wait-VmfJobRun -ResourceGroup 'rg' -JobName 'job' -Execution 'job-1' -Container 'publish' -ConsolePath $script:consolePath
+        $global:PrlStatusCalls | Should -Be 59 -Because 'a limit of 1 minute, at 1 s for each read of the stand-in clock'
+        $r.Status | Should -Be ''
     }
 }
 

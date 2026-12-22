@@ -126,7 +126,7 @@ Describe 'PERF-PROJECTS-LIST-1: the list of projects on the file store' {
 
 Describe 'PERF-PROJECTS-LIST-1: the list of projects over HTTP, on blob storage' {
     BeforeAll {
-        $script:svc = [VmfFakeBlobService]::new($script:base, 40)
+        $script:svc = [VmfFakeBlobService]::new($script:base, 0)
         $script:svc.RequireToken = 'Bearer projects-token'
         $env:VMF_TEST_CONTAINER_URI = "$($script:svc.BaseUri)cont"
         $script:tokens = 0
@@ -167,9 +167,19 @@ Describe 'PERF-PROJECTS-LIST-1: the list of projects over HTTP, on blob storage'
     }
 
     It 'THE DEFECT: sends the requests together, at most 8 in flight' {
+        # STORE-OVERLAP-HOLD-1: each of the 10 project reads waits until 8 are
+        # in flight together (a meeting, at most 15 s), so a cold runner that
+        # starts a read late cannot make the reads look serial.
         $script:svc.ResetCounts()
-        $null = Get-VmfProject -StorePath $script:blobStore
-        $script:svc.MaxInFlight | Should -Be 8 -Because 'one read after another is what made the first step wait; 8 is the limit the store reads keep'
+        $script:svc.MeetCount = 8
+        $script:svc.MeetPattern = '^/cont/store/p\d\d/project\.json$'
+        try {
+            $null = Get-VmfProject -StorePath $script:blobStore
+            $script:svc.Met | Should -BeTrue -Because 'one read after another is what made the first step wait; the reads are sent together'
+            $script:svc.MeetTimedOut | Should -BeFalse
+            $script:svc.MaxInFlight | Should -Be 8 -Because '8 is the limit the store reads keep'
+        }
+        finally { $script:svc.MeetCount = 0; $script:svc.MeetPattern = $null; $script:svc.ResetCounts() }
     }
 
     It 'sends the folder listings in one batch and the project reads in another' {

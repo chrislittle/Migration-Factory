@@ -15,8 +15,9 @@
 #
 # VmfThreadServer answers every request with 200 and a small body, from
 # dedicated threads (no thread-pool thread), so it keeps answering while the
-# pool has no free thread. _FakeBlobService.ps1 cannot: HttpListener answers
-# from the pool.
+# pool has no free thread. _FakeBlobService.ps1 answered from the pool when
+# this was written; it answers from dedicated threads since
+# FAKE-BLOB-OWN-THREAD-1.
 #
 # VmfTlsServer is the same service over TLS, with a self-signed certificate
 # made when it starts, and VmfTlsAccept.Any the certificate check that

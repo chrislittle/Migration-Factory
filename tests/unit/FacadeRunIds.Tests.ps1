@@ -94,7 +94,7 @@ Describe 'PERF-RUN-IDS-1: the run finder on the file store' {
 
 Describe 'PERF-RUN-IDS-1: the run finder over HTTP, on blob storage' {
     BeforeAll {
-        $script:svc = [VmfFakeBlobService]::new($script:root, 40)
+        $script:svc = [VmfFakeBlobService]::new($script:root, 0)
         $script:svc.RequireToken = 'Bearer ids-token'
         $script:tokens = 0
         Mock -ModuleName VmMigrationFactory Get-AzAccessToken { $script:tokens++; [pscustomobject]@{ Token = 'ids-token' } }
@@ -115,9 +115,20 @@ Describe 'PERF-RUN-IDS-1: the run finder over HTTP, on blob storage' {
     }
 
     It 'THE DEFECT: sends the folder listings together, at most 8 in flight' {
+        # STORE-OVERLAP-HOLD-1: each of the 16 folder listings (a listing with
+        # a prefix; the top listing has none) waits until 8 are in flight
+        # together (a meeting, at most 15 s), so a cold runner that starts a
+        # listing late cannot make the listings look serial.
         $script:svc.ResetCounts()
-        $null = Get-VmfFacadeRunIds -StorePath 'azblob://acct/cont'
-        $script:svc.MaxInFlight | Should -Be 8 -Because 'one listing after another is what made each pass wait; 8 is the limit the store reads keep'
+        $script:svc.MeetCount = 8
+        $script:svc.MeetPattern = 'comp=list.*prefix=[^&]'
+        try {
+            $null = Get-VmfFacadeRunIds -StorePath 'azblob://acct/cont'
+            $script:svc.Met | Should -BeTrue -Because 'one listing after another is what made each pass wait; the listings are sent together'
+            $script:svc.MeetTimedOut | Should -BeFalse
+            $script:svc.MaxInFlight | Should -Be 8 -Because '8 is the limit the store reads keep'
+        }
+        finally { $script:svc.MeetCount = 0; $script:svc.MeetPattern = $null; $script:svc.ResetCounts() }
     }
 
     It 'asks for one token for the folder listings, not one for each' {

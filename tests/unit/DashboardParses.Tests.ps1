@@ -21,6 +21,7 @@ BeforeDiscovery {
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '_PageSource.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedNode.ps1')
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
     $script:node = (Get-Command node -ErrorAction SilentlyContinue)?.Source
     # Discovery and run are separate scopes, so the list has to exist in both:
@@ -63,8 +64,9 @@ Describe 'UI-PARSE-1: every dashboard page is valid JavaScript' {
             # page's scripts, and script-mode parsing would reject it and report
             # a syntax error that is not one.
             ($blocks -join "`n;`n") | Set-Content $tmp -Encoding utf8
-            $out = & $script:node --check $tmp 2>&1
-            $code = $LASTEXITCODE
+            $r = Invoke-VmfNode -What "UI-PARSE-1 parse of the scripts of $($page.Name)" -Node $script:node -ArgumentList @('--check', $tmp)
+            $out = $r.Lines
+            $code = $r.ExitCode
             if ($code -ne 0) {
                 # Report what the parser said, and where. "It does not parse" is
                 # not actionable; "Unexpected token ')' at line N" is.
@@ -103,8 +105,9 @@ Describe 'UI-PARSE-1: and the shared script files, which no page inlines' {
         $file = $_
         $node = (Get-Command node -ErrorAction SilentlyContinue).Source
         $node | Should -Not -BeNullOrEmpty
-        $out = & $node --check $file.FullName 2>&1
-        $LASTEXITCODE | Should -Be 0 -Because "$($file.Name) is loaded by every page: `n$out"
+        $r = Invoke-VmfNode -What "UI-PARSE-1 parse of $($file.Name)" -Node $node -ArgumentList @('--check', $file.FullName)
+        $out = $r.Lines
+        $r.ExitCode | Should -Be 0 -Because "$($file.Name) is loaded by every page: `n$out"
     }
 }
 
@@ -117,8 +120,8 @@ Describe 'UI-PARSE-1: the check itself works' {
         try {
             # The exact shape of the DIAG-1 defect: one paren too many.
             "const a = ('x' ? 'y' : 'z'));" | Set-Content $tmp -Encoding utf8
-            & $script:node --check $tmp 2>&1 | Out-Null
-            $LASTEXITCODE | Should -Not -Be 0 -Because 'this is a syntax error and the checker must say so'
+            $r = Invoke-VmfNode -What 'UI-PARSE-1 parse of a broken script' -Node $script:node -ArgumentList @('--check', $tmp)
+            $r.ExitCode | Should -Not -Be 0 -Because 'this is a syntax error and the checker must say so'
         }
         finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
     }
@@ -141,9 +144,9 @@ Describe 'WAVES-API-1: no page calls a function that nobody declares' {
         $script:callCheck = Join-Path $script:repoRoot 'tests' 'js' '_page-calls.js'
 
         function script:Get-VmfPageCallFindings([string]$Page) {
-            $out = & $script:node --expose-internals $script:callCheck $Page 2>&1
-            $text = (@($out) -join "`n")
-            if ($LASTEXITCODE -gt 1) { throw "the call check did not run for ${Page}:`n$text" }
+            $r = Invoke-VmfNode -What "WAVES-API-1 call check of $Page" -Node $script:node -ArgumentList @('--expose-internals', $script:callCheck, $Page)
+            $text = (@($r.Lines) -join "`n")
+            if ($r.ExitCode -gt 1) { throw "the call check did not run for ${Page}:`n$text" }
             $parsed = $text | ConvertFrom-Json -AsHashtable
             return @($parsed[$Page])
         }
@@ -153,8 +156,9 @@ Describe 'WAVES-API-1: no page calls a function that nobody declares' {
                 $i = 0
                 $sources = @($Code | ForEach-Object { $i++; @{ file = "snippet-$i.js"; code = $_ } })
                 ConvertTo-Json -InputObject $sources -Depth 4 | Set-Content $tmp -Encoding utf8
-                $out = & $script:node --expose-internals $script:callCheck --sources $tmp 2>&1
-                if ($LASTEXITCODE -ne 0) { throw "the call check did not run:`n$(@($out) -join "`n")" }
+                $r = Invoke-VmfNode -What 'WAVES-API-1 call check of snippets' -Node $script:node -ArgumentList @('--expose-internals', $script:callCheck, '--sources', $tmp)
+                $out = $r.Lines
+                if ($r.ExitCode -ne 0) { throw "the call check did not run:`n$(@($out) -join "`n")" }
                 return @((@($out) -join "`n") | ConvertFrom-Json | ForEach-Object { $_.name })
             }
             finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }

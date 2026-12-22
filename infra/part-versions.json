@@ -5,7 +5,7 @@
     {
       "key": "npm:@azure/msal-browser",
       "name": "Sign-in library (MSAL for the browser)",
-      "version": "5.31.2",
+      "version": "5.32.0",
       "latest": {
         "source": "npm",
         "package": "@azure/msal-browser"
@@ -16,18 +16,18 @@
       },
       "releaseNotes": "https://github.com/AzureAD/microsoft-authentication-library-for-js/releases",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@azure/msal-browser/-/msal-browser-5.31.2.tgz",
+      "source": "https://registry.npmjs.org/@azure/msal-browser/-/msal-browser-5.32.0.tgz",
       "files": [
         {
           "path": "src/dashboard/msal-browser.min.js",
           "from": "lib/msal-browser.min.js",
-          "sha256": "a676f01bd7f05583acf94bf5e968d9d3763f812c567c0a3d1b441ddb7aed8174",
+          "sha256": "7c49e3efe30a23e50e0ba65398db27f32a06ecb25ef3ddb83fa9c139bc23f143",
           "contains": [
             {
               "name": "@azure/msal-common",
-              "version": "16.18.0",
+              "version": "16.18.1",
               "license": "MIT",
-              "evidence": "\"@azure/msal-common\",Yo=\"16.18.0\"",
+              "evidence": "\"@azure/msal-common\",Xo=\"16.18.1\"",
               "why": "SBOM-1: the library is built with msal-common inside it, and the file names it and its version (the npm registry gives that version the licence MIT). The evidence text changes with each release of the library: read it from the new file."
             }
           ]
@@ -690,7 +690,7 @@
     {
       "key": "bicep:mcr.microsoft.com/bicep/avm/res/network/virtual-network",
       "name": "On-demand CI runners template module avm/res/network/virtual-network",
-      "version": "0.10.2",
+      "version": "0.11.0",
       "usedOnlyIn": "on-demand-runners",
       "latest": {
         "source": "mcr",
@@ -915,7 +915,7 @@
     {
       "key": "tool:actions/runner",
       "name": "CI runner tool GitHub Actions runner",
-      "version": "2.339.0",
+      "version": "2.339.1",
       "latest": {
         "source": "github",
         "repository": "actions/runner"
@@ -934,16 +934,16 @@
       "hashes": [
         {
           "asset": "actions-runner-win-x64-{version}.zip",
-          "version": "2.339.0",
-          "sha256": "49e22434985b55afba13e17301bdb2a67eee043f5528f65f261a6e7dda2bfded",
+          "version": "2.339.1",
+          "sha256": "f9db00513c1fd98332b2a58c3a4ddc9598074e90f729f465c71a3057048ec54d",
           "paths": [
             "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
           ]
         },
         {
           "asset": "actions-runner-linux-x64-{version}.tar.gz",
-          "version": "2.339.0",
-          "sha256": "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599",
+          "version": "2.339.1",
+          "sha256": "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f",
           "paths": [
             "on-demand-runners/scripts/image/Install-LinuxTools.sh"
           ]
@@ -988,7 +988,7 @@
     {
       "key": "tool:node",
       "name": "CI runner tool Node.js",
-      "version": "26.15.0",
+      "version": "26.15.1",
       "latest": {
         "source": "github",
         "repository": "nodejs/node"
@@ -1011,16 +1011,16 @@
       "hashes": [
         {
           "asset": "node-v{version}-x64.msi",
-          "version": "26.15.0",
-          "sha256": "602cbdabc96eee5791ce5240c335d93932787ce746d35a48016ac16ddd734ca4",
+          "version": "26.15.1",
+          "sha256": "23756b66f3818ec4a8eeb205eb7088c9559b126444cb1f63351bbe9dce78ff82",
           "paths": [
             "on-demand-runners/scripts/image/Install-WindowsTools.ps1"
           ]
         },
         {
           "asset": "node-v{version}-linux-x64.tar.xz",
-          "version": "26.15.0",
-          "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
+          "version": "26.15.1",
+          "sha256": "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae",
           "paths": [
             "on-demand-runners/scripts/image/Install-LinuxTools.sh"
           ]

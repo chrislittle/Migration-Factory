@@ -221,7 +221,9 @@ Describe 'LINUX-VERSION-OVERFLOW-1: the run never calls a release it cannot read
             param($g) Get-VmfManaDriverPresence -GuestOutput $g -Os 'Linux' -Facts ([pscustomobject]@{ distroId = 'rhel'; distroVersion = ''; kernelVersion = '5.14.0-427.13.1.el9_4.x86_64' })
         } | Should -Be 'unlisted'
         InModuleScope VmMigrationFactory -Parameters @{ g = $script:modOk } {
-            param($g) Get-VmfManaDriverPresence -GuestOutput $g -Os 'Linux' -Facts ([pscustomobject]@{ distroId = 'rhel'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.el8_10.x86_64' })
+            # DRIFT-RHEL810-MANA-1 (2026-12-21): Rocky Linux 8.10, not Red Hat
+            # 8.10 - Microsoft lists Red Hat 8.10 now.
+            param($g) Get-VmfManaDriverPresence -GuestOutput $g -Os 'Linux' -Facts ([pscustomobject]@{ distroId = 'rocky'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.el8_10.x86_64' })
         } | Should -Be 'unlisted' -Because 'a release that fits and is not listed is still unlisted'
     }
     It 'the kernel update says it cannot read the release, never that Microsoft does not list it' {
@@ -233,7 +235,8 @@ Describe 'LINUX-VERSION-OVERFLOW-1: the run never calls a release it cannot read
         $r.Detail | Should -Not -Match 'does not list'
         $r.Detail | Should -Be 'The product cannot read the release version that the machine reported. The product did not update the kernel.'
         $s = InModuleScope VmMigrationFactory {
-            Resolve-VmfKernelUpdate -Os 'Linux' -Facts ([pscustomobject]@{ distroId = 'rhel'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.el8_10.x86_64' })
+            # DRIFT-RHEL810-MANA-1: Rocky Linux 8.10 (Microsoft lists Red Hat 8.10 now).
+            Resolve-VmfKernelUpdate -Os 'Linux' -Facts ([pscustomobject]@{ distroId = 'rocky'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.el8_10.x86_64' })
         }
         $s.Unlisted | Should -BeTrue -Because 'a release that fits and is not listed keeps its own words'
     }

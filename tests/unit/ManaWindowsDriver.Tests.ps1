@@ -33,6 +33,29 @@ BeforeAll {
     $winPs = Get-Command powershell.exe -ErrorAction SilentlyContinue
     $script:shell = if ($winPs) { $winPs.Source } else { (Get-Process -Id $PID).Path }
 
+    # CHILD-PROCESS-LIMIT-1: every harness runs in that shell through the
+    # shared helper, with a time limit. A harness that hangs is killed with
+    # its tree, and the test fails with a line that says so. Last is the last
+    # line the harness wrote to stdout (its answer); Text is stdout and stderr,
+    # for the message.
+    . (Join-Path $PSScriptRoot '_BoundedProcess.ps1')
+    # Every harness call (Invoke-MwinCode, Invoke-MwinScenario, the store
+    # harness) takes this limit unless it names its own; the limit test sets
+    # it lower to show the limit reaches each caller.
+    $script:mwinLimitSeconds = 120
+    function script:Invoke-MwinShell([string[]]$Arguments, [int]$LimitSeconds = $script:mwinLimitSeconds) {
+        $limit = $LimitSeconds
+        # PSModulePath is left out for Windows PowerShell: it builds its own.
+        # Measured 2026-12-16: with the value of this pwsh, Windows PowerShell
+        # could not load Microsoft.PowerShell.Security (Get-FileHash, Get-Acl),
+        # and 33 tests failed; started with the & operator, it could.
+        $envOver = if ($script:shell -match 'powershell\.exe$') { @{ PSModulePath = $null } } else { $null }
+        $r = Invoke-VmfBoundedProcess -FilePath $script:shell -ArgumentList (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File') + $Arguments) -TimeoutSeconds $limit -Environment $envOver
+        $last = @("$($r.Output)" -split '\r?\n' | Where-Object { $_.Trim() }) | Select-Object -Last 1
+        $text = if ($r.TimedOut) { "the harness did not end in $limit seconds and was killed. $($r.Text)" } else { $r.Text }
+        [pscustomobject]@{ Code = $r.ExitCode; Last = $last; Text = $text }
+    }
+
     # The script's own constants and functions, without its main block.
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:scriptPath, [ref]$null, [ref]$null)
     $script:lifted = (@($ast.EndBlock.Statements | Where-Object {
@@ -205,9 +228,9 @@ ConvertTo-Json -InputObject $out -Depth 5 -Compress
         $varsPath = Join-Path $script:work "vars-$id.json"
         [System.IO.File]::WriteAllText($codePath, $Code, [System.Text.UTF8Encoding]::new($true))
         [System.IO.File]::WriteAllText($varsPath, ($Vars | ConvertTo-Json -Depth 5))
-        $raw = & $script:shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script:codeHarnessPath -CodePath $codePath -VarsPath $varsPath 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "code harness failed: $($raw -join ' ')" }
-        return (($raw | Select-Object -Last 1) | ConvertFrom-Json)
+        $run = Invoke-MwinShell @($script:codeHarnessPath, '-CodePath', $codePath, '-VarsPath', $varsPath)
+        if ($run.Code -ne 0) { throw "code harness failed: $($run.Text)" }
+        return ($run.Last | ConvertFrom-Json)
     }
 
     $storeHarness = @'
@@ -223,9 +246,9 @@ ConvertTo-Json -InputObject @(Get-ManaStoreDrivers -Root $Root) -Compress
         param([hashtable]$Scenario)
         $scenarioPath = Join-Path $script:work ('scenario-{0}.json' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
         $Scenario | ConvertTo-Json | Set-Content -LiteralPath $scenarioPath -Encoding utf8
-        $raw = & $script:shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script:harnessPath -ScenarioPath $scenarioPath 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "harness failed: $($raw -join ' ')" }
-        $run = ($raw | Select-Object -Last 1) | ConvertFrom-Json
+        $shellRun = Invoke-MwinShell @($script:harnessPath, '-ScenarioPath', $scenarioPath)
+        if ($shellRun.Code -ne 0) { throw "harness failed: $($shellRun.Text)" }
+        $run = $shellRun.Last | ConvertFrom-Json
         $doc = ConvertFrom-VmfGuestOutput -RawOutput ([string]$run.json)
         [pscustomobject]@{ Doc = $doc; Json = [string]$run.json; Calls = @($run.calls | Where-Object { $_ }); Downloads = [int]$run.downloads; SigReads = @($run.sigReads | Where-Object { $_ }) }
     }
@@ -362,12 +385,13 @@ Describe 'MANA-WIN-1: the guest script, run under Windows PowerShell' {
         [System.IO.File]::WriteAllText((Join-Path $root 'mana.inf_amd64_1111' 'mana.inf'),
             "[Models]`r`n%Desc%=Inst, PCI\VEN_1414&DEV_00BA&SUBSYS_00000000`r`n", [System.Text.UnicodeEncoding]::new($false, $true))
         [System.IO.File]::WriteAllText((Join-Path $root 'netvsc.inf_amd64_2222' 'netvsc.inf'), "[Models]`r`n%Desc%=Inst, VMBUS\{f8615163}`r`n")
-        $raw = & $script:shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script:storeHarnessPath -Root $root 2>&1
-        $LASTEXITCODE | Should -Be 0 -Because ($raw -join ' ')
-        @(($raw | Select-Object -Last 1) | ConvertFrom-Json) | Sort-Object | Should -Be @('mana.inf_amd64_1111', 'manabus.inf_amd64_3333', 'oemnet.inf_amd64_4444')
+        $run = Invoke-MwinShell @($script:storeHarnessPath, '-Root', $root)
+        $run.Code | Should -Be 0 -Because $run.Text
+        @($run.Last | ConvertFrom-Json) | Sort-Object | Should -Be @('mana.inf_amd64_1111', 'manabus.inf_amd64_3333', 'oemnet.inf_amd64_4444')
 
-        $raw = & $script:shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script:storeHarnessPath -Root (Join-Path $script:work 'no-such-folder') 2>&1
-        @(($raw | Select-Object -Last 1) | ConvertFrom-Json).Count | Should -Be 0
+        $run = Invoke-MwinShell @($script:storeHarnessPath, '-Root', (Join-Path $script:work 'no-such-folder'))
+        $run.Code | Should -Be 0 -Because $run.Text
+        @($run.Last | ConvertFrom-Json).Count | Should -Be 0
     }
 
     It 'removes what it downloaded, whatever the outcome' {
@@ -1350,5 +1374,47 @@ Describe 'MANA-WIN-1: pinning a new driver is one command' {
                     -Downloader { throw 'must not download' } 6>$null } | Should -Throw -ExpectedMessage '*Only an https .zip file on download.microsoft.com*'
         }
         [System.IO.File]::ReadAllText($script:pinScript) | Should -Be $script:pinStart
+    }
+}
+
+Describe 'CHILD-PROCESS-LIMIT-1: a harness that does not end' {
+    It 'is killed at its limit, and the test fails with a line that says so' -Tag 'TimeBound' {
+        $file = Join-Path $script:work 'sleeps.ps1'
+        [System.IO.File]::WriteAllText($file, 'Start-Sleep -Seconds 600')
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $run = Invoke-MwinShell @($file) -LimitSeconds 3
+        $clock.Stop()
+        $run.Code | Should -BeNullOrEmpty -Because 'a harness that was killed has no exit code of its own'
+        $run.Text | Should -Match 'the harness did not end in 3 seconds and was killed'
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 60 -Because 'the call ends at the limit, not when the 600 s sleep ends'
+    }
+
+    It 'reaches each caller: Invoke-MwinCode and Invoke-MwinScenario end at the limit and say so' -Tag 'TimeBound' {
+        # The two callers each start the shell through Invoke-MwinShell. A
+        # caller that starts it some other way, or with a fixed limit of its
+        # own, waits the whole sleep (90 s) and fails the clock bound and the
+        # message. The scenario harness is swapped for a sleeper that takes
+        # its parameter.
+        $sleeper = Join-Path $script:work 'sleeps-scenario.ps1'
+        [System.IO.File]::WriteAllText($sleeper, "param([string]`$ScenarioPath)`r`nStart-Sleep -Seconds 90")
+        $wasLimit = $script:mwinLimitSeconds
+        $wasHarness = $script:harnessPath
+        try {
+            $script:mwinLimitSeconds = 3
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            { Invoke-MwinCode -Code 'Start-Sleep -Seconds 90' } | Should -Throw -ExpectedMessage '*the harness did not end in 3 seconds and was killed*'
+            $clock.Stop()
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 60 -Because 'Invoke-MwinCode ends at the limit, not when the 90 s sleep ends'
+
+            $script:harnessPath = $sleeper
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            { Invoke-MwinScenario @{ storeBefore = $true } } | Should -Throw -ExpectedMessage '*the harness did not end in 3 seconds and was killed*'
+            $clock.Stop()
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 60 -Because 'Invoke-MwinScenario ends at the limit, not when the 90 s sleep ends'
+        }
+        finally {
+            $script:mwinLimitSeconds = $wasLimit
+            $script:harnessPath = $wasHarness
+        }
     }
 }

@@ -267,7 +267,7 @@ function Get-VmfAssessmentRecord {
         # never shown as able to move.
         [Parameter()][switch]$SizesNotRead,
         # OLD-FAM-4: the moment a size's retirement date is judged against.
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime()
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow)
     )
 
     $blockers = [System.Collections.Generic.List[string]]::new()

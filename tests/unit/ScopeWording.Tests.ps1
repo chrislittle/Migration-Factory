@@ -19,6 +19,7 @@
 # rule or fails here.
 BeforeAll {
     . (Join-Path $PSScriptRoot '_PageSource.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedNode.ps1')
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
     $script:dash     = Join-Path $script:repoRoot 'src' 'dashboard'
     $script:node     = Get-Command node -ErrorAction SilentlyContinue
@@ -43,12 +44,15 @@ BeforeAll {
         "const UX = {$($Matches[1])`n};"
     }
     function Global:Invoke-VmfJs {
-        param([string]$Script)
+        param([string]$Script, [double]$NodeTimeoutSeconds)
         $file = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-scope-$([guid]::NewGuid().ToString('N').Substring(0,8)).mjs"
         try {
             Set-Content -LiteralPath $file -Value $Script -Encoding utf8
-            $out = & $script:node $file 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "node exited $LASTEXITCODE`n$out" }
+            # The limit of Invoke-VmfNode, unless a test gives its own.
+            $limit = @{}; if ($PSBoundParameters.ContainsKey('NodeTimeoutSeconds')) { $limit.TimeoutSeconds = $NodeTimeoutSeconds }
+            $r = Invoke-VmfNode -What 'WHERE-1 page function (Invoke-VmfJs)' -Node $script:node.Source -ArgumentList @($file) @limit
+            $out = $r.Lines
+            if ($r.ExitCode -ne 0) { throw "node exited $($r.ExitCode)`n$out" }
             ($out -join "`n")
         }
         finally { if (Test-Path $file) { Remove-Item $file -Force } }
@@ -56,6 +60,16 @@ BeforeAll {
 }
 AfterAll {
     Remove-Item 'function:\Get-VmfJsFunction', 'function:\Get-VmfUxBlock', 'function:\Invoke-VmfJs' -ErrorAction SilentlyContinue
+}
+
+Describe 'TEST-NODE-CALL-LIMIT-1: the node call of these tests has a limit' {
+    It 'a node call that does not end stops at its limit, and names the call' {
+        # The script ends by itself after 8 s with code 7. With the limit, the
+        # call stops at 2 s; with none, it ends with code 7 and this fails on
+        # the message.
+        { Invoke-VmfJs 'setInterval(() => {}, 1000); setTimeout(() => process.exit(7), 8000);' -NodeTimeoutSeconds 2 } |
+            Should -Throw -ExpectedMessage 'node did not end in 2 s and was stopped: WHERE-1 page function (Invoke-VmfJs)*'
+    }
 }
 
 Describe 'WHERE-1: the assessments page' {

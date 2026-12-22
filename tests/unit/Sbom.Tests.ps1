@@ -128,6 +128,20 @@ Describe 'SBOM-1: the generator is pinned, and nothing else runs' {
         @($parts.pinnedElsewhere.pin) | Should -Contain 'infra/sbom-generator.json'
     }
 
+    # DRIFT-TOOLS-2026-12-21-1: syft 1.58.0 is a security release (its notes
+    # name dependency fixes, GHSA-8r27-mm5g-38ww and GO-2026-5932). The sha256
+    # is the one that release's own checksums file, syft_1.58.0_checksums.txt,
+    # gives for syft_1.58.0_windows_amd64.zip. A test that holds the
+    # publisher's value catches a sha256 that is wrong in the same way in
+    # every place that names it.
+    It 'the pin names syft 1.58.0 and the sha256 of its Windows file from the release checksums' {
+        $pin = Get-Content -LiteralPath $script:generatorPinPath -Raw | ConvertFrom-Json
+        $pin.version | Should -Be '1.58.0'
+        $pin.sha256 | Should -Be 'ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f'
+        $pin.url | Should -Be 'https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_windows_amd64.zip'
+        $pin.releaseNotes | Should -Be 'https://github.com/anchore/syft/releases/tag/v1.58.0'
+    }
+
     It 'a pin with no sha256, a url of another version, or a version that is not one, is refused' -ForEach @(
         @{ Field = 'sha256'; Value = ''; Says = '*no sha256*' }
         @{ Field = 'url'; Value = 'https://github.com/anchore/syft/releases/download/v1.0.0/syft_1.54.1_windows_amd64.zip'; Says = '*not an https address of the release*' }

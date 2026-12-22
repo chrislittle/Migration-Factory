@@ -21,7 +21,8 @@ server="$here/http-stall-server.pl"
 work=$(mktemp -d)
 failures=0
 SRV=""
-cleanup() { [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; rm -rf "$work"; }
+# LINUX-TEST-STOP-NO-LIMIT-1: the server ends through ts_stop here too.
+cleanup() { [ -n "$SRV" ] && ts_stop "$SRV"; rm -rf "$work"; }
 trap cleanup EXIT
 
 for tool in perl curl wget timeout; do
@@ -38,28 +39,41 @@ done
 WGET="$work/wget-bin"
 WGETONLY="$work/wgetonly-bin"
 
+# GUEST-HTTP-SCRIPT-NO-REQUEST-1: the one wait for the port. A server with no
+# port ends this file with its own line, never with "0 requests".
+. "$here/http-stall-server-port.sh"
+. "$here/stop-limit.sh"
+ts_now || { echo "FAIL: no clock in $TS_CLOCK"; exit 1; }
 start_server() {
     [ -n "$SRV" ] && stop_server
-    rm -f "$work/port" "$work/port.log"
-    GH_ADDR=127.0.0.2 perl "$server" "$1" "$work/port" >/dev/null 2>&1 &
+    rm -f "$work/port" "$work/port.log" "$work/port.err"
+    GH_ADDR=127.0.0.2 perl "$server" "$1" "$work/port" >/dev/null 2>"$work/port.err" &
     SRV=$!
-    for _ in $(seq 1 100); do [ -s "$work/port" ] && break; sleep 0.1; done
-    PORT=$(cat "$work/port")
+    gh_wait_port "$work/port" "$SRV" || { echo "FAIL: mode $1"; exit 1; }
 }
-stop_server() { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""; }
+# LINUX-TEST-STOP-NO-LIMIT-1: TERM, a wait with a limit, then KILL. A server
+# that does not end even then is a failure, and the file goes on.
+stop_server() {
+    [ -n "$SRV" ] || return 0
+    ts_stop "$SRV" || fail "the test server (process $SRV) did not end after TERM and KILL"
+    SRV=""
+}
 requests() { if [ -f "$work/port.log" ]; then wc -l < "$work/port.log" | tr -d ' '; else echo 0; fi; }
 
-# Runs "$@" in a subshell with a bound of 30 seconds. Sets MS, RC, KILLED.
+# Runs "$@" in a subshell with a bound of GH_CALL_SECONDS (30) seconds. Sets
+# MS, RC, KILLED. LINUX-TEST-STOP-NO-LIMIT-1: the bound and MS are on the
+# clock of stop-limit.sh, which only moves forward; a call past the bound is
+# stopped with TERM, then KILL, with its direct children.
 bounded() {
+    rm -f "$work/rc"
     ( "$@" > "$work/out" 2>/dev/null; echo $? > "$work/rc" ) &
-    local j=$! started ended
+    local j=$! started
     KILLED=0
-    started=$(date +%s%N)
-    for _ in $(seq 1 300); do kill -0 "$j" 2>/dev/null || break; sleep 0.1; done
-    if kill -0 "$j" 2>/dev/null; then pkill -P "$j" 2>/dev/null; kill "$j" 2>/dev/null; KILLED=1; fi
-    wait "$j" 2>/dev/null
-    ended=$(date +%s%N)
-    MS=$(( (ended - started) / 1000000 ))
+    ts_now; started=$TS_NOW
+    ts_wait_gone $(( ${GH_CALL_SECONDS:-30} * 1000 )) "$j" || KILLED=1
+    ts_stop "$j" || fail "a call (process $j) did not end after TERM and KILL"
+    ts_now
+    MS=$(( TS_NOW - started ))
     RC=$(cat "$work/rc" 2>/dev/null)
 }
 

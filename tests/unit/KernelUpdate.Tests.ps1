@@ -838,6 +838,26 @@ Describe 'MANA-LINUX-KERNEL-1: RUN the preparation step' {
         @($global:kpCalls) | Should -Not -Contain 'stop'
     }
 
+    # DRIFT-RHEL810-MANA-1: Red Hat 8.6 with no releasever lock is judged by
+    # Microsoft's 8.10 row, so the update runs. When its repositories hold no
+    # kernel at 4.18.0-553.200.1, it stops UNTOUCHED with kernelNotInRepositories,
+    # never with a put-back.
+    It 'DRIFT-RHEL810-MANA-1: Red Hat <Version> below the 8.10 row, no lock, no newer kernel in the repositories: the update runs, then it stops UNTOUCHED' -TestCases @(
+        @{ Version = '8.6' }
+        @{ Version = '8.10' }
+    ) {
+        $global:kpBefore = Global:KpMana '4.18.0-553.134.1.el8_10.x86_64' $true 'rhel' $Version
+        $global:kpUpdate = Global:KpUpdate 'NO_CHANGE'
+        $ctx = KpMachine $script:rp (KpPlan)
+        $r = InModuleScope VmMigrationFactory -Parameters @{ ctx = $ctx } { param($ctx) Invoke-VmfStepGuestPrep -Context $ctx }
+        @($global:kpScripts) | Should -Contain 'kernel-update.sh'
+        $r.PutBack | Should -Not -BeTrue
+        $r.Next | Should -Be 'NEEDS_DECISION'
+        $r.Reason | Should -Be 'kernelNotInRepositories'
+        $r.MachineState | Should -Be 'untouched'
+        @($global:kpCalls) | Should -Not -Contain 'stop'
+    }
+
     # ORACLE-UEK-UPDATE-1: the lab machine of 2026-11-14 - Oracle Linux 9.7 on
     # UEK R7 with ol9_UEKR8 enabled. The update runs, the machine restarts, and
     # it is read again: UEK R8 with a mana module goes on to the preparation.

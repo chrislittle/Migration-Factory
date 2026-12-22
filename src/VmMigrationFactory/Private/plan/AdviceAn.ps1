@@ -236,8 +236,10 @@ function Get-VmfManaReleaseListing {
                   update takes Red Hat 9.4 to 9.6 in place, so the image's
                   minor is a floor, not the release; a running release with no
                   minor whose major has a row with one.
-        unlisted  every other release: Ubuntu 18.04 and 20.04, Red Hat 8,
-                  Debian 11, SUSE 15 SP4. (A running Red Hat 9.4 is listed
+        unlisted  every other release: Ubuntu 18.04 and 20.04, Rocky Linux
+                  and AlmaLinux 8, Debian 11, SUSE 15 SP4. (A running Red Hat
+                  8.6 is listed since DRIFT-RHEL810-MANA-1, by the 8.10 row,
+                  as a running Red Hat 9.4 is listed
                   since AN-MANA-DRIVER-RULE-1: a normal update reaches 9.6,
                   so the table reader judges it by the 9.6 row - its kernel
                   is updated as a listed release's is.) A kernel of 6.14 or later
@@ -429,7 +431,7 @@ function Get-VmfManaUpgradeRelease {
         that it has a MANA driver - @{ distroId; version }, or $null.
     .DESCRIPTION
         The first release of the same distribution that Microsoft's MANA table
-        lists, above this one (Ubuntu 18.04 -> 22.04, Red Hat 8.10 -> 9.6,
+        lists, above this one (Ubuntu 18.04 -> 22.04, Rocky Linux 8.10 -> 9.6,
         Debian 11 -> 12, SUSE 15 SP4 -> 15.5). The targets step names it for a
         machine whose release has no MANA driver possible, which is not offered
         a size that can give MANA. $null for a distribution the table does not

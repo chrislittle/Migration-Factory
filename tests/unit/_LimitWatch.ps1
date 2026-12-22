@@ -166,3 +166,121 @@ function global:Assert-VmfEndedAtLimit {
     }
     $late | Should -BeLessOrEqual $SlackSeconds -Because ("the request ends at most $SlackSeconds s after a control timer of the same limit, summed over its limits (" + ($reports -join ' | ') + ')')
 }
+
+function global:Measure-VmfBoundedCall {
+    <#
+    .SYNOPSIS
+        LIMIT-WATCH-START-1: one bounded call beside a control watch that
+        starts as the call starts, and the end read as the call ends. A watch
+        made before InModuleScope, a mock or a thread job, or an end read
+        after Should or a mock, adds their time to the time past the control.
+        Call it where the call is made: inside InModuleScope, or inside a
+        pass-through mock. The call runs in the scope that called this, so it
+        sees that scope's variables, and a module's functions when it was
+        written inside InModuleScope.
+    .OUTPUTS
+        @{ Watch; Ended; Error; Output } and the fields that -Note gives. The
+        caller disposes Watch (after Assert-VmfEndedAtLimit). The error of the
+        call is kept in Error, not thrown. Output is the one object the call
+        wrote (a byte[] written with `, $bytes` stays one byte[]), or an array
+        of the objects it wrote, or $null. With -Rethrow (a pass-through
+        mock), the record goes only in -Record, each object the call wrote is
+        written on as it was (one byte[] stays one byte[]), and the error of
+        the call is thrown again.
+    .PARAMETER Note
+        Runs after the end is read, in the scope that called this, also when
+        the call threw. The hashtable it gives is added to the record: for
+        example @{ TimeoutMs = $TimeoutMs; HandedOff = $HandOff.Response } in a
+        mock, read after the call set them.
+    .EXAMPLE
+        $r = InModuleScope VmMigrationFactory -Parameters @{ f = $file } {
+            Measure-VmfBoundedCall -LimitMs 2000 -Bounded { Write-VmfTextDocumentIfVersion -Path $f ... }
+        }
+        try { $r.Error | Should -Not -BeNullOrEmpty; Assert-VmfEndedAtLimit -Watch $r.Watch -Ended $r.Ended }
+        finally { $r.Watch.Dispose() }
+    .EXAMPLE
+        # A pass-through mock, one record for each attempt:
+        Mock -ModuleName VmMigrationFactory Send-VmfStorageHttpRequest {
+            $call = @{ Method = $Method; Uri = $Uri; TimeoutMs = $TimeoutMs }
+            Measure-VmfBoundedCall -LimitMs $TimeoutMs -Record $global:Attempts -Rethrow -Bounded { & $global:RealSend @call }
+        }
+    .EXAMPLE
+        # A pass-through mock whose record also keeps facts of the call:
+        Mock -ModuleName VmMigrationFactory Read-VmfStorageHttpBytes {
+            Measure-VmfBoundedCall -LimitMs $TimeoutMs -Record $global:Bodies -Rethrow `
+                -Note { @{ TimeoutMs = $TimeoutMs; HandedOff = ($null -ne $HandOff -and $HandOff.Response -eq $true) } } `
+                -Bounded { & $global:RealRead -Response $Response -TimeoutMs $TimeoutMs -HandOff $HandOff }
+        }
+    #>
+    # The variables below are local to this function, and the call reads
+    # names from the scope that called it (a mock reads $call, $TimeoutMs).
+    # So each variable has a name no caller uses, and the parameters keep
+    # short names as aliases: none hides a caller's variable.
+    param(
+        [Parameter(Mandatory)][Alias('LimitMs')][int]$VmfBcLimitMs,
+        [Parameter(Mandatory)][Alias('Bounded')][scriptblock]$VmfBcBounded,
+        [Parameter()][Alias('Record')][System.Collections.IList]$VmfBcRecord,
+        [Parameter()][Alias('Rethrow')][switch]$VmfBcRethrow,
+        [Parameter()][Alias('Note')][scriptblock]$VmfBcNote
+    )
+    if ($VmfBcRethrow -and -not $PSBoundParameters.ContainsKey('VmfBcRecord')) {
+        throw 'Measure-VmfBoundedCall -Rethrow needs -Record: the test disposes each watch from that list.'
+    }
+    # Each object the call writes is kept as it came down the pipeline: an
+    # assignment then a plain write would split a byte[] written as one
+    # object (Read-VmfStorageHttpBytes writes `, $bytes`).
+    $vmfBcItems = [System.Collections.Generic.List[object]]::new()
+    $vmfBcError = $null
+    $vmfBcWatch = [VmfLimitWatch]::new($VmfBcLimitMs)
+    try {
+        & $VmfBcBounded | ForEach-Object { $vmfBcItems.Add($_) }
+        $vmfBcEnded = $vmfBcWatch.Now
+    }
+    catch {
+        $vmfBcEnded = $vmfBcWatch.Now
+        $vmfBcError = $_
+    }
+    $vmfBcOutput = switch ($vmfBcItems.Count) { 0 { $null } 1 { , $vmfBcItems[0] } default { , $vmfBcItems.ToArray() } }
+    $vmfBcResult = [pscustomobject]@{ Watch = $vmfBcWatch; Ended = $vmfBcEnded; Error = $vmfBcError; Output = $vmfBcOutput }
+    if ($PSBoundParameters.ContainsKey('VmfBcNote')) {
+        $vmfBcFields = & $VmfBcNote
+        foreach ($vmfBcKey in $vmfBcFields.Keys) { $vmfBcResult | Add-Member -NotePropertyName $vmfBcKey -NotePropertyValue $vmfBcFields[$vmfBcKey] }
+    }
+    if ($PSBoundParameters.ContainsKey('VmfBcRecord')) { $VmfBcRecord.Add($vmfBcResult) | Out-Null }
+    if (-not $VmfBcRethrow) { return $vmfBcResult }
+    if ($null -ne $vmfBcError) { throw $vmfBcError }
+    foreach ($vmfBcItem in $vmfBcItems) { Write-Output -NoEnumerate $vmfBcItem }
+}
+
+function global:Wait-VmfThreadJobStarted {
+    <#
+    .SYNOPSIS
+        LIMIT-WATCH-START-1: gives the thread job back when it has started,
+        within -LimitMs. With -Ready, started means the job set that signal
+        (put it where the job is ready, for example before a test server's
+        accept loop); with none, the job's state is no longer NotStarted
+        (Start-ThreadJob gives every job back NotStarted). A job that has not
+        started in the limit is removed, and the test fails with -What: a
+        test that goes on bounds something else, and can pass with nothing
+        measured.
+    #>
+    param(
+        [Parameter(Mandatory)][System.Management.Automation.Job]$Job,
+        [Parameter()][System.Threading.ManualResetEventSlim]$Ready,
+        [Parameter()][int]$LimitMs = 30000,
+        [Parameter(Mandatory)][string]$What
+    )
+    if ($PSBoundParameters.ContainsKey('Ready')) {
+        $started = $Ready.Wait($LimitMs)
+    }
+    else {
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($Job.JobStateInfo.State -eq 'NotStarted' -and $clock.ElapsedMilliseconds -lt $LimitMs) { [System.Threading.Thread]::Sleep(10) }
+        $started = $Job.JobStateInfo.State -ne 'NotStarted'
+    }
+    if (-not $started) {
+        Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue
+        throw ('{0} did not start in {1} s: the test cannot measure what it bounds.' -f $What, ($LimitMs / 1000).ToString([System.Globalization.CultureInfo]::InvariantCulture))
+    }
+    $Job
+}

@@ -24,7 +24,7 @@
 #
 # Microsoft's per-distribution table is NOT the signal either: it lists the
 # RECOMMENDED kernel, and leaves out distributions that do run MANA (Ubuntu
-# 20.04, RHEL 8). The kernel either carries the driver or it does not.
+# 20.04). The kernel either carries the driver or it does not.
 BeforeAll {
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
     Import-Module (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') -Force
@@ -342,7 +342,10 @@ Describe 'RHEL8-MANA-1: Microsoft''s MANA table decides, not the module alone' {
 
     It 'and an earlier release, or one it never lists, is not covered' {
         InModuleScope VmMigrationFactory {
-            Find-VmfManaTableEntry -DistroId 'rhel' -DistroVersion '8.10' -Kernel '4.18.0-553.134.1.el8_10.x86_64' | Should -BeNullOrEmpty
+            # DRIFT-RHEL810-MANA-1 (2026-12-21): Microsoft added a Red Hat 8.10
+            # row, so Red Hat 8.10 is no longer the example here. Rocky Linux
+            # 8.10 has no row of its major.
+            Find-VmfManaTableEntry -DistroId 'rocky' -DistroVersion '8.10' -Kernel '4.18.0-553.134.1.el8_10.x86_64' | Should -BeNullOrEmpty
             Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion '15.4' -Kernel '5.14.21-150400.24.1' | Should -BeNullOrEmpty
             Find-VmfManaTableEntry -DistroId 'sles' -DistroVersion '15.8' -Kernel '6.4.0-150800.1' | Should -BeNullOrEmpty
             Find-VmfManaTableEntry -DistroId 'ubuntu' -DistroVersion '20.04' -Kernel '5.15.0-1070-azure' | Should -BeNullOrEmpty
@@ -361,11 +364,21 @@ Describe 'RHEL8-MANA-1: Microsoft''s MANA table decides, not the module alone' {
         }
     }
 
-    It 'Red Hat 8.10 - the lab machine - has the module and is NOT supported for MANA' {
+    # DRIFT-RHEL810-MANA-1 (2026-12-21): rewritten. It said the lab's Red Hat
+    # 8.10 was NOT supported for MANA, because Microsoft's table had no Red Hat
+    # 8 row. The table now lists Red Hat 8.10 from kernel 4.18.0-553.200.1. The
+    # lab kernel, 553.134.1, is below it: that is why mana loaded and bound
+    # nothing, and it agrees with the new row. So the release is listed (the
+    # module reads 'present'), and the floor check FAILs that kernel - the
+    # machine is offered Update the kernel. Rocky Linux 8.10 stays unlisted.
+    It 'Red Hat 8.10 - the lab machine - is listed, and its kernel is below Microsoft''s minimum' {
         InModuleScope VmMigrationFactory {
             $out = [pscustomobject]@{ checks = @([pscustomobject]@{ name = 'mana module available'; status = 'PASS' }) }
             $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'rhel'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.134.1.el8_10.x86_64' }
-            Get-VmfManaDriverPresence -GuestOutput $out -Os 'Linux' -Facts $facts | Should -Be 'unlisted'
+            Get-VmfManaDriverPresence -GuestOutput $out -Os 'Linux' -Facts $facts | Should -Be 'present'
+            (Get-VmfDriverJudgement -Facts $facts -TargetIsBoost $true).Status | Should -Be 'FAIL'
+            $rocky = [pscustomobject]@{ os = 'Linux'; distroId = 'rocky'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.134.1.el8_10.x86_64' }
+            Get-VmfManaDriverPresence -GuestOutput $out -Os 'Linux' -Facts $rocky | Should -Be 'unlisted'
         }
     }
 
@@ -432,9 +445,17 @@ Describe 'RHEL8-MANA-1: Microsoft''s MANA table decides, not the module alone' {
     }
 }
 
+# DRIFT-RHEL810-MANA-1 (2026-12-21): rewritten. These runs read the lab's Red
+# Hat 8.10 as a release Microsoft does not list ('unlisted'). Microsoft now
+# lists Red Hat 8.10 from kernel 4.18.0-553.200.1, and the lab kernel
+# (553.134.1) is below it. So GUEST_PREP stops on the floor check, before
+# anything is touched, with driverBelowFloor - choose Update the kernel, which
+# can reach the minimum here. The 'unlisted' path is still run, on Rocky Linux
+# 8.10, which Microsoft does not list.
 Describe 'RHEL8-MANA-1: RUN the step that decides, for the lab''s Red Hat 8.10' {
     BeforeEach {
         $script:runPath = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-r8-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+        $script:r8Distro = 'rhel'
         InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } { Initialize-VmfRun -RunPath $rp -RunId 'r8-test' | Out-Null }
         Mock -ModuleName VmMigrationFactory Start-VmfVm { }
         Mock -ModuleName VmMigrationFactory Invoke-VmfGuestScriptOnVm {
@@ -442,7 +463,7 @@ Describe 'RHEL8-MANA-1: RUN the step that decides, for the lab''s Red Hat 8.10' 
                 return [pscustomobject]@{ schema = 'vmf.guest/2'; script = 'mana-check.sh'; version = '1.1.0'; os = 'Red Hat Enterprise Linux 8.10 (Ootpa)'
                     result = 'READY'; warnings = @()
                     checks = @([pscustomobject]@{ name = 'mana module available'; status = 'PASS'; detail = 'mana.ko.xz' })
-                    facts = [pscustomobject]@{ os = 'Linux'; kernelVersion = '4.18.0-553.134.1.el8_10.x86_64'; distroId = 'rhel'; distroVersion = '8.10'; fabric = 'none' } }
+                    facts = [pscustomobject]@{ os = 'Linux'; kernelVersion = '4.18.0-553.134.1.el8_10.x86_64'; distroId = $script:r8Distro; distroVersion = '8.10'; fabric = 'none' } }
             }
             [pscustomobject]@{ schema = 'vmf.guest/2'; script = $ScriptName; version = '1'; os = 'Red Hat Enterprise Linux 8.10 (Ootpa)'
                 result = 'READY'; warnings = @(); checks = @() }
@@ -450,30 +471,38 @@ Describe 'RHEL8-MANA-1: RUN the step that decides, for the lab''s Red Hat 8.10' 
     }
     AfterEach { if (Test-Path $script:runPath) { Remove-Item $script:runPath -Recurse -Force } }
 
-    # AN-MANA-DRIVER-RULE-1: rewritten. It went on with accelerated networking
-    # kept off; now it stops and asks, before anything is touched, like a
-    # machine with it on.
-    It 'off before: it stops and asks, before anything is touched - never kept off' {
+    It 'Red Hat 8.10, <When>: it stops on the kernel minimum, before anything is touched, and the advice is Update the kernel' -ForEach @(
+        @{ When = 'off before'; On = $false; Floor = $null }, @{ When = 'on before'; On = $true; Floor = 'stop' }
+    ) {
+        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath; on = $On; floor = $Floor } {
+            $plan = if ($floor) { Global:AnPlan -OnFloor $floor } else { Global:AnPlan }
+            $ctx = New-VmfContext -PlanEntry $plan -RunPath $rp -RunId 'r8-test'
+            New-VmfStateDoc -RunPath $rp -RunId 'r8-test' -VmId $ctx.VmId | Out-Null
+            Save-VmfCapturedFacts -Context $ctx -Facts @{ vmConfig = @{ nics = (Global:AnNics $on) } }
+            $r = Invoke-VmfStepGuestPrep -Context $ctx
+            $r.Next | Should -Be 'NEEDS_DECISION'
+            $r.Reason | Should -Be 'driverBelowFloor'
+            $r.MachineState | Should -Be 'untouched'
+            $r.Detail | Should -Match ([regex]::Escape('4.18.0-553.200.1'))
+            (Read-VmfStateDoc -RunPath $rp -VmId $ctx.VmId).captured.driver.status | Should -Be 'FAIL'
+        }
+    }
+
+    # AN-MANA-DRIVER-RULE-1: never kept off; stop and ask. Now on Rocky Linux
+    # 8.10, the release on this path that Microsoft does not list.
+    It 'Rocky Linux 8.10, off before: it stops and asks as an unlisted release, before anything is touched - never kept off' {
+        $script:r8Distro = 'rocky'
         InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
             $ctx = New-VmfContext -PlanEntry (Global:AnPlan) -RunPath $rp -RunId 'r8-test'
             New-VmfStateDoc -RunPath $rp -RunId 'r8-test' -VmId $ctx.VmId | Out-Null
             Save-VmfCapturedFacts -Context $ctx -Facts @{ vmConfig = @{ nics = (Global:AnNics $false) } }
             $r = Invoke-VmfStepGuestPrep -Context $ctx
             $r.Next | Should -Be 'NEEDS_DECISION'
+            $r.Reason | Should -Be 'releaseNotListedForMana'
+            $r.Detail | Should -Match 'Microsoft'
             $saved = (Read-VmfStateDoc -RunPath $rp -VmId $ctx.VmId).captured.acceleratedNetworking
             $saved.manaDriver | Should -Be 'unlisted'
             $saved.policy | Should -Not -Be 'preserve'
-        }
-    }
-
-    It 'on before: it stops and asks, before anything is touched' {
-        InModuleScope VmMigrationFactory -Parameters @{ rp = $script:runPath } {
-            $ctx = New-VmfContext -PlanEntry (Global:AnPlan -OnFloor 'stop') -RunPath $rp -RunId 'r8-test'
-            New-VmfStateDoc -RunPath $rp -RunId 'r8-test' -VmId $ctx.VmId | Out-Null
-            Save-VmfCapturedFacts -Context $ctx -Facts @{ vmConfig = @{ nics = (Global:AnNics $true) } }
-            $r = Invoke-VmfStepGuestPrep -Context $ctx
-            $r.Next | Should -Be 'NEEDS_DECISION'
-            $r.Detail | Should -Match 'Microsoft'
         }
     }
 }

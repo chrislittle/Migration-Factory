@@ -28,7 +28,12 @@ use strict;
 use warnings;
 use IO::Socket::INET;
 use IO::Select;
-use Time::HiRes qw(time);
+# SHELL-STANDIN-LIMIT-1: the held time is counted on CLOCK_MONOTONIC, a clock
+# that only moves forward. Before, it was Time::HiRes::time, the wall clock,
+# which a clock step moves. A perl with no CLOCK_MONOTONIC stops here, and
+# the harness says NO SERVER with this error.
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+sub now { return clock_gettime(CLOCK_MONOTONIC); }
 
 $SIG{PIPE} = 'IGNORE';
 # The server ends by itself after 120 seconds, so a test that stops before
@@ -47,7 +52,7 @@ my $body = '{"vmSize":"Standard_D2s_v5","securityProfile":{"securityType":"Trust
 # The time from the request to now, appended to <portfile>.held.
 sub held {
     my $t0 = shift;
-    if (open(my $h, '>>', "$portfile.held")) { printf $h "%d\n", (time() - $t0) * 1000; close $h; }
+    if (open(my $h, '>>', "$portfile.held")) { printf $h "%d\n", (now() - $t0) * 1000; close $h; }
 }
 
 # Hold the connection until the client closes it.
@@ -68,7 +73,7 @@ sub gone {
 while (my $c = $srv->accept) {
     $c->autoflush(1);
     while (defined(my $line = <$c>)) { last if $line =~ /^\r?\n$/; }
-    my $t0 = time();
+    my $t0 = now();
     if (open(my $log, '>>', "$portfile.log")) { print $log "request\n"; close $log; }
     if ($mode eq 'ok') {
         print $c "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " . length($body) . "\r\nConnection: close\r\n\r\n$body";
