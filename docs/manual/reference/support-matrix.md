@@ -233,6 +233,7 @@ The Intel v5, AMD v5, AMD v6 and Bsv2 sizes can also give the Mellanox adapter. 
 | Oracle Linux | 10 | 6.12.0-108 |
 | Rocky Linux | 9.6 | 5.14.0-570.52.1 |
 | Rocky Linux | 10.0 | 6.12.0-108 |
+| Red Hat Enterprise Linux | 8.10 | 4.18.0-553.200.1 |
 | Red Hat Enterprise Linux | 9.6 | 5.14.0-570.52.1 |
 | Red Hat Enterprise Linux | 10.0 | 6.12.0-108 |
 | SUSE Linux Enterprise Server | 15.5 | 5.14.21-150500.55.121.2 |

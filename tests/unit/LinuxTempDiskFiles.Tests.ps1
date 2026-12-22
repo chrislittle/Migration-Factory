@@ -34,6 +34,9 @@ BeforeAll {
     $script:bash = @(@(Get-Command bash -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source) +
         @(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Git' 'bin' 'bash.exe' }) |
         Where-Object { $_ -and (Test-Path $_) -and $_ -notmatch 'WindowsApps|System32' }) | Select-Object -First 1
+    # SHELL-STANDIN-LIMIT-1: this bash runs through Invoke-VmfTestBash, with
+    # its time limit; the same bash and the same path form as before.
+    $script:bashChoice = if ($script:bash) { Select-VmfTestBash -OnWindows ([bool]$IsWindows) -Want 'git' -GitBash $script:bash -NativeBash $script:bash }
 
     function Global:LtCtx([string]$Os = 'Linux', [string]$From = 'scsi-temp', [string]$To = 'nvme-temp', [string]$OnData = 'stop') {
         @{ Plan = [pscustomobject]@{
@@ -88,7 +91,7 @@ BeforeAll {
     function Script:LtRun([string]$Work) {
         $rootUnix = Script:LtUnix (Join-Path $Work 'root')
         $unixScript = Script:LtUnix $script:scriptFile
-        $out = & $script:bash -c "VMF_TEST_ROOT='$rootUnix' bash '$unixScript' 2>/dev/null"
+        $out = Invoke-VmfTestBash -Bash $script:bashChoice -ArgumentList @('-c', "VMF_TEST_ROOT='$rootUnix' bash '$unixScript' 2>/dev/null")
         ($out | Out-String).Trim()
     }
     function Script:LtDoc([string]$Json) {
@@ -327,7 +330,7 @@ Describe 'LINUX-TEMP-DISK-FILES-1: temp-disk-content.sh on a stand-in machine' -
         $script:work = Script:LtWork -Mounts @('/dev/disk/azure/resource /mnt ext4 rw 0 0') -Items @{ '/mnt' = @('lost+found/') }
         # Names Windows cannot hold: made through bash, which maps them.
         $mnt = Script:LtUnix (Join-Path $script:work 'root' 'mnt')
-        & $script:bash -c ("cd '$mnt' && printf x > 'a" + '"' + "b' && printf x > `"`$(printf 'c%bd' '\011')`"") | Out-Null
+        Invoke-VmfTestBash -Bash $script:bashChoice -ArgumentList @('-c', ("cd '$mnt' && printf x > 'a" + '"' + "b' && printf x > `"`$(printf 'c%bd' '\011')`"")) | Out-Null
         $doc = Script:LtDoc (Script:LtRun $script:work)
         $doc.result | Should -Be 'NEEDS_PREP'
         @($doc.warnings).Count | Should -Be 2

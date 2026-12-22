@@ -30,6 +30,10 @@
 # only the names in WSLENV across, so Invoke-VmfTestBash adds them there. The
 # values pass as they are; give a path in the bash form.
 
+# SHELL-STANDIN-LIMIT-1: Invoke-VmfTestBash starts bash through the one
+# bounded way a test starts a program.
+. (Join-Path $PSScriptRoot '_BoundedProcess.ps1')
+
 function Get-VmfGitBashPath {
     # Git's bash, never a WSL launcher in System32 or WindowsApps (with no
     # distribution, those print nothing). The search the tests made before.
@@ -143,27 +147,63 @@ function ConvertTo-VmfTestBashPath {
 }
 
 function Invoke-VmfTestBash {
-    # Runs the chosen bash with these arguments and these variables. The
-    # variables are set for the call and put back after it. stdout and stderr
-    # stay apart (use 2>&1 at the call), and $LASTEXITCODE is the script's.
+    # Runs the chosen bash with these arguments and these variables, and gives
+    # back what a native call gives: each stdout line as a string, each stderr
+    # line on the error stream (use 2>&1 or 2>$null at the call), and
+    # $LASTEXITCODE as the script's exit code. The variables are set for bash
+    # only; a variable given '' or $null is not set in bash.
+    #
+    # SHELL-STANDIN-LIMIT-1: the call has a time limit, TimeoutSeconds (300
+    # when the test gives none). Before, `& $Bash.Exe` waited for ever: a bash
+    # that hung held the test file, its CI share and every builder waiting for
+    # a suite slot, and no line named bash. At the limit the bash process tree
+    # is killed (Invoke-VmfBoundedProcess) and the call throws with what bash
+    # wrote. Not the same as the native call: stderr comes after stdout, not
+    # mixed with it in the order bash wrote it. Under Git's bash a process
+    # that bash started after a fork can outlive the kill
+    # (TEST-BASH-KILL-ORPHAN-1).
     param(
         [Parameter(Mandatory)][string[]]$ArgumentList,
         [hashtable]$Environment = @{},
-        $Bash = (Get-VmfTestBash)
+        $Bash = (Get-VmfTestBash),
+        [ValidateRange(1, 3600)][int]$TimeoutSeconds = 300
     )
     if (-not $Bash) { throw 'TEST-BASH-WSL-1: no bash on this machine. Give the test a -Skip that asks Get-VmfTestBash.' }
-    $names = @($Environment.Keys | ForEach-Object { "$_" })
-    $saved = @{}
-    foreach ($n in @($names + 'WSLENV')) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
-    try {
-        foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, [string]$Environment[$n]) }
-        if ($Bash.Kind -eq 'wsl' -and $names.Count) {
-            $across = @(@("$($saved['WSLENV'])" -split ':' | Where-Object { $_ }) + $names) | Select-Object -Unique
-            [Environment]::SetEnvironmentVariable('WSLENV', ($across -join ':'))
-        }
-        & $Bash.Exe @($Bash.Prefix) @ArgumentList
+    $vars = @{}
+    $set = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in @($Environment.Keys)) {
+        $v = $Environment[$k]
+        if ($null -eq $v -or "$v" -eq '') { $vars["$k"] = $null }
+        else { $vars["$k"] = [string]$v; $set.Add("$k") }
     }
-    finally {
-        foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+    # WSL takes only the names in WSLENV across. A name with no value stays
+    # out of it: WSL sets a name it lists and Windows does not hold to ''.
+    if ($Bash.Kind -eq 'wsl' -and $set.Count) {
+        $across = @(@("$([Environment]::GetEnvironmentVariable('WSLENV'))" -split ':' | Where-Object { $_ }) + $set) | Select-Object -Unique
+        $vars['WSLENV'] = $across -join ':'
     }
+    $r = Invoke-VmfBoundedProcess -FilePath $Bash.Exe -ArgumentList (@($Bash.Prefix) + @($ArgumentList)) -Environment $vars -TimeoutSeconds $TimeoutSeconds
+    if ($r.TimedOut) {
+        $global:LASTEXITCODE = -1
+        throw "SHELL-STANDIN-LIMIT-1: the test bash did not end in $TimeoutSeconds seconds, and it was stopped. Arguments: [$($ArgumentList -join '] [')]. What it wrote: $($r.Text)"
+    }
+    $global:LASTEXITCODE = $r.ExitCode
+    # A process that bash left running can hold a pipe open; the native call
+    # then waited for ever. Here the read ends after 10 seconds, and the call
+    # says so rather than give back part of the output.
+    if ($null -eq $r.Output -or $null -eq $r.Error) {
+        throw "SHELL-STANDIN-LIMIT-1: the test bash ended, but a process it started kept its output open. Arguments: [$($ArgumentList -join '] [')]. What it wrote: $($r.Text)"
+    }
+    foreach ($line in (ConvertTo-VmfTestBashLines $r.Output)) { $line }
+    foreach ($line in (ConvertTo-VmfTestBashLines $r.Error)) { Write-Error -Message $line -ErrorAction Continue }
+}
+
+function ConvertTo-VmfTestBashLines {
+    # Pure: a program's output as the lines a native call gives: split at each
+    # line break (LF, CRLF or CR), with no line for a last line break.
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    if (-not $Text) { return }
+    $lines = $Text -split '\r\n|\r|\n'
+    if ($Text -match '(\r\n|\r|\n)$') { $lines = $lines[0..($lines.Count - 2)] }
+    $lines
 }

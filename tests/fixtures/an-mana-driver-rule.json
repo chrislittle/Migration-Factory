@@ -66,11 +66,11 @@
       "words": ["Ubuntu 20.04", "Ubuntu 22.04"]
     },
     {
-      "name": "Intel, Red Hat 8.10: not moved; the release to upgrade to is 9.6",
+      "name": "Intel, Red Hat 8.10: Microsoft lists it for MANA since 2026-12-21 (DRIFT-RHEL810-MANA-1), so it is offered v5, v6 and v7 with the kernel update",
       "catalog": "d",
       "vm": { "size": "Standard_D2s_v4", "os": "Linux", "agent": ["redhat", "8.10"], "image": ["RedHat", "RHEL", "8_10"], "primary": true },
-      "expect": { "offered": [], "refused": { "v5": "no-mana-driver", "v6": "no-mana-driver", "v7": "no-mana-driver" }, "start": { "current": null, "extended": null }, "listing": "unlisted", "manaUpgrade": { "distroId": "rhel", "version": "9.6" } },
-      "words": ["Red Hat Enterprise Linux 8.10", "Red Hat Enterprise Linux 9.6"]
+      "expect": { "offered": ["v5", "v6", "v7"], "refused": {}, "start": { "current": "v6", "extended": "v5" }, "listing": "listed", "manaUpgrade": null },
+      "words": []
     },
     {
       "name": "Intel, Debian 11: not moved; the release to upgrade to is 12",
@@ -113,6 +113,13 @@
       "vm": { "size": "Standard_D2s_v4", "os": "Linux", "agent": ["", ""], "image": ["Canonical", "UbuntuServer", "18.04-LTS"], "primary": true },
       "expect": { "offered": ["v5", "v6", "v7"], "refused": {}, "start": { "current": "v6", "extended": "v5" }, "listing": "unlisted", "manaUpgrade": null },
       "words": []
+    },
+    {
+      "name": "Intel, Rocky Linux 8.10: Microsoft lists no Rocky Linux 8 release, so not moved; the release to upgrade to is 9.6",
+      "catalog": "d",
+      "vm": { "size": "Standard_D2s_v4", "os": "Linux", "agent": ["rocky", "8.10"], "image": ["", "", ""], "primary": true },
+      "expect": { "offered": [], "refused": { "v5": "no-mana-driver", "v6": "no-mana-driver", "v7": "no-mana-driver" }, "start": { "current": null, "extended": null }, "listing": "unlisted", "manaUpgrade": { "distroId": "rocky", "version": "9.6" } },
+      "words": ["Rocky Linux 8.10", "Rocky Linux 9.6"]
     }
   ]
 }

@@ -23,12 +23,35 @@ BeforeAll {
         foreach ($name in $Files.Keys) { Set-Content (Join-Path $dir $name) $Files[$name] }
         $dir
     }
+    # TEST-SILENT-CARRY-ON-1: every nested pwsh run of this file goes through
+    # the shared bounded helper (_BoundedProcess.ps1). A run started with `&`
+    # had no limit, so a nested tool that hung held this file, its share of
+    # CI and every suite slot, with no line that named it. The arguments are
+    # as `&` took them (a simple function: -NoProfile reaches $args as text);
+    # the answer is the text the run wrote, stdout then stderr, and
+    # $LASTEXITCODE is its exit code, as after `&`. A run that does not end in
+    # the limit is killed with its children, and the test fails with its text.
+    . (Join-Path $PSScriptRoot '_BoundedProcess.ps1')
+    $global:PpChildLimitSeconds = 600
+    function Global:Invoke-PpChild {
+        $childArgs = @($args | ForEach-Object { [string]$_ })
+        $r = Invoke-VmfBoundedProcess -FilePath (Get-Process -Id $PID).Path -ArgumentList $childArgs `
+            -TimeoutSeconds $global:PpChildLimitSeconds -WorkingDirectory (Get-Location).ProviderPath
+        if ($r.TimedOut) {
+            throw ("The nested run 'pwsh {0}' did not end in {1} s, so it was stopped with its children. It wrote: {2}" -f ($childArgs -join ' '), $global:PpChildLimitSeconds, $r.Text)
+        }
+        $global:LASTEXITCODE = $r.ExitCode
+        $r.Text
+    }
     function Global:RunTool([string]$Dir, [int]$Groups) {
-        $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $Dir -Groups $Groups 2>&1 | Out-String
+        $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $Dir -Groups $Groups
         [pscustomobject]@{ Text = $out; Code = $LASTEXITCODE }
     }
 }
-AfterAll { Remove-Item 'function:\NewSuite', 'function:\RunTool' -ErrorAction SilentlyContinue }
+AfterAll {
+    Remove-Item 'function:\NewSuite', 'function:\RunTool', 'function:\Invoke-PpChild' -ErrorAction SilentlyContinue
+    Remove-Variable -Scope Global -Name PpChildLimitSeconds -ErrorAction SilentlyContinue
+}
 
 Describe 'CI-SPEED-3: how the files are shared out' {
 
@@ -163,7 +186,7 @@ $env:VMF_TEST_AZURE_GUARD = $null
 '@
         $probeFile = Join-Path $script:floorDir 'probe.ps1'
         Set-Content $probeFile $probe
-        $script:floorRun = & (Get-Process -Id $PID).Path -NoProfile -File $probeFile $script:tool $script:floorDir 2>&1 | Out-String
+        $script:floorRun = Invoke-PpChild -NoProfile -File $probeFile $script:tool $script:floorDir
         $script:floorText = (RunTool $script:floorDir 1).Text
     }
     AfterAll { if ($script:floorDir) { Remove-Item $script:floorDir -Recurse -Force -ErrorAction SilentlyContinue } }
@@ -227,7 +250,7 @@ $env:TEMP = $args[2]; $env:TMP = $args[2]; $env:TMPDIR = $args[2]
 '@
         $probeFile = Join-Path $script:callerTemp 'probe.ps1'
         Set-Content $probeFile $probe
-        $script:tempRun = & (Get-Process -Id $PID).Path -NoProfile -File $probeFile $script:tool $script:tempSuite $script:callerTemp 2>&1 | Out-String
+        $script:tempRun = Invoke-PpChild -NoProfile -File $probeFile $script:tool $script:tempSuite $script:callerTemp
         $script:seenFiles = @(Get-ChildItem $script:callerTemp -Filter 'seen-*.txt')
         $script:scratchRoot = [System.IO.Path]::GetFullPath((Join-Path $script:callerTemp 'vmf-tests')) + [System.IO.Path]::DirectorySeparatorChar
     }
@@ -292,7 +315,7 @@ $env:TEMP = $args[2]; $env:TMP = $args[2]; $env:TMPDIR = $args[2]
 '@
         $probeFile = Join-Path $script:oldTemp 'probe.ps1'
         Set-Content $probeFile $probe
-        $script:oldRun = & (Get-Process -Id $PID).Path -NoProfile -File $probeFile $script:tool $script:oldSuite $script:oldTemp 2>&1 | Out-String
+        $script:oldRun = Invoke-PpChild -NoProfile -File $probeFile $script:tool $script:oldSuite $script:oldTemp
         $script:oldRoot = $root
     }
     AfterAll {
@@ -437,7 +460,7 @@ $env:TEMP = $args[2]; $env:TMP = $args[2]; $env:TMPDIR = $args[2]
             if ($histories[$i].Count) { $histories[$i] | ConvertTo-Json | Set-Content (Join-Path $temp 'vmf-test-seconds.json') }
             $probeFile = Join-Path $temp 'probe.ps1'
             Set-Content $probeFile $probe
-            $script:shardRuns += (& (Get-Process -Id $PID).Path -NoProfile -File $probeFile $script:tool $script:shardSuite $temp ($i + 1) 2>&1 | Out-String)
+            $script:shardRuns += (Invoke-PpChild -NoProfile -File $probeFile $script:tool $script:shardSuite $temp ($i + 1))
             Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
         }
         $script:shardNames = @($sizes.Keys)
@@ -497,7 +520,7 @@ Describe 'ON-DEMAND-RUNNERS-1: a test file in a folder below the test folder run
         }
         # CI: three shares, each in its own process.
         $script:subShards = @(for ($i = 1; $i -le 3; $i++) {
-                & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $script:subSuite -Groups 1 -Shard $i -ShardCount 3 2>&1 | Out-String
+                Invoke-PpChild -NoProfile -File $script:tool -TestPath $script:subSuite -Groups 1 -Shard $i -ShardCount 3
             })
     }
     AfterAll {
@@ -578,19 +601,19 @@ Describe 'CI-SHARD-1: a share that cannot run fails' {
     AfterAll { if ($script:smallSuite) { Remove-Item $script:smallSuite -Recurse -Force -ErrorAction SilentlyContinue } }
 
     It 'a share with no files fails and says so, rather than passing with nothing run' {
-        $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $script:smallSuite -Shard 3 -ShardCount 3 2>&1 | Out-String
+        $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $script:smallSuite -Shard 3 -ShardCount 3
         $LASTEXITCODE | Should -Not -Be 0
         $out | Should -Match 'Shard 3 of 3 has no test files'
     }
 
     It 'a share number past the count fails' {
-        $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $script:smallSuite -Shard 3 -ShardCount 2 2>&1 | Out-String
+        $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $script:smallSuite -Shard 3 -ShardCount 2
         $LASTEXITCODE | Should -Not -Be 0
         $out | Should -Match 'Give -Shard from 1 to 2\.'
     }
 
     It 'a share number with no count fails' {
-        $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $script:smallSuite -Shard 1 2>&1 | Out-String
+        $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $script:smallSuite -Shard 1
         $LASTEXITCODE | Should -Not -Be 0
         $out | Should -Match 'Give -ShardCount with -Shard\.'
     }
@@ -800,10 +823,10 @@ param($TestPath, $PesterVersion, $Shard, $ShardCount, $GitHubOutputName)
 "CALLED bound=[$((@($PSBoundParameters.Keys) | Sort-Object) -join ',')] TestPath=$TestPath Shard=$Shard ShardCount=$ShardCount Output=$GitHubOutputName"
 '@
             $runner = Join-Path $sandbox 'tools' 'Invoke-VmfTests.ps1'
-            $out = & (Get-Process -Id $PID).Path -NoProfile -File $runner -TestsOnly -Shard 2 -ShardCount 4 -GitHubOutputName split_2 2>&1 | Out-String
+            $out = Invoke-PpChild -NoProfile -File $runner -TestsOnly -Shard 2 -ShardCount 4 -GitHubOutputName split_2
             $LASTEXITCODE | Should -Be 0 -Because $out
             $out | Should -Match ([regex]::Escape('CALLED bound=[GitHubOutputName,PesterVersion,Shard,ShardCount,TestPath] TestPath=tests/unit Shard=2 ShardCount=4 Output=split_2'))
-            $out = & (Get-Process -Id $PID).Path -NoProfile -File $runner -TestsOnly 2>&1 | Out-String
+            $out = Invoke-PpChild -NoProfile -File $runner -TestsOnly
             $LASTEXITCODE | Should -Be 0 -Because $out
             $out | Should -Match ([regex]::Escape('CALLED bound=[PesterVersion,TestPath] TestPath=tests/unit Shard= ShardCount= Output='))
         }
@@ -820,23 +843,47 @@ Describe 'TIMING-TESTS-SWEEP-1: the tests that bound a time run in one group alo
 
     BeforeAll {
         # Each test writes one file per run: its name, the group it ran in, its
-        # process and when it started and ended (UTC ticks).
+        # process and when it started and ended (Stopwatch timestamps).
         $script:tbMarks = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-tb-$([guid]::NewGuid().ToString('N').Substring(0,8))"
         New-Item -ItemType Directory -Path $script:tbMarks | Out-Null
-        $mark = { param($name, $sleep) "`$s = [DateTime]::UtcNow.Ticks; Start-Sleep -Milliseconds $sleep; Set-Content -LiteralPath (Join-Path '$($script:tbMarks)' ('$name-' + [guid]::NewGuid().ToString('N') + '.txt')) ('$name|' + `$env:VMF_TEST_PHASE + '|' + `$PID + '|' + `$s + '|' + [DateTime]::UtcNow.Ticks)" }
+        # TEST-SILENT-CARRY-ON-1: the times are Stopwatch.GetTimestamp(), the
+        # monotonic clock every process on the machine shares; the wall clock
+        # can step between two processes' marks. A test given a -peer says it
+        # started (a .started file), then waits, at most 60 s, until its peer
+        # says so too, and records whether it saw it. Each group starts its
+        # own pwsh and Pester, and on a cold runner one group started more
+        # than the 1.5 s sleep after the other, so "the groups ran at once"
+        # failed with nothing broken. Now two groups that run at once always
+        # see each other, and two that run one after the other never do.
+        $mark = {
+            param($name, $sleep, $peer)
+            $code = @'
+$s = [System.Diagnostics.Stopwatch]::GetTimestamp()
+Set-Content -LiteralPath (Join-Path '__MARKS__' '__NAME__.started') 'started'
+$saw = ''
+if ('__PEER__') {
+    $w = [System.Diagnostics.Stopwatch]::StartNew()
+    while (-not (Test-Path -LiteralPath (Join-Path '__MARKS__' '__PEER__.started')) -and $w.ElapsedMilliseconds -lt 60000) { Start-Sleep -Milliseconds 50 }
+    $saw = [string](Test-Path -LiteralPath (Join-Path '__MARKS__' '__PEER__.started'))
+}
+Start-Sleep -Milliseconds __SLEEP__
+Set-Content -LiteralPath (Join-Path '__MARKS__' ('__NAME__-' + [guid]::NewGuid().ToString('N') + '.txt')) ('__NAME__|' + $env:VMF_TEST_PHASE + '|' + $PID + '|' + $s + '|' + [System.Diagnostics.Stopwatch]::GetTimestamp() + '|' + $saw)
+'@
+            $code.Replace('__MARKS__', $script:tbMarks).Replace('__NAME__', $name).Replace('__PEER__', [string]$peer).Replace('__SLEEP__', [string]$sleep)
+        }
         $script:tbSuite = NewSuite @{
-            'SlowOne.Tests.ps1' = "Describe 'slow one' { It 'p1' { $(& $mark 'p1' 1500) } }"
-            'SlowTwo.Tests.ps1' = "Describe 'slow two' { It 'p2' { $(& $mark 'p2' 1500) } }"
+            'SlowOne.Tests.ps1' = "Describe 'slow one' { It 'p1' { $(& $mark 'p1' 1500 'p2') } }"
+            'SlowTwo.Tests.ps1' = "Describe 'slow two' { It 'p2' { $(& $mark 'p2' 1500 'p1') } }"
             'Mixed.Tests.ps1'   = "Describe 'mixed' { It 'plain' { $(& $mark 'plain' 1000) }; It 'bound' -Tag 'TimeBound' { $(& $mark 'bound' 1000) } }"
             'Whole.Tests.ps1'   = "Describe 'whole' -Tag TimeBound { It 'w1' { $(& $mark 'w1' 10) } }"
             # Pester reads a tag in any case, so the tool must too.
             'Lower.Tests.ps1'   = "Describe 'lower' { It 'l1' -Tag timebound { $(& $mark 'l1' 10) } }"
         }
-        $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $script:tbSuite -Groups 5 -ShowTimings 2>&1 | Out-String
+        $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $script:tbSuite -Groups 5 -ShowTimings
         $script:tbRun = [pscustomobject]@{ Text = $out; Code = $LASTEXITCODE }
         $script:tbRows = @(Get-ChildItem $script:tbMarks -Filter '*.txt' | ForEach-Object {
                 $f = (Get-Content -LiteralPath $_.FullName -Raw).Trim() -split '\|'
-                [pscustomobject]@{ Name = $f[0]; Phase = $f[1]; ProcessId = [int]$f[2]; Start = [long]$f[3]; End = [long]$f[4] } })
+                [pscustomobject]@{ Name = $f[0]; Phase = $f[1]; ProcessId = [int]$f[2]; Start = [long]$f[3]; End = [long]$f[4]; Saw = $f[5] } })
         $script:tbRow = { param($name) @($script:tbRows | Where-Object Name -eq $name) }
     }
     AfterAll {
@@ -868,6 +915,8 @@ Describe 'TIMING-TESTS-SWEEP-1: the tests that bound a time run in one group alo
         # A group for each file: the two slow files ran at once, else this
         # run proves nothing about groups that overlap.
         $p1 = (& $script:tbRow 'p1')[0]; $p2 = (& $script:tbRow 'p2')[0]
+        $p1.Saw | Should -Be 'True' -Because 'p1 saw p2 start while it waited: the groups ran at once'
+        $p2.Saw | Should -Be 'True' -Because 'p2 saw p1 start while it waited: the groups ran at once'
         ($p1.Start -lt $p2.End -and $p2.Start -lt $p1.End) | Should -BeTrue -Because 'the groups ran at once'
     }
 
@@ -972,7 +1021,7 @@ Describe 'TIMING-CHECKS-RETRY-ALONE-1: a timing test that fails runs again once,
             try {
                 foreach ($n in 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY') { [Environment]::SetEnvironmentVariable($n, $null) }
                 foreach ($n in $Env.Keys) { [Environment]::SetEnvironmentVariable($n, $Env[$n]) }
-                $out = & (Get-Process -Id $PID).Path -NoProfile -File $script:tool -TestPath $Dir -Groups 2 2>&1 | Out-String
+                $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $Dir -Groups 2
                 [pscustomobject]@{ Text = $out; Code = $LASTEXITCODE }
             }
             finally { foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) } }
@@ -1236,6 +1285,43 @@ Describe 'crash' {
             finally { Remove-Item $dir -Recurse -Force }
         }
 
+        # TEST-SILENT-CARRY-ON-1: a run that ends with no result and writes no
+        # error output. The tool read the empty error file as $null and threw,
+        # so it stopped with no total and no line that named the group.
+        It 'a second run that ends with no result and no error output: the run fails, and says so' {
+            $marks = $script:trMarks -replace "'", "''"
+            $body = @'
+Describe 'quiet' {
+    It 'a' -Tag TimeBound {
+        $before = @(Get-ChildItem -LiteralPath '__MARKS__' -Filter 'quietbound-*').Count
+        Set-Content -LiteralPath (Join-Path '__MARKS__' ('quietbound-' + [guid]::NewGuid().ToString('N'))) 'ran'
+        if ($before -gt 0) { [Environment]::Exit(3) }
+        10205 | Should -BeLessThan 8000
+    }
+}
+'@
+            $dir = NewSuite @{ 'Quiet.Tests.ps1' = $body.Replace('__MARKS__', $marks) }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 1 -Because $r.Text
+                TrRuns $script:trMarks 'quietbound' | Should -Be 2
+                $r.Text | Should -Match 'FAIL the group alone, run again \(1 files\) ended without a result, so every file it ran fails'
+                $r.Text | Should -Not -Match 'null-valued'
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
+        It 'a group at once that ends with no result and no error output: the run fails, and names the group' {
+            $dir = NewSuite @{ 'Quiet.Tests.ps1' = "Describe 'quiet' { It 'a' { [Environment]::Exit(0) } }" }
+            try {
+                $r = TrRun $dir
+                $r.Code | Should -Be 1 -Because $r.Text
+                $r.Text | Should -Match 'FAIL group 1 \(1 files\) ended without a result'
+                $r.Text | Should -Not -Match 'null-valued'
+            }
+            finally { Remove-Item $dir -Recurse -Force }
+        }
+
         It 'in GitHub Actions the warning is an annotation, and a line in the job summary' {
             $dir = NewSuite @{ 'Flaky.Tests.ps1' = "Describe 'flaky' {`n    $(TrTest $script:trMarks 'ghbound' -Tag TimeBound -FirstFails)`n}" }
             $summary = Join-Path $script:trMarks 'summary.md'
@@ -1250,5 +1336,254 @@ Describe 'crash' {
             }
             finally { Remove-Item $dir -Recurse -Force }
         }
+    }
+}
+
+# TEST-SILENT-CARRY-ON-1: no wait of the tool or of these tests is without a
+# limit. The tool waited for each group with WaitForExit() and no limit, and
+# these tests started the tool with `&`: a test that hung held the CI job to
+# its own time limit, with no line that named the group or the run.
+Describe 'TEST-SILENT-CARRY-ON-1: the waits on a group, and on a nested run, have a limit' {
+
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:tool, [ref]$null, [ref]$null)
+        foreach ($name in 'Wait-VmfTestGroups', 'Get-VmfGroupLimitFailure') {
+            $fn = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $name }, $true) | Select-Object -First 1
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+        $script:toolAst = $ast
+        # A stand-in of a group's process. It records each limit asked and
+        # each kill. One that ends answers at once. One that does not end
+        # uses up the whole time it is asked for, as a real wait does: a
+        # stand-in that answered at once let a phase limit that each group
+        # got in full pass (review of this item). -StaysAfterKill: the kill
+        # does not end it either (-KillThrows: the kill also throws). -Clock: a
+        # stand-in clock for Wait-VmfTestGroups that the wait moves forward.
+        $script:newStandIn = {
+            param([bool]$Ends, [switch]$StaysAfterKill, [switch]$KillThrows, [int]$Id = 4242, [object]$Clock)
+            $p = [pscustomobject]@{ Id = $Id; Clock = $Clock; Ends = $Ends; Stays = [bool]$StaysAfterKill; Throws = [bool]$KillThrows; Asked = [System.Collections.Generic.List[int]]::new(); Killed = [System.Collections.Generic.List[bool]]::new() }
+            $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {
+                param([int]$ms)
+                $this.Asked.Add($ms)
+                if ($this.Ends) { return $true }
+                # With a stand-in clock (-Clock), the wait moves that clock by exactly
+                # the time asked, and no real time passes.
+                if ($this.Clock) { $this.Clock.ElapsedMilliseconds += $ms } else { [System.Threading.Thread]::Sleep($ms) }
+                $false
+            }
+            $p | Add-Member -MemberType ScriptMethod -Name Kill -Value {
+                param([bool]$tree)
+                $this.Killed.Add($tree)
+                if (-not $this.Stays) { $this.Ends = $true }
+                if ($this.Throws) { throw [System.InvalidOperationException]::new('the stand-in kill failed') }
+            }
+            [pscustomobject]@{ Label = 'g'; TimedOut = $false; StillRunning = $false; Paths = @('C:\t\G.Tests.ps1'); Process = $p }
+        }
+    }
+
+    It 'a group that ends in the limit is not stopped' {
+        $g = & $script:newStandIn $true
+        Wait-VmfTestGroups -Group @($g) -LimitMinutes 1
+        $g.TimedOut | Should -BeFalse
+        $g.Process.Killed.Count | Should -Be 0
+        $g.Process.Asked.Count | Should -Be 1
+        $g.Process.Asked[0] | Should -BeGreaterThan 55000 -Because 'the wait asks for what is left of 60 s'
+        $g.Process.Asked[0] | Should -BeLessOrEqual 60000
+    }
+
+    It 'a group that does not end is stopped with its children and marked; the others are still waited for' {
+        $hung = & $script:newStandIn $false
+        $fine = & $script:newStandIn $true
+        Wait-VmfTestGroups -Group @($hung, $fine) -LimitMinutes 0.01
+        $hung.TimedOut | Should -BeTrue
+        $hung.StillRunning | Should -BeFalse -Because 'it ended after the kill'
+        @($hung.Process.Killed) | Should -Be @($true) -Because 'the whole process tree is stopped'
+        $hung.Process.Asked[0] | Should -BeLessOrEqual 600
+        $fine.TimedOut | Should -BeFalse
+        $fine.Process.Killed.Count | Should -Be 0
+        $fine.Process.Asked.Count | Should -Be 1
+    }
+
+    # Review of this item: each group got the whole limit in turn, and no
+    # test failed, because the stand-in answered at once. One limit for the
+    # phase: a second group that does not end gets only what is left.
+    It 'the limit is one for the phase: a second group that does not end is asked for only what is left of it' {
+        # A stand-in clock that only the waits move: on the real Stopwatch, a
+        # pause of 600 ms before the first read failed correct code (review).
+        $clock = [pscustomobject]@{ ElapsedMilliseconds = [long]0 }
+        $first = & $script:newStandIn $false -Clock $clock
+        $second = & $script:newStandIn $false -Clock $clock
+        Wait-VmfTestGroups -Group @($first, $second) -LimitMinutes 0.01 -Clock $clock
+        $first.Process.Asked[0] | Should -Be 600 -Because 'the phase had just started'
+        $second.Process.Asked[0] | Should -Be 0 -Because 'the first group used up the 600 ms of the phase'
+        $first.TimedOut | Should -BeTrue
+        $second.TimedOut | Should -BeTrue
+    }
+
+    # Review of this item: a kill that threw was hidden, and a process that
+    # was still there after it was read as stopped.
+    It 'a group still there after the kill is said, with its process id; the groups after it are still waited for' {
+        $stays = & $script:newStandIn $false -StaysAfterKill -KillThrows -Id 9911
+        $fine = & $script:newStandIn $true
+        Wait-VmfTestGroups -Group @($stays, $fine) -LimitMinutes 0.01
+        $stays.TimedOut | Should -BeTrue
+        $stays.StillRunning | Should -BeTrue -Because 'the wait after the kill did not see it end'
+        $fine.Process.Asked.Count | Should -Be 1 -Because 'the other results are kept'
+        $fine.TimedOut | Should -BeFalse
+        $f = Get-VmfGroupLimitFailure -Group $stays -LimitMinutes 0.01 -ErrorText "line one`n`nline two"
+        $f.name | Should -Be 'g did not end in 0.01 minutes, so it was stopped, and every file it ran fails. Its process 9911 was still there 10 s after the kill, and may still run'
+        @($f.why) | Should -Be @('Files: G.Tests.ps1', 'line one', 'line two')
+    }
+
+    It 'a kill that throws on a process that then ends is not said as still running' {
+        $ended = & $script:newStandIn $false -KillThrows
+        Wait-VmfTestGroups -Group @($ended) -LimitMinutes 0.01
+        $ended.TimedOut | Should -BeTrue
+        $ended.StillRunning | Should -BeFalse
+        $f = Get-VmfGroupLimitFailure -Group $ended -LimitMinutes 0.01 -ErrorText ''
+        $f.name | Should -Not -Match 'may still run'
+        @($f.why) | Should -Be @('Files: G.Tests.ps1')
+    }
+
+    It 'every wait of the tool on a group goes through Wait-VmfTestGroups: no WaitForExit with no limit' {
+        $bare = @($script:toolAst.FindAll({
+                    $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
+                    $args[0].Member.Extent.Text -eq 'WaitForExit' -and @($args[0].Arguments).Count -eq 0 }, $true))
+        $bare.Count | Should -Be 0 -Because ('a wait with no limit: ' + (($bare | ForEach-Object { "line $($_.Extent.StartLineNumber)" }) -join ', '))
+        $calls = @($script:toolAst.FindAll({
+                    $args[0] -is [System.Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Wait-VmfTestGroups' }, $true))
+        $calls.Count | Should -Be 3 -Because 'the groups at once, the group alone and its run again'
+    }
+
+    # Tagged TimeBound: the group must reach the test inside the 12 s limit.
+    It 'a test that hangs is stopped at the limit, the run fails and names its group, and the process is gone' -Tag TimeBound {
+        $hungPids = @()
+        $pidFile = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-hang-$([guid]::NewGuid().ToString('N').Substring(0, 8)).txt"
+        $body = @'
+Describe 'hang' {
+    It 'never ends' {
+        $info = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        foreach ($a in '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 600') { $info.ArgumentList.Add($a) }
+        $info.UseShellExecute = $false
+        $child = [System.Diagnostics.Process]::Start($info)
+        Set-Content -LiteralPath '__PIDFILE__' "$PID $($child.Id)"
+        Start-Sleep -Seconds 600
+    }
+}
+'@
+        $dir = NewSuite @{ 'Fine.Tests.ps1' = "Describe 'fine' { It 'a' { 1 | Should -Be 1 } }"; 'Hang.Tests.ps1' = $body.Replace('__PIDFILE__', $pidFile) }
+        $saved = $global:PpChildLimitSeconds
+        try {
+            # 12 s: far more than a group takes to start Pester and reach the
+            # test; a nested run that the limit does not stop fails at 300 s.
+            $global:PpChildLimitSeconds = 300
+            $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $dir -Groups 2 -GroupLimitMinutes 0.2
+            $LASTEXITCODE | Should -Be 1 -Because $out
+            $out | Should -Match 'did not end in 0\.2 minutes, so it was stopped, and every file it ran fails'
+            $out | Should -Match 'Files: Hang\.Tests\.ps1' -Because 'the failure names the files of the group'
+            $out | Should -Match '1 passed, 1 failed' -Because $out
+            Test-Path -LiteralPath $pidFile | Should -BeTrue -Because 'the test reached its sleep before the limit'
+            # The group's process, and the child its test started.
+            $hungPids = @((Get-Content -LiteralPath $pidFile -Raw).Trim() -split ' ' | ForEach-Object { [int]$_ })
+            $hungPids.Count | Should -Be 2
+            $gone = [System.Diagnostics.Stopwatch]::StartNew()
+            while ((Get-Process -Id $hungPids -ErrorAction SilentlyContinue) -and $gone.ElapsedMilliseconds -lt 30000) { Start-Sleep -Milliseconds 100 }
+            Get-Process -Id $hungPids[0] -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'the group was stopped'
+            Get-Process -Id $hungPids[1] -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'the group was stopped with its children'
+        }
+        finally {
+            $global:PpChildLimitSeconds = $saved
+            foreach ($id in $hungPids) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Review of this item: the group alone and its run again are each held
+    # to the limit too (a caller that passed 1440 minutes failed no test).
+    # Each test writes its result, then holds its process open with a
+    # thread that is not a background thread, as a hang after the result
+    # would: the run passes only if the limit stops the group. 30 s: far
+    # more than a group takes to start Pester and run one test; a run that
+    # the limit does not stop fails at 150 s.
+    Context 'the group alone and its run again are held to the limit' {
+
+        BeforeAll {
+            # Pester runs the test; then the process cannot end for 600 s.
+            $script:holdOpen = @'
+Add-Type -TypeDefinition 'public static class VmfHoldOpen { public static void Go() { var t = new System.Threading.Thread(() => System.Threading.Thread.Sleep(600000)); t.IsBackground = false; t.Start(); } }'
+[VmfHoldOpen]::Go()
+'@
+        }
+        BeforeEach {
+            $script:hoMarks = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-ho-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+            New-Item -ItemType Directory -Path $script:hoMarks | Out-Null
+            $script:hoSaved = $global:PpChildLimitSeconds
+            $global:PpChildLimitSeconds = 150
+        }
+        AfterEach {
+            $global:PpChildLimitSeconds = $script:hoSaved
+            Remove-Item $script:hoMarks -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It 'a group alone that writes a failed result and then does not end fails the run at the limit, and does not run again' -Tag TimeBound {
+            $marks = $script:hoMarks -replace "'", "''"
+            $body = @'
+Describe 'held' {
+    It 'a' -Tag TimeBound {
+        Set-Content -LiteralPath (Join-Path '__MARKS__' ('heldbound-' + [guid]::NewGuid().ToString('N'))) 'ran'
+        __HOLD__
+        10205 | Should -BeLessThan 8000
+    }
+}
+'@
+            $dir = NewSuite @{ 'Held.Tests.ps1' = $body.Replace('__MARKS__', $marks).Replace('__HOLD__', $script:holdOpen) }
+            try {
+                $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $dir -Groups 2 -GroupLimitMinutes 0.5
+                $LASTEXITCODE | Should -Be 1 -Because $out
+                @(Get-ChildItem -LiteralPath $script:hoMarks -Filter 'heldbound-*').Count | Should -Be 1 -Because 'a group alone stopped at the limit is not run again'
+                $out | Should -Match 'FAIL the group alone \(1 files\) did not end in 0\.5 minutes, so it was stopped, and every file it ran fails'
+                $out | Should -Not -Match 'run again \(|runs again, once'
+            }
+            finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+
+        It 'a run again that writes a passing result and then does not end forgives nothing, and fails the run at the limit' -Tag TimeBound {
+            $marks = $script:hoMarks -replace "'", "''"
+            $body = @'
+Describe 'late' {
+    It 'a' -Tag TimeBound {
+        $before = @(Get-ChildItem -LiteralPath '__MARKS__' -Filter 'latebound-*').Count
+        Set-Content -LiteralPath (Join-Path '__MARKS__' ('latebound-' + [guid]::NewGuid().ToString('N'))) 'ran'
+        if ($before -gt 0) {
+            __HOLD__
+            300 | Should -BeLessThan 8000
+        }
+        else { 10205 | Should -BeLessThan 8000 }
+    }
+}
+'@
+            $dir = NewSuite @{ 'Late.Tests.ps1' = $body.Replace('__MARKS__', $marks).Replace('__HOLD__', $script:holdOpen) }
+            try {
+                $out = Invoke-PpChild -NoProfile -File $script:tool -TestPath $dir -Groups 2 -GroupLimitMinutes 0.5
+                $LASTEXITCODE | Should -Be 1 -Because $out
+                @(Get-ChildItem -LiteralPath $script:hoMarks -Filter 'latebound-*').Count | Should -Be 2 -Because 'the first run failed, and the test ran again'
+                $out | Should -Match 'FAIL late\.a'
+                $out | Should -Match 'FAIL the group alone, run again \(1 files\) did not end in 0\.5 minutes, so it was stopped, and every file it ran fails'
+                $out | Should -Not -Match 'passed only when run again'
+                $out | Should -Not -Match 'WARNING: '
+            }
+            finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'a nested run of these tests that does not end is stopped, and the test fails with its text' {
+        $saved = $global:PpChildLimitSeconds
+        try {
+            $global:PpChildLimitSeconds = 3
+            { Invoke-PpChild -NoProfile -Command 'Write-Output started; Start-Sleep -Seconds 600' } |
+                Should -Throw '*did not end in 3 s, so it was stopped with its children*'
+        }
+        finally { $global:PpChildLimitSeconds = $saved }
     }
 }

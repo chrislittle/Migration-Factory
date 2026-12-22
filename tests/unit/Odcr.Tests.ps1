@@ -398,17 +398,28 @@ Describe 'RESERVATION-JOIN-RACE-1: the quota record keeps every machine that joi
         $module = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..' 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1'))
         $ready = [System.Threading.CountdownEvent]::new($workers)
         $go = [System.Threading.ManualResetEventSlim]::new($false)
+        $begun = [System.Threading.CountdownEvent]::new($workers)
         $jobs = foreach ($n in 1..$workers) {
-            Start-ThreadJob -Name "join-m$n" -ThrottleLimit $workers -ArgumentList $module, $script:runPath, $ready, $go, "/vm/m$n" -ScriptBlock {
-                param($module, $rp, $ready, $go, $vm)
+            Start-ThreadJob -Name "join-m$n" -ThrottleLimit $workers -ArgumentList $module, $script:runPath, $ready, $go, $begun, "/vm/m$n" -ScriptBlock {
+                param($module, $rp, $ready, $go, $begun, $vm)
                 # Signalled even when the import fails, so the test does not
                 # wait for a writer that cannot write; that job then fails
                 # and the test names it.
                 try { Import-Module $module -Force -ErrorAction Stop } finally { $null = $ready.Signal() }
                 if (-not $go.Wait([TimeSpan]::FromMinutes(10))) { throw "The writer for $vm got no start signal." }
-                $begin = [datetime]::UtcNow.Ticks
+                # TEST-SILENT-CARRY-ON-1: marks on the monotonic clock, which
+                # every thread of the process shares; the wall clock can step.
+                $begin = [System.Diagnostics.Stopwatch]::GetTimestamp()
+                # TEST-SILENT-CARRY-ON-1, review of this item: the start
+                # signal frees six threads, but the system may run one of them
+                # to the end of its write before it runs the next, so a
+                # correct run could show no overlap. Each writer now waits
+                # here until all six have begun: every Begin is then before
+                # every End, and all six call the write together.
+                $null = $begun.Signal()
+                if (-not $begun.Wait([TimeSpan]::FromSeconds(60))) { throw "The writer for $vm did not meet the other writers in 60 s." }
                 & (Get-Module VmMigrationFactory) { param($r, $v) Add-VmfClaimAssociation -RunPath $r -ClaimRelPath 'capacity/w1.json' -VmId $v } $rp $vm
-                [pscustomobject]@{ Vm = $vm; Begin = $begin; End = [datetime]::UtcNow.Ticks }
+                [pscustomobject]@{ Vm = $vm; Begin = $begin; End = [System.Diagnostics.Stopwatch]::GetTimestamp() }
             }
         }
         # Each job that did not complete, said in the failure message itself:
@@ -436,12 +447,12 @@ Describe 'RESERVATION-JOIN-RACE-1: the quota record keeps every machine that joi
             # did not stop at once may still touch them.
             $jobs | Remove-Job -Force -ErrorAction SilentlyContinue
         }
-        # The writers really overlapped: more than one write began before the
-        # first write ended. A run that wrote one after the other would pass
-        # the record check with the old write too.
+        # The writers really overlapped: every write began before the first
+        # write ended. A run that wrote one after the other would pass the
+        # record check with the old write too.
         $times.Count | Should -Be $workers
         $firstEnd = ($times.End | Measure-Object -Minimum).Minimum
-        @($times | Where-Object { $_.Begin -lt $firstEnd }).Count | Should -BeGreaterOrEqual 2
+        @($times | Where-Object { $_.Begin -lt $firstEnd }).Count | Should -Be $workers
         $claim = Get-Content $script:claimFile -Raw | ConvertFrom-Json
         @($claim.associatedVmIds | Sort-Object) | Should -Be @(1..$workers | ForEach-Object { "/vm/m$_" } | Sort-Object)
         $claim.reservation.consumedInstances | Should -Be $workers

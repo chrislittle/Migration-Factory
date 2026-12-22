@@ -209,7 +209,10 @@ Describe 'AN-MANA-DRIVER-RULE-1: the rule, from target-families.json' {
 
     It 'the release to upgrade to is the first release of the same distribution that Microsoft lists, above this one' -ForEach @(
         @{ Id = 'ubuntu'; Version = '18.04'; Want = '22.04' }, @{ Id = 'ubuntu'; Version = '20.04'; Want = '22.04' }
-        @{ Id = 'rhel'; Version = '8.10'; Want = '9.6' }, @{ Id = 'debian'; Version = '11'; Want = '12' }
+        # DRIFT-RHEL810-MANA-1 (2026-12-21): Microsoft lists Red Hat 8.10 now,
+        # so it is no example of an unlisted release. Rocky Linux 8.10 is (no
+        # Rocky row of major 8), and Red Hat 7.9 now names 8.10, not 9.6.
+        @{ Id = 'rocky'; Version = '8.10'; Want = '9.6' }, @{ Id = 'rhel'; Version = '7.9'; Want = '8.10' }, @{ Id = 'debian'; Version = '11'; Want = '12' }
         @{ Id = 'sles'; Version = '15.4'; Want = '15.5' }, @{ Id = 'centos'; Version = '7.9'; Want = $null }
     ) {
         InModuleScope VmMigrationFactory -Parameters @{ id = $Id; v = $Version; want = $Want } {
@@ -244,6 +247,10 @@ Describe 'AN-MANA-DRIVER-RULE-1: Red Hat 9.4 reaches 9.6 by a normal update' {
         @{ Id = 'rhel'; Version = '9.4'; Row = '9.6' }, @{ Id = 'rhel'; Version = '9.0'; Row = '9.6' }
         @{ Id = 'rocky'; Version = '9.2'; Row = '9.6' }, @{ Id = 'almalinux'; Version = '9.4'; Row = '9.6' }
         @{ Id = 'rhel'; Version = '9.8'; Row = '9.6' }, @{ Id = 'rhel'; Version = '10.0'; Row = '10.0' }
+        # DRIFT-RHEL810-MANA-1 (2026-12-21): Microsoft added a Red Hat 8.10
+        # row, and Red Hat is in minorReachedByUpdate, so every earlier minor
+        # of 8 is judged by it, as 9.4 is by 9.6.
+        @{ Id = 'rhel'; Version = '8.10'; Row = '8.10' }, @{ Id = 'rhel'; Version = '8.6'; Row = '8.10' }, @{ Id = 'rhel'; Version = '8.0'; Row = '8.10' }
     ) {
         InModuleScope VmMigrationFactory -Parameters @{ id = $Id; v = $Version; row = $Row } {
             (Find-VmfManaTableEntry -DistroId $id -DistroVersion $v -Kernel '5.14.0-427.13.1.el9_4.x86_64').versionId | Should -Be $row
@@ -251,7 +258,10 @@ Describe 'AN-MANA-DRIVER-RULE-1: Red Hat 9.4 reaches 9.6 by a normal update' {
     }
 
     It 'a release whose minor is not reached by a normal update stays unlisted: <Id> <Version>' -ForEach @(
-        @{ Id = 'rhel'; Version = '8.10' }, @{ Id = 'sles'; Version = '15.4' }, @{ Id = 'ubuntu'; Version = '20.04' }, @{ Id = 'debian'; Version = '11' }
+        # DRIFT-RHEL810-MANA-1: Red Hat 8.10 has its own row now. Rocky Linux
+        # and AlmaLinux have no row of major 8, so their 8.10 stays unlisted.
+        @{ Id = 'rocky'; Version = '8.10' }, @{ Id = 'almalinux'; Version = '8.10' }, @{ Id = 'rocky'; Version = '8.6' }
+        @{ Id = 'sles'; Version = '15.4' }, @{ Id = 'ubuntu'; Version = '20.04' }, @{ Id = 'debian'; Version = '11' }
     ) {
         InModuleScope VmMigrationFactory -Parameters @{ id = $Id; v = $Version } {
             Find-VmfManaTableEntry -DistroId $id -DistroVersion $v -Kernel '5.4.0-1' | Should -BeNullOrEmpty
@@ -280,10 +290,126 @@ Describe 'AN-MANA-DRIVER-RULE-1: Red Hat 9.4 reaches 9.6 by a normal update' {
         }
     }
 
-    It 'a Red Hat 8 kernel update is still refused' {
+    # DRIFT-RHEL810-MANA-1 (2026-12-21): rewritten. It said 'a Red Hat 8
+    # kernel update is still refused', because Microsoft listed no Red Hat 8
+    # release. Microsoft now lists Red Hat 8.10 from kernel 4.18.0-553.200.1,
+    # so the update goes ahead on Red Hat 8; Rocky Linux 8 is still unlisted.
+    It 'a Red Hat 8 kernel update goes ahead; a Rocky Linux 8 kernel update is still refused' {
         InModuleScope VmMigrationFactory {
             $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'rhel'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.el8_10.x86_64' }
-            (Resolve-VmfKernelUpdate -Os 'Linux' -Facts $facts).Update | Should -BeFalse
+            (Resolve-VmfKernelUpdate -Os 'Linux' -Facts $facts).Update | Should -BeTrue
+            $rocky = [pscustomobject]@{ os = 'Linux'; distroId = 'rocky'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.el8_10.x86_64' }
+            $r = Resolve-VmfKernelUpdate -Os 'Linux' -Facts $rocky
+            $r.Update | Should -BeFalse
+            $r.Unlisted | Should -BeTrue
+        }
+    }
+}
+
+# DRIFT-RHEL810-MANA-1 (2026-12-21, drift evaluation of GitHub issue 1388):
+# Microsoft's MANA table gained the row Red Hat Enterprise Linux 8.10, kernel
+# series 4.18, minimum kernel-4.18.0-553.200.1.el8_10. Red Hat is in
+# minorReachedByUpdate, so Red Hat 8.0 to 8.9 are judged against that row and
+# offered Update the kernel. This walks that path end to end, and the paths
+# that keep a machine that cannot reach 8.10 by a normal update from having
+# its kernel changed.
+Describe 'DRIFT-RHEL810-MANA-1: Red Hat 8 follows Microsoft''s 8.10 row' {
+
+    It 'the row is in the table as Microsoft gives it' {
+        $floors = Get-Content (Join-Path $script:repoRoot 'src' 'VmMigrationFactory' 'data' 'driver-floors.json') -Raw | ConvertFrom-Json
+        $row = @(@($floors.mana.linux.distros) | Where-Object { $_.id -eq 'rhel' -and $_.versionId -eq '8.10' })
+        $row.Count | Should -Be 1
+        $row[0].kernelSeries | Should -BeExactly '4.18'
+        $row[0].minKernel | Should -BeExactly '4.18.0-553.200.1'
+        @(@($floors.mana.linux.distros) | Where-Object { $_.id -in 'rocky', 'almalinux', 'ol' -and ([string]$_.versionId -split '\.')[0] -eq '8' }).Count |
+            Should -Be 0 -Because 'Microsoft lists no Rocky Linux, AlmaLinux or Oracle Linux 8 release'
+    }
+
+    # The targets step's sample data (wizard.js, ?demo) showed two Red Hat 8.10
+    # machines as "not on the list" after the row made them listed. Each release
+    # the sample shows must carry the listing the engine gives it today.
+    It 'every Linux release in the sample data of the targets step has the listing the engine gives it' {
+        $wiz = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'src' 'dashboard' 'wizard.js'))
+        $found = @([regex]::Matches($wiz, '"linuxRelease":\{"distroId":"(?<d>[^"]+)","version":"(?<v>[^"]*)","source":"(?<s>[^"]+)","mana":"(?<m>[^"]+)"'))
+        $found.Count | Should -BeGreaterThan 3 -Because 'the sample shows Linux machines on and off the list'
+        # db-01 (Intel D2s_v4, offered v6 and v7) runs Red Hat 8.10, which the
+        # list holds; legacy-02 keeps the image release not on the list.
+        @($found | Where-Object { $_.Groups['d'].Value -eq 'rhel' -and $_.Groups['v'].Value -eq '8.10' -and $_.Groups['m'].Value -eq 'listed' }).Count |
+            Should -BeGreaterThan 0 -Because 'the sample shows a Red Hat 8.10 machine on the list'
+        @($found | Where-Object { $_.Groups['s'].Value -eq 'image' -and $_.Groups['m'].Value -eq 'unlisted' }).Count |
+            Should -BeGreaterThan 0 -Because 'the sample still shows an image release that is not on the list'
+        foreach ($f in $found) {
+            $rel = [pscustomobject]@{ distroId = $f.Groups['d'].Value; version = $f.Groups['v'].Value; source = $f.Groups['s'].Value }
+            InModuleScope VmMigrationFactory -Parameters @{ rel = $rel; want = $f.Groups['m'].Value } {
+                Get-VmfManaReleaseListing -Release $rel | Should -BeExactly $want -Because "the sample shows $($rel.distroId) $($rel.version) ($($rel.source)) as $want"
+            }
+        }
+    }
+
+    It 'the agent reading Red Hat <Version> is listed, and Update the kernel is offered on v6' -ForEach @(
+        @{ Version = '8.10' }, @{ Version = '8.6' }
+    ) {
+        $vm = AmrVm ([pscustomobject]@{ size = 'Standard_D2s_v4'; os = 'Linux'; agent = @('redhat', $Version); image = @('', '', ''); primary = $true })
+        InModuleScope VmMigrationFactory -Parameters @{ vm = $vm } {
+            Get-VmfManaReleaseListing -Release (Get-VmfLinuxRelease -Vm $vm) | Should -Be 'listed'
+            Test-VmfReleaseKnownUnlisted -Vm $vm | Should -BeFalse
+            $entry = [pscustomobject]@{ assessment = $vm; target = [pscustomobject]@{ size = 'Standard_D2s_v6'; controller = 'NVMe' } }
+            Test-VmfKernelUpdateOfferedForEntry -PlanEntry $entry | Should -BeTrue
+        }
+    }
+
+    It 'the agent reading Rocky Linux 8.10 is unlisted, and Update the kernel is not offered' {
+        $vm = AmrVm ([pscustomobject]@{ size = 'Standard_D2s_v4'; os = 'Linux'; agent = @('rocky', '8.10'); image = @('', '', ''); primary = $true })
+        InModuleScope VmMigrationFactory -Parameters @{ vm = $vm } {
+            Test-VmfReleaseKnownUnlisted -Vm $vm | Should -BeTrue
+            $entry = [pscustomobject]@{ assessment = $vm; target = [pscustomobject]@{ size = 'Standard_D2s_v6'; controller = 'NVMe' } }
+            Test-VmfKernelUpdateOfferedForEntry -PlanEntry $entry | Should -BeFalse
+        }
+    }
+
+    It 'Preparing judges the kernel against 4.18.0-553.200.1: below FAILs, at the minimum PASSes, on 8.10 and on 8.6' {
+        InModuleScope VmMigrationFactory {
+            foreach ($v in '8.10', '8.6') {
+                $below = [pscustomobject]@{ os = 'Linux'; distroId = 'rhel'; distroVersion = $v; kernelVersion = '4.18.0-553.134.1.el8_10.x86_64' }
+                (Get-VmfDriverJudgement -Facts $below -TargetIsBoost $true).Status | Should -Be 'FAIL' -Because "$v on 553.134.1 is below the row"
+                $at = [pscustomobject]@{ os = 'Linux'; distroId = 'rhel'; distroVersion = $v; kernelVersion = '4.18.0-553.200.1.el8_10.x86_64' }
+                (Get-VmfDriverJudgement -Facts $at -TargetIsBoost $true).Status | Should -Be 'PASS' -Because "$v on 553.200.1 meets the row"
+            }
+        }
+    }
+
+    It 'Red Hat 8.6 with no release lock: the update goes ahead, so the stop says driverBelowFloor (choose Update the kernel)' {
+        InModuleScope VmMigrationFactory {
+            $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'rhel'; distroVersion = '8.6'; kernelVersion = '4.18.0-372.9.1.el8.x86_64'; releaseverLock = 'none' }
+            (Resolve-VmfKernelUpdate -Os 'Linux' -Facts $facts).Update | Should -BeTrue
+            (Get-VmfDriverStopReason -Os 'Linux' -Facts $facts -Detail 'below').Reason | Should -Be 'driverBelowFloor'
+        }
+    }
+
+    # RHEL-PINNED-KERNEL-ADVICE-1, KERNEL-OFFER-EDGES-1: the EUS, SAP and HA
+    # RHUI clients lock releasever to one minor release, so an update on 8.6
+    # cannot reach the 8.10 kernel. Refused before any change, with its own
+    # reason - never driverBelowFloor, whose advice is Update the kernel.
+    It 'Red Hat <Lock> held by releasever: the update is refused before any change (kernelUpdateCannotReachMinimum)' -ForEach @(
+        @{ Lock = '8.6' }, @{ Lock = '8.8' }, @{ Lock = '8.4' }
+    ) {
+        InModuleScope VmMigrationFactory -Parameters @{ lock = $Lock } {
+            $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'rhel'; distroVersion = $lock; kernelVersion = '4.18.0-372.9.1.el8.x86_64'; releaseverLock = $lock }
+            $r = Resolve-VmfKernelUpdate -Os 'Linux' -Facts $facts
+            $r.Update | Should -BeFalse
+            $r.CannotReach | Should -BeTrue
+            $r.Detail | Should -Match ([regex]::Escape("holds the machine on rhel $lock"))
+            $r.Detail | Should -Match ([regex]::Escape('Microsoft lists rhel 8.10 or later for MANA, with kernel 4.18.0-553.200.1 or later'))
+            $stop = Get-VmfDriverStopReason -Os 'Linux' -Facts $facts -Detail 'below' -UpdateChosen
+            $stop.Update | Should -BeFalse
+            $stop.Reason | Should -Be 'kernelUpdateCannotReachMinimum'
+        }
+    }
+
+    It 'Red Hat 8.10 held by releasever 8.10 is not refused: its own minor holds the 8.10 kernel' {
+        InModuleScope VmMigrationFactory {
+            $facts = [pscustomobject]@{ os = 'Linux'; distroId = 'rhel'; distroVersion = '8.10'; kernelVersion = '4.18.0-553.134.1.el8_10.x86_64'; releaseverLock = '8.10' }
+            (Resolve-VmfKernelUpdate -Os 'Linux' -Facts $facts).Update | Should -BeTrue
         }
     }
 }

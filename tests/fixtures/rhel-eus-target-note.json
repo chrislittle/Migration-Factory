@@ -13,7 +13,7 @@
       "expect": null },
     { "name": "no minor version in the SKU: Microsoft's non-EUS image", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "9-lvm-gen2", "runningName": "", "runningVersion": "", "licenseType": null },
       "expect": null },
-    { "name": "Red Hat 8: Microsoft lists no RHEL 8 release for MANA, so no later minor release helps", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "8_10", "runningName": "", "runningVersion": "", "licenseType": null },
+    { "name": "Red Hat 8.10: Microsoft lists RHEL 8.10 for MANA (DRIFT-RHEL810-MANA-1), the minor release of the image, so its own repositories can hold the kernel", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "8_10", "runningName": "", "runningVersion": "", "licenseType": null },
       "expect": null },
     { "name": "Azure Hybrid Benefit: a RHEL_BYOS licence type takes its updates from Red Hat, not RHUI", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "94_gen2", "runningName": "", "runningVersion": "", "licenseType": "RHEL_BYOS" },
       "expect": null },
@@ -26,6 +26,10 @@
     { "name": "the agent reports another distribution: the machine was converted", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "9_4", "runningName": "rocky", "runningVersion": "9.4", "licenseType": null },
       "expect": null },
     { "name": "the agent reports another major release: the machine was upgraded in place", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "8_4", "runningName": "redhat", "runningVersion": "9.4", "licenseType": null },
-      "expect": null }
+      "expect": null },
+    { "name": "Red Hat 8.6 from an EUS image: Microsoft lists only RHEL 8.10 of major 8 (DRIFT-RHEL810-MANA-1)", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "86-gen2", "runningName": "redhat", "runningVersion": "8.6", "licenseType": null },
+      "expect": { "image": "RedHat:RHEL:86-gen2", "release": "8.6", "listedFrom": "8.10" } },
+    { "name": "Red Hat 8.8 from an EUS image with no agent reading", "vm": { "publisher": "RedHat", "offer": "RHEL", "sku": "8_8", "runningName": "", "runningVersion": "", "licenseType": null },
+      "expect": { "image": "RedHat:RHEL:8_8", "release": "8.8", "listedFrom": "8.10" } }
   ]
 }

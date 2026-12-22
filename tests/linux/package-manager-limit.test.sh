@@ -26,10 +26,13 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 script="$here/../../src/guest/linux/kernel-update.sh"
 server="$here/http-stall-server.pl"
+. "$here/http-stall-server-port.sh"
+. "$here/stop-limit.sh"
 work=$(mktemp -d)
 failures=0
 SRV=""
-cleanup() { [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; rm -rf "$work"; }
+# LINUX-TEST-STOP-NO-LIMIT-1: the server ends through ts_stop here too.
+cleanup() { [ -n "$SRV" ] && ts_stop "$SRV"; rm -rf "$work"; }
 trap cleanup EXIT
 
 PY=""
@@ -49,6 +52,13 @@ fi
 
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
+# LINUX-TEST-STOP-NO-LIMIT-1: TERM, a wait with a limit, then KILL. A server
+# that does not end even then is a failure, and the file goes on.
+stop_server() {
+    [ -n "$SRV" ] || return 0
+    ts_stop "$SRV" || fail "the test server (process $SRV) did not end after TERM and KILL"
+    SRV=""
+}
 
 # A copy of the script with another limit (seconds) and another wait before
 # KILL. Each change must apply, or the test would prove nothing.
@@ -320,12 +330,13 @@ if [ "$REAL_APT" = "1" ]; then
     mkdir -p "$rbin"
     cp "$bin/uname" "$rbin/uname"
     for mode in trickle ok; do
-        [ -n "$SRV" ] && { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""; }
-        rm -f "$work/port" "$work/port.log"
-        GH_ADDR=127.0.0.2 perl "$server" "$mode" "$work/port" >/dev/null 2>&1 &
+        stop_server
+        rm -f "$work/port" "$work/port.log" "$work/port.err"
+        GH_ADDR=127.0.0.2 perl "$server" "$mode" "$work/port" >/dev/null 2>"$work/port.err" &
         SRV=$!
-        for _ in $(seq 1 100); do [ -s "$work/port" ] && break; sleep 0.1; done
-        PORT=$(cat "$work/port")
+        # GUEST-HTTP-SCRIPT-NO-REQUEST-1: the one wait for the port; a server
+        # with no port is its own failure, never "the request did not reach".
+        if ! gh_wait_port "$work/port" "$SRV"; then fail "real apt-get, $mode: the test server did not start"; continue; fi
         a="$work/apt-$mode"
         mkdir -p "$a/lists/partial" "$a/cache/archives/partial" "$a/etc/sources.list.d" "$a/etc/preferences.d" "$a/etc/apt.conf.d" "$a/log"
         : > "$a/status"
@@ -358,7 +369,7 @@ if [ "$REAL_APT" = "1" ]; then
             fi
         fi
     done
-    kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
+    stop_server
 else
     echo "SKIP: real apt-get (VMF_PM_LIMIT_NO_APT=1)"
 fi

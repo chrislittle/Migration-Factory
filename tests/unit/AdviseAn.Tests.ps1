@@ -158,7 +158,11 @@ Describe 'ADVISE-AN-1: does Microsoft list the release for MANA?' {
         @{ Id = 'ubuntu'; Version = '24.04'; Source = 'image'; Expected = 'listed' }
         @{ Id = 'ubuntu'; Version = '18.04'; Source = 'image'; Expected = 'unlisted' }
         @{ Id = 'ubuntu'; Version = '20.04'; Source = 'agent'; Expected = 'unlisted' }
-        @{ Id = 'rhel'; Version = '8.10'; Source = 'image'; Expected = 'unlisted' }
+        # DRIFT-RHEL810-MANA-1 (2026-12-21): rewritten from 'unlisted' -
+        # Microsoft lists Red Hat 8.10 now. Rocky Linux 8.10 has no row of
+        # its major, so it is the unlisted release of this shape.
+        @{ Id = 'rhel'; Version = '8.10'; Source = 'image'; Expected = 'listed' }
+        @{ Id = 'rocky'; Version = '8.10'; Source = 'image'; Expected = 'unlisted' }
         @{ Id = 'rhel'; Version = '9.8'; Source = 'agent'; Expected = 'listed' }
         # AN-MANA-DRIVER-RULE-1: a running 9.4 is judged by the 9.6 row - a
         # normal update within 9 reaches it (minorReachedByUpdate).
@@ -581,7 +585,9 @@ Describe 'ADVISE-AN-1: the values Azure gives, MEASURED 2026-10-11' {
     It 'measured: <Image> runs <Name> <Version> - read as <Id> <Expected>, <Listing> for MANA' -ForEach @(
         @{ Image = 'Canonical:UbuntuServer:18.04-LTS'; Name = 'ubuntu'; Version = '18.04'; Id = 'ubuntu'; Expected = '18.04'; Listing = 'unlisted' }
         @{ Image = 'Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2'; Name = 'ubuntu'; Version = '22.04'; Id = 'ubuntu'; Expected = '22.04'; Listing = 'listed' }
-        @{ Image = 'RedHat:RHEL:8_10'; Name = 'redhat'; Version = '8.10'; Id = 'rhel'; Expected = '8.10'; Listing = 'unlisted' }
+        # DRIFT-RHEL810-MANA-1 (2026-12-21): 'listed' since Microsoft added
+        # its Red Hat 8.10 row; it was 'unlisted'.
+        @{ Image = 'RedHat:RHEL:8_10'; Name = 'redhat'; Version = '8.10'; Id = 'rhel'; Expected = '8.10'; Listing = 'listed' }
         @{ Image = 'SUSE:sles-15-sp5:gen2'; Name = 'sles'; Version = '15.5'; Id = 'sles'; Expected = '15.5'; Listing = 'listed' }
         @{ Image = 'Debian:debian-12:12-gen2'; Name = 'debian'; Version = '12'; Id = 'debian'; Expected = '12'; Listing = 'listed' }
     ) {

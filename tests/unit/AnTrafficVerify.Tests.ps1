@@ -276,6 +276,9 @@ Describe 'AN-TRAFFIC-VERIFY-1: the Linux script reads the counters after traffic
         $script:bash = @(@(Get-Command bash -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source) +
             @(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Git' 'bin' 'bash.exe' }) |
             Where-Object { $_ -and (Test-Path $_) -and $_ -notmatch 'WindowsApps|System32' }) | Select-Object -First 1
+        # SHELL-STANDIN-LIMIT-1: this bash runs through Invoke-VmfTestBash,
+        # with its time limit; the same bash and the same path form as before.
+        $script:bashChoice = if ($script:bash) { Select-VmfTestBash -OnWindows ([bool]$IsWindows) -Want 'git' -GitBash $script:bash -NativeBash $script:bash }
         # Git Bash on Windows takes /c/... paths; a Linux bash takes the path as it is.
         # AN-TRAFFIC-VERIFY-FLAKY-1: never the path cygpath gives. The case
         # folder is under the temp folder, so cygpath gave /tmp/<rest>, and Git's
@@ -331,7 +334,7 @@ exit 0
             [System.IO.File]::WriteAllText((Join-Path $bin 'lsmod'), $empty)
             [System.IO.File]::WriteAllText((Join-Path $bin 'modinfo'), $empty)
             $uScript = ConvertTo-AtvUnix $script:linScript
-            $out = & $script:bash -c "chmod +x '$u/bin/'*; PATH='$u/bin:'`$PATH VMF_TEST_ROOT='$u' bash '$uScript'"
+            $out = Invoke-VmfTestBash -Bash $script:bashChoice -ArgumentList @('-c', "chmod +x '$u/bin/'*; PATH='$u/bin:'`$PATH VMF_TEST_ROOT='$u' bash '$uScript'")
             $json = ($out | Out-String).Trim()
             Test-Json -Json $json -SchemaFile (Join-Path $script:repoRoot 'schemas' 'guest-output.schema.json') -ErrorAction Stop | Should -BeTrue
             $calls = @(if (Test-Path (Join-Path $case 'calls')) { Get-Content (Join-Path $case 'calls') })

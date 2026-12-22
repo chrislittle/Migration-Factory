@@ -52,6 +52,15 @@ Describe 'BICEP-PIN-1: one pin, in one file' {
         $pin.why | Should -Match 'BICEP-PIN-1'
     }
 
+    # DRIFT-TOOLS-2026-12-21-1: the pin moved to 0.50.24. Every template in
+    # infra, lab and on-demand-runners built with it; the compiled templates
+    # differ from 0.49.2 only in the generator version and templateHash
+    # metadata. Its two new module checks warned twice in
+    # on-demand-runners/infra/modules/scaleSets.bicep (AvmCompute.Tests.ps1).
+    It 'pins Bicep 0.50.24' {
+        (Get-Content -LiteralPath $script:pinPath -Raw | ConvertFrom-Json).version | Should -Be '0.50.24'
+    }
+
     It 'no workflow and no runner script writes a Bicep version of its own' {
         # A second copy of the version is the copy nobody moves.
         # PUBLIC-SYNC-1: the workflows and the CI runner files do not ship to

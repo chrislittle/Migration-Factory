@@ -32,6 +32,7 @@ BeforeAll {
     Import-Module (Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') -Force
     . (Join-Path $PSScriptRoot '_ThreadPoolStarved.ps1')
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedProcess.ps1')
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     # Az is not installed in CI: a stand-in to mock, defined BEFORE the guard.
     function Global:Get-AzAccessToken { param($ResourceUrl) throw 'stub' }
@@ -40,18 +41,60 @@ BeforeAll {
     $script:server = [VmfThreadServer]::new()
     $script:holdMs = 4000
     # One store request through the whole path the service uses, timed.
+    # STOPWATCH-BOUND-WARMUP-1: the clock starts inside InModuleScope, just
+    # before the request, and stops just after it. Started before
+    # InModuleScope, it added the time of InModuleScope to the request's.
     $script:Timed = { param([string]$Method, [string]$name, $Body)
         $call = @{ Method = $Method; Uri = "$($script:server.BaseUri)cont/$name"; Headers = @{ 'x-ms-blob-type' = 'BlockBlob' } }
         if ($PSBoundParameters.ContainsKey('Body')) { $call.Body = $Body }
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        $r = InModuleScope VmMigrationFactory -Parameters @{ a = $call } { Invoke-VmfStorageRequest @a }
-        [pscustomobject]@{ Ms = $clock.Elapsed.TotalMilliseconds; Answer = $r }
+        InModuleScope VmMigrationFactory -Parameters @{ a = $call } {
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $r = Invoke-VmfStorageRequest @a
+            $ms = $clock.Elapsed.TotalMilliseconds
+            [pscustomobject]@{ Ms = $ms; Answer = $r }
+        }
+    }
+    # STOPWATCH-BOUND-WARMUP-1: the spread of a timer pass's store call times.
+    # The median, and the mean of all calls but the longest one in 20. The
+    # mean of all calls moved past its bound with one stall of the runner:
+    # one call of about 3.6 s in 40 adds about 90 ms to the mean, against a
+    # bound of 100 ms. A pool that makes many calls wait (the lab's 415 ms a
+    # call) still moves the mean of the rest.
+    function Global:Get-ScsCallSpread {
+        param([Parameter(Mandatory)][double[]]$Ms)
+        $sorted = @($Ms | Sort-Object)
+        $drop = [int][math]::Floor($sorted.Count / 20)
+        $kept = @($sorted[0..($sorted.Count - 1 - $drop)])
+        [pscustomobject]@{
+            Median  = $sorted[[int]($sorted.Count / 2)]
+            Mean    = ($kept | Measure-Object -Average).Average
+            Dropped = $drop
+            Longest = $sorted[-1]
+        }
+    }
+    # The verdict on a timer pass, the same for the real pass and for the
+    # synthetic data of the test of the verdict.
+    function Global:Assert-ScsTimerPass {
+        param([Parameter(Mandatory)][double[]]$Ms)
+        $spread = Get-ScsCallSpread -Ms $Ms
+        $median = $spread.Median
+        $median | Should -BeLessThan 50 -Because "a timer pass's store call waited about 415 ms on the lab install (here: median $median ms, mean of all but the $($spread.Dropped) longest $([int]$spread.Mean) ms, longest $($spread.Longest) ms)"
+        $spread.Mean | Should -BeLessThan 100 -Because "a pool that makes many calls wait moves the mean of all but the $($spread.Dropped) longest calls (here $([int]$spread.Mean) ms)"
+    }
+    # STOPWATCH-BOUND-WARMUP-1: a child pwsh with a time limit
+    # (Invoke-VmfBoundedProcess). A child that hangs ends at the limit, and
+    # the test says so. The environment goes to the child alone: before, the
+    # test set DOTNET_PROCESSOR_COUNT in its own process and put it back.
+    $script:Child = { param([string[]]$Arguments, [double]$TimeoutSeconds, [hashtable]$Environment = @{})
+        $r = Invoke-VmfBoundedProcess -FilePath ([System.Environment]::ProcessPath) -ArgumentList (@('-NoProfile', '-File') + $Arguments) -TimeoutSeconds $TimeoutSeconds -Environment $Environment
+        $r.TimedOut | Should -BeFalse -Because "the child pwsh ends in $TimeoutSeconds s ($($r.Text))"
+        $r
     }
 }
 AfterAll {
     [VmfPoolStarver]::Release()
     $script:server.Dispose()
-    Remove-Item 'function:\Get-AzAccessToken' -ErrorAction SilentlyContinue
+    Remove-Item 'function:\Get-AzAccessToken', 'function:\Get-ScsCallSpread', 'function:\Assert-ScsTimerPass' -ErrorAction SilentlyContinue
 }
 
 Describe 'STORE-CALL-SLOW-1: a store request does not wait for a free thread-pool thread' {
@@ -87,9 +130,15 @@ Describe 'STORE-CALL-SLOW-1: a store request does not wait for a free thread-poo
         $null = InModuleScope VmMigrationFactory -Parameters @{ u = $uris } { Invoke-VmfStorageGetMany -Uri $u }
         [VmfPoolStarver]::Starve($script:holdMs) | Should -BeTrue
         [VmfPoolStarver]::IsStarved(300) | Should -BeTrue -Because 'the test proves nothing unless the pool really has no free thread'
-        $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        $out = @(InModuleScope VmMigrationFactory -Parameters @{ u = $uris } { (Invoke-VmfStorageGetMany -Uri $u) | ForEach-Object { $_ } })
-        $ms = $clock.Elapsed.TotalMilliseconds
+        # STOPWATCH-BOUND-WARMUP-1: timed inside InModuleScope, the call alone.
+        $timed = InModuleScope VmMigrationFactory -Parameters @{ u = $uris } {
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $answers = @(Invoke-VmfStorageGetMany -Uri $u)
+            $took = $clock.Elapsed.TotalMilliseconds
+            [pscustomobject]@{ Ms = $took; Answers = $answers }
+        }
+        $ms = $timed.Ms
+        $out = @($timed.Answers | ForEach-Object { $_ })
         $stillHeld = [VmfPoolStarver]::IsStarved(50)
         [VmfPoolStarver]::Release()
         $ms | Should -BeLessThan 1500 -Because "16 reads 8 at a time with SendAsync waited for the pool (these took $([int]$ms) ms; the pool was held for $($script:holdMs) ms)"
@@ -105,22 +154,43 @@ Describe 'STORE-CALL-SLOW-1: a store request does not wait for a free thread-poo
         # One processor, as a small Functions instance has, in a process of its
         # own: the pool's minimum and the client's certificate check are set
         # once a process.
-        $childOut = $null
-        $before = $env:DOTNET_PROCESSOR_COUNT
-        try {
-            $env:DOTNET_PROCESSOR_COUNT = '1'
-            $childOut = @(& ([System.Environment]::ProcessPath) -NoProfile -File (Join-Path $PSScriptRoot '_StoreTlsTimerPass.ps1') -ModulePath (Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') 2>&1)
-        }
-        finally { if ($null -eq $before) { Remove-Item env:DOTNET_PROCESSOR_COUNT -ErrorAction SilentlyContinue } else { $env:DOTNET_PROCESSOR_COUNT = $before } }
-        $line = @($childOut | ForEach-Object { "$_" } | Where-Object { $_ -like '{"ms":*' }) | Select-Object -Last 1
-        $line | Should -Not -BeNullOrEmpty -Because "the timer pass must run: $($childOut -join ' | ')"
+        $child = & $script:Child -Arguments @((Join-Path $PSScriptRoot '_StoreTlsTimerPass.ps1'), '-ModulePath', (Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1')) -TimeoutSeconds 180 -Environment @{ DOTNET_PROCESSOR_COUNT = '1' }
+        $line = @(($child.Output -split '\r?\n') | Where-Object { $_ -like '{"ms":*' }) | Select-Object -Last 1
+        $line | Should -Not -BeNullOrEmpty -Because "the timer pass must run: $($child.Text)"
         $result = $line | ConvertFrom-Json
         $result.connections | Should -Be 1 -Because 'the wait is on a connection that is open, not on a new one'
-        $sorted = @($result.ms | Sort-Object)
-        $median = $sorted[[int]($sorted.Count / 2)]
-        $mean = ($sorted | Measure-Object -Average).Average
-        $median | Should -BeLessThan 50 -Because "a timer pass's store call waited about 415 ms on the lab install (here: median $median ms, mean $([int]$mean) ms, longest $($sorted[-1]) ms)"
-        $mean | Should -BeLessThan 100
+        @($result.ms).Count | Should -Be 40 -Because 'the timer pass times 40 store calls'
+        $result.cpus | Should -Be 1 -Because 'the child runs with one processor (DOTNET_PROCESSOR_COUNT), as a small Functions instance has'
+        Assert-ScsTimerPass -Ms @($result.ms)
+    }
+
+    It 'fails a test whose child pwsh does not end in its limit, and names the limit' {
+        # STOPWATCH-BOUND-WARMUP-1: the child is killed at the limit, and the
+        # test fails there with the limit in its message, not with a missing
+        # line or a wait for ever. The child sleeps 60 s; the limit is 3 s.
+        $file = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-child-hang-$([guid]::NewGuid().ToString('n')).ps1"
+        Set-Content -LiteralPath $file -Value 'Start-Sleep -Seconds 60' -Encoding utf8NoBOM
+        try {
+            { & $script:Child -Arguments @($file) -TimeoutSeconds 3 } | Should -Throw '*the child pwsh ends in 3 s*'
+        }
+        finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'judges a timer pass by its median and by the mean of all but the longest call in 20' {
+        # STOPWATCH-BOUND-WARMUP-1: one stall of the runner does not fail the
+        # pass; many calls that wait for the pool still do.
+        $stall = Get-ScsCallSpread -Ms (@(1..39 | ForEach-Object { 12 }) + 3600)
+        $stall.Dropped | Should -Be 2
+        $stall.Median | Should -Be 12
+        $stall.Mean | Should -BeLessThan 100 -Because 'one call of 3.6 s in 40 is a stall of the runner, not a wait for the pool'
+        (@(1..39 | ForEach-Object { 12 }) + 3600 | Measure-Object -Average).Average | Should -BeGreaterThan 100 -Because 'the mean of all 40 calls is past the bound: the stall the spread leaves out'
+        $waits = Get-ScsCallSpread -Ms (@(1..24 | ForEach-Object { 5 }) + @(1..16 | ForEach-Object { 415 }))
+        $waits.Median | Should -Be 5 -Because 'fewer than half of the calls waited, so the median does not see them'
+        $waits.Mean | Should -BeGreaterThan 100 -Because '16 calls of 40 that wait 415 ms for the pool move the mean of the rest'
+        # The verdict line itself, with both shapes.
+        { Assert-ScsTimerPass -Ms (@(1..39 | ForEach-Object { 12 }) + 3600) } | Should -Not -Throw
+        { Assert-ScsTimerPass -Ms (@(1..24 | ForEach-Object { 5 }) + @(1..16 | ForEach-Object { 415 })) } | Should -Throw '*a pool that makes many calls wait*'
+        { Assert-ScsTimerPass -Ms (@(1..20 | ForEach-Object { 5 }) + @(1..20 | ForEach-Object { 415 })) } | Should -Throw "*a timer pass's store call waited*"
     }
 
     It 'gives the process enough thread-pool threads at once when it makes the store client' {
@@ -207,16 +277,11 @@ $second = @(& (Get-Module VmMigrationFactory) { $null = Get-VmfStorageHttpClient
         $file = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-pool-line-$([guid]::NewGuid().ToString('n')).ps1"
         Set-Content -LiteralPath $file -Value $childScript -Encoding utf8NoBOM
         try {
-            $before = $env:DOTNET_PROCESSOR_COUNT
-            try {
-                $env:DOTNET_PROCESSOR_COUNT = '1'
-                $out = @(& ([System.Environment]::ProcessPath) -NoProfile -File $file -m (Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') 2>&1)
-            }
-            finally { if ($null -eq $before) { Remove-Item env:DOTNET_PROCESSOR_COUNT -ErrorAction SilentlyContinue } else { $env:DOTNET_PROCESSOR_COUNT = $before } }
+            $child = & $script:Child -Arguments @($file, '-m', (Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1')) -TimeoutSeconds 120 -Environment @{ DOTNET_PROCESSOR_COUNT = '1' }
         }
         finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
-        $result = (@($out | ForEach-Object { "$_" } | Where-Object { $_ -like '{"first":*' }) | Select-Object -Last 1) | ConvertFrom-Json
-        $result | Should -Not -BeNullOrEmpty -Because "$($out -join ' | ')"
+        $result = (@(($child.Output -split '\r?\n') | Where-Object { $_ -like '{"first":*' }) | Select-Object -Last 1) | ConvertFrom-Json
+        $result | Should -Not -BeNullOrEmpty -Because "$($child.Text)"
         @($result.first).Count | Should -Be 1
         $result.second | Should -Be 0 -Because 'the line is written once a process'
         $result.first[0] | Should -BeLike 'VMF-POOL {*'
@@ -258,11 +323,11 @@ finally { $server.Dispose() }
         $file = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-pool-guard-$([guid]::NewGuid().ToString('n')).ps1"
         Set-Content -LiteralPath $file -Value $childScript -Encoding utf8NoBOM
         try {
-            $out = @(& ([System.Environment]::ProcessPath) -NoProfile -File $file -m (Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1') -helper (Join-Path $PSScriptRoot '_ThreadPoolStarved.ps1') 2>&1)
+            $child = & $script:Child -Arguments @($file, '-m', (Join-Path $script:repo 'src' 'VmMigrationFactory' 'VmMigrationFactory.psd1'), '-helper', (Join-Path $PSScriptRoot '_ThreadPoolStarved.ps1')) -TimeoutSeconds 120
         }
         finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
-        $line = @($out | ForEach-Object { "$_" } | Where-Object { $_ -like '{"status":*' }) | Select-Object -Last 1
-        $line | Should -Not -BeNullOrEmpty -Because "$($out -join ' | ')"
+        $line = @(($child.Output -split '\r?\n') | Where-Object { $_ -like '{"status":*' }) | Select-Object -Last 1
+        $line | Should -Not -BeNullOrEmpty -Because "$($child.Text)"
         $result = $line | ConvertFrom-Json
         $result.clientMade | Should -BeTrue -Because 'the call that makes the client must not throw (a store request would only get through on its retry)'
         $result.status | Should -Be 200 -Because 'a failed diagnostic must never stop a store request'

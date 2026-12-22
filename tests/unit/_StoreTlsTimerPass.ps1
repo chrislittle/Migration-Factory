@@ -3,7 +3,8 @@
 # StoreCallStarved.Tests.ps1 in a child process with DOTNET_PROCESSOR_COUNT=1
 # (one processor, as a small Functions instance has), because the pool's
 # minimum and the shared client's certificate check are set once a process.
-# Writes ONE JSON line: the time of each store call, in ms.
+# Writes ONE JSON line: the time of each store call, in ms, and the processor
+# count the process saw (the test checks that the child got 1).
 #
 # Not named *.Tests.ps1 on purpose: Pester discovers only test files.
 param([Parameter(Mandatory)][string]$ModulePath, [int]$Calls = 40)
@@ -39,6 +40,6 @@ try {
         [Math]::Round($clock.Elapsed.TotalMilliseconds, 1)
     }
     [VmfPoolStarver]::StopChurn()
-    [pscustomobject]@{ ms = @($ms); connections = $server.Connections } | ConvertTo-Json -Compress
+    [pscustomobject]@{ ms = @($ms); connections = $server.Connections; cpus = [System.Environment]::ProcessorCount } | ConvertTo-Json -Compress
 }
 finally { [VmfPoolStarver]::StopChurn(); $server.Dispose() }

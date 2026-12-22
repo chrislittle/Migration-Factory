@@ -25,7 +25,7 @@ Describe 'PERF-RUNS-LIST-1: Invoke-VmfStorageGetMany, the reads sent together' {
         $script:dir = Join-Path (New-VmfTestTemp -Prefix 'getmany') 'c'
         New-Item -ItemType Directory -Path $script:dir | Out-Null
         foreach ($i in 1..20) { Set-Content (Join-Path $script:dir "doc$i.json") -Value "{`"n`":$i}" -NoNewline -Encoding utf8NoBOM }
-        $script:svc2 = [VmfFakeBlobService]::new($script:dir, 30)
+        $script:svc2 = [VmfFakeBlobService]::new($script:dir, 0)
         $script:svc2.RequireToken = 'Bearer many-token'
         $script:tokens = 0
         Mock -ModuleName VmMigrationFactory Get-AzAccessToken { $script:tokens++; [pscustomobject]@{ Token = 'many-token' } }
@@ -48,10 +48,19 @@ Describe 'PERF-RUNS-LIST-1: Invoke-VmfStorageGetMany, the reads sent together' {
     }
 
     It 'keeps at most the limit in flight, and uses all of it' {
+        # STORE-OVERLAP-HOLD-1: each read waits until 3 are in flight together
+        # (a meeting, at most 15 s), so a cold runner that starts a read late
+        # cannot make the reads look serial, and serial reads fail on Met.
         $script:svc2.ResetCounts()
-        $null = & $script:GetMany @(1..20 | ForEach-Object { & $script:Uri "doc$_.json" }) 3
-        $script:svc2.MaxInFlight | Should -Be 3
-        $script:svc2.Requests | Should -Be 20
+        $script:svc2.MeetCount = 3
+        try {
+            $null = & $script:GetMany @(1..20 | ForEach-Object { & $script:Uri "doc$_.json" }) 3
+            $script:svc2.Met | Should -BeTrue -Because 'the reads are sent together, so 3 were in flight at once'
+            $script:svc2.MeetTimedOut | Should -BeFalse
+            $script:svc2.MaxInFlight | Should -Be 3
+            $script:svc2.Requests | Should -Be 20
+        }
+        finally { $script:svc2.MeetCount = 0; $script:svc2.ResetCounts() }
     }
 
     It 'asks for one token for all of them, and sends it' {

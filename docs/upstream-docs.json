@@ -5,7 +5,7 @@
   "why": "UPST-3: the v6/v7 migration documentation is the SOURCE of most rules this tool enforces - temp-disk categories, OS floors, hibernation, quota families, NVMe readiness. A change here can invalidate an engine rule with nothing in our code moving. Watched as a FOLDER so a NEW page is reported too.",
   "how": "DOCS-DRIFT-LEARN-1: each page is read from the site with Accept: text/markdown, and the sha256 of the text AFTER the front matter is pinned here. The accepted text itself is kept in textFolder, at the page's Learn path, so a change is shown as a difference from it. Each folder names the toc.json that lists its pages, so a NEW page is still found. A folder path is the Learn path of the GitHub folder it was watched in: articles/ became azure/ for azure-compute-docs and azure-docs, and docs/ became entra/ for entra-docs. Every page's own front matter (source_path) confirmed its GitHub path on 2026-10-03.",
   "license": "The stored text is Microsoft documentation, kept for comparison only. Microsoft publishes it under CC BY 4.0 (azure-compute-docs, azure-docs) and MIT (entra-docs), per each repository's LICENSE file, read 2026-10-03. Each file is named by the Learn page it came from.",
-  "checkedUtc": "2026-12-12T12:29:34.6012972Z",
+  "checkedUtc": "2026-12-21T17:10:18.2041806Z",
   "folders": [
     {
       "path": "azure/virtual-machines/sizes/lifecycle",
@@ -687,7 +687,7 @@
         },
         {
           "name": "accelerated-networking-overview",
-          "sha256": "5d32e70867c97d16e7f8e7395f8d12f582501f5693b111b6ffe8aeb6ed5f17b6"
+          "sha256": "e9c8c34e6bbd09f6b40bcd49c04a43fee697b15b254fcde376ac0fb1529d8d76"
         }
       ]
     },

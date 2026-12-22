@@ -25,6 +25,23 @@
 #
 # Read from the data, for every row it has; nothing here names a series or a
 # date. These functions make no Azure call.
+
+function Get-VmfUtcNow {
+    <#
+    .SYNOPSIS
+        The current time in UTC: the clock every retirement decision reads
+        when its caller gives no -Now.
+    .DESCRIPTION
+        RETIRE-SCOPE-DATE-ONCE-1: one place that reads the clock, so a test
+        can give the retirement rules an exact instant (just after 00:00 UTC,
+        just before 24:00 UTC) and a wrong default in any caller shows.
+    #>
+    [CmdletBinding()]
+    [OutputType([datetime])]
+    param()
+    (Get-Date).ToUniversalTime()
+}
+
 function Get-VmfSizeRetirement {
     <#
     .SYNOPSIS
@@ -76,7 +93,7 @@ function Get-VmfPutBackRetirement {
     [OutputType([hashtable])]
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$SizeName,
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families
     )
     $r = Get-VmfSizeRetirement -SizeName $SizeName -Families $Families
@@ -99,7 +116,7 @@ function Test-VmfSizeRetiredForTool {
     [OutputType([bool])]
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Size,
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families
     )
     (Get-VmfPutBackRetirement -SizeName $Size -Now ($Now.ToUniversalTime().AddDays(1)) -Families $Families).State -eq 'refused'
@@ -120,7 +137,7 @@ function Get-VmfRetiredScopeDetail {
     [OutputType([string])]
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Size,
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families,
         # REVIEW: the size is the one a rollback returns the machine to (its
         # first capture), not the size it is on now - after a rebuild as the
@@ -147,7 +164,7 @@ function Get-VmfRetiresWords {
     [OutputType([string])]
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Size,
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families
     )
     $r = Get-VmfPutBackRetirement -SizeName $Size -Now $Now -Families $Families
@@ -173,7 +190,7 @@ function Get-VmfRetiredRollbackRefusal {
     [OutputType([object])]
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Size,
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families
     )
     if ((Get-VmfPutBackRetirement -SizeName $Size -Now $Now -Families $Families).State -ne 'refused') { return $null }
@@ -192,7 +209,7 @@ function Get-VmfRetirementWarning {
     [OutputType([string])]
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Size,
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families
     )
     $r = Get-VmfPutBackRetirement -SizeName $Size -Now $Now -Families $Families
@@ -215,7 +232,7 @@ function Get-VmfMoveRetirementRecord {
     [OutputType([object])]
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Size,
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families
     )
     $r = Get-VmfPutBackRetirement -SizeName $Size -Now $Now -Families $Families
@@ -238,7 +255,7 @@ function Get-VmfPutBackRetirementCheck {
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Size,
         [Parameter()][string]$VmName = 'this machine',
-        [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime(),
+        [Parameter()][datetime]$Now = (Get-VmfUtcNow),
         [Parameter()][AllowNull()]$Families
     )
     $r = Get-VmfPutBackRetirement -SizeName $Size -Now $Now -Families $Families
@@ -266,7 +283,7 @@ function Get-VmfPutBackRetirementRefusal {
     #>
     [CmdletBinding()]
     [OutputType([object])]
-    param([Parameter(Mandatory)][string]$RunPath, [Parameter(Mandatory)][string]$VmId, [Parameter()][datetime]$Now = (Get-Date).ToUniversalTime())
+    param([Parameter(Mandatory)][string]$RunPath, [Parameter(Mandatory)][string]$VmId, [Parameter()][datetime]$Now = (Get-VmfUtcNow))
     $recorded = Resolve-VmfRecordedVmId -RunPath $RunPath -VmId $VmId
     $doc = Read-VmfStateDoc -RunPath $RunPath -VmId $recorded
     if (-not $doc -or -not $doc.captured -or -not $doc.captured.vmConfig) { return $null }

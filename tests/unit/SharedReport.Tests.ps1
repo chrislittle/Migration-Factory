@@ -17,6 +17,7 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot '_PageSource.ps1')
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedNode.ps1')
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
     $script:module   = Join-Path $script:repoRoot 'src' 'dashboard' 'assessment-report.js'
     $script:node     = Get-Command node -ErrorAction SilentlyContinue
@@ -26,7 +27,7 @@ BeforeAll {
     # a fake this small proves the renderer needs nothing but a head to put a
     # <style> in, which is the property under test.
     function Global:Invoke-VmfReportJs {
-        param([string]$Body)
+        param([string]$Body, [double]$NodeTimeoutSeconds)
         $harness = @"
 const styles = [];
 const head = { appendChild: (el) => styles.push(el.textContent || '') };
@@ -51,8 +52,11 @@ $Body
         $file = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-report-$([guid]::NewGuid().ToString('N').Substring(0,8)).mjs"
         try {
             Set-Content -LiteralPath $file -Value $harness -Encoding utf8
-            $out = & $script:node $file 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "node exited $LASTEXITCODE`n$out" }
+            # The limit of Invoke-VmfNode, unless a test gives its own.
+            $limit = @{}; if ($PSBoundParameters.ContainsKey('NodeTimeoutSeconds')) { $limit.TimeoutSeconds = $NodeTimeoutSeconds }
+            $r = Invoke-VmfNode -What 'REVIEW-UX-1 report module (Invoke-VmfReportJs)' -Node $script:node.Source -ArgumentList @($file) @limit
+            $out = $r.Lines
+            if ($r.ExitCode -ne 0) { throw "node exited $($r.ExitCode)`n$out" }
             ($out -join "`n")
         }
         finally { if (Test-Path $file) { Remove-Item $file -Force } }
@@ -68,6 +72,17 @@ const VMS = [
 '@
 }
 AfterAll { Remove-Item 'function:\Invoke-VmfReportJs' -ErrorAction SilentlyContinue }
+
+Describe 'TEST-NODE-CALL-LIMIT-1: the node call of these tests has a limit' {
+    It 'a node call that does not end stops at its limit, and names the call' {
+        if (-not $script:hasNode) { Set-ItResult -Skipped -Because 'node is not installed'; return }
+        # The body ends node by itself after 8 s with code 7. With the limit,
+        # the call stops at 2 s; with none, it ends with code 7 and this fails
+        # on the message.
+        { Invoke-VmfReportJs 'setInterval(() => {}, 1000); setTimeout(() => process.exit(7), 8000);' -NodeTimeoutSeconds 2 } |
+            Should -Throw -ExpectedMessage 'node did not end in 2 s and was stopped: REVIEW-UX-1 report module (Invoke-VmfReportJs)*'
+    }
+}
 
 Describe 'REVIEW-UX-1: the shared report styles itself' {
     It 'every class it emits is one it also styles' {

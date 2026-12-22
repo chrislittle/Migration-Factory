@@ -46,6 +46,16 @@ test('the pinned library still has each refusal the stand-in copies', () => {
   ok(/scopes:\w+\.scopes\?\.length\?\w+\.scopes:\[\.\.\.\w+\]/.test(LIBRARY), 'empty scopes become the OIDC scopes');
 });
 
+test('the pinned library turns the platform broker on unless a page says false, so each page says false', () => {
+  // DRIFT-MSAL-5-32-0-1. Up to v5.31.2 the default was `allowPlatformBroker:!1`
+  // (false). From v5.32.0 it is true except in the OIDC protocol mode, and a
+  // page's own value wins: `allowPlatformBroker:<page value>??<default>`.
+  // msal-v5.test.js holds each page to false.
+  ok(/allowPlatformBroker:\w+\?\.protocolMode!==\w+\.OIDC/.test(LIBRARY), 'the default is "not the OIDC protocol mode"');
+  ok(!/allowPlatformBroker:!1,/.test(LIBRARY), 'the default is no longer false');
+  ok(/allowPlatformBroker:\w+\?\.allowPlatformBroker\?\?\w+\.allowPlatformBroker/.test(LIBRARY), 'a page value of false is kept');
+});
+
 /* ---------- rule 1: initialize() first ---------- */
 
 test('a call before initialize() has finished is refused, and recorded', async () => {

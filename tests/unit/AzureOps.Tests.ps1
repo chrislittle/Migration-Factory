@@ -5,6 +5,11 @@ BeforeAll {
     # not quietly reach real Azure. Placed before the file's own mocks so
     # those still win where they exist.
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
+    # TEST-SILENT-CARRY-ON-1: Wait-VmfThreadJobStarted, the one way a test
+    # fails on a thread job that did not start; and the bounded child process
+    # of the nested run below.
+    . (Join-Path $PSScriptRoot '_LimitWatch.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedProcess.ps1')
 
     # Az cmdlets are not installed in CI; define global stubs so Pester can mock them.
     function Global:Get-AzVM { param($ResourceGroupName, $Name, [switch]$Status) throw 'stub' }
@@ -661,9 +666,15 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
                 if ($err) { throw $err }
                 [pscustomobject]@{ Value = @([pscustomobject]@{ Message = $msg }) }
             }
-            $clock = [System.Diagnostics.Stopwatch]::StartNew()
-            while ($j.State -eq 'NotStarted' -and $clock.ElapsedMilliseconds -lt 30000) { [System.Threading.Thread]::Sleep(10) }
             $global:RcJobs.Add($j)
+            # TEST-SILENT-CARRY-ON-1: Step-RcClock counts reads only for a
+            # job that runs, so a job that never started gave the wait no
+            # answer, and the exact counts below failed with no word of why.
+            # A job not started in the limit now fails the test by name. The
+            # fault is also kept: this runs inside a stand-in of Azure, whose
+            # caller may read the throw as Azure's and send the call again.
+            try { $null = Wait-VmfThreadJobStarted -Job $j -LimitMs $global:RcStartLimitMs -What 'The stand-in Run Command job (New-RcJob)' }
+            catch { $global:RcHelperFaults.Add($_.Exception.Message); throw }
             $entry = [pscustomobject]@{ Job = $j; Gate = $gate; Reads = $Reads; Count = 0; Never = [bool]$Never }
             $global:RcPending.Add($entry)
             if (-not $Never -and $Reads -le 0) { Complete-RcJob $entry }
@@ -673,7 +684,14 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
         # wait then finds it finished, so the wait reads the clock no more.
         function Global:Complete-RcJob($Entry) {
             $Entry.Gate.Set()
-            $null = $Entry.Job.Finished.WaitOne(30000)
+            # TEST-SILENT-CARRY-ON-1: a job that did not end in the limit
+            # fails the test here. Before, the entry was removed all the same,
+            # and the next poll read the clock again for a count it did not own.
+            if (-not $Entry.Job.Finished.WaitOne([int]$global:RcEndLimitMs)) {
+                $msg = 'Complete-RcJob: the stand-in Run Command job did not end in {0} s after the test let it answer: the counts after this are not the counts of the wait.' -f ($global:RcEndLimitMs / 1000)
+                $global:RcHelperFaults.Add($msg)
+                throw $msg
+            }
             $null = $global:RcPending.Remove($Entry)
         }
         # One read of the clock of a wait: it counts for the oldest job that
@@ -685,13 +703,36 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
             $entry.Count++
             if ($entry.Count -ge $entry.Reads) { Complete-RcJob $entry }
         }
+        # TEST-SILENT-CARRY-ON-1: a job that never starts: a real Job,
+        # NotStarted for ever, whose Finished is never set.
+        if (-not ('VmfRcStuckJob' -as [type])) {
+            Add-Type -TypeDefinition @'
+public sealed class VmfRcStuckJob : System.Management.Automation.Job
+{
+    public VmfRcStuckJob() : base("stuck", "stuck") { }
+    public override string StatusMessage { get { return ""; } }
+    public override bool HasMoreData { get { return false; } }
+    public override string Location { get { return ""; } }
+    public override void StopJob() { }
+}
+'@
+        }
         $script:rcLimitAtLoad = InModuleScope VmMigrationFactory { $script:VmfRunCommandAnswerLimitMs }
         $script:rcPollAtLoad = InModuleScope VmMigrationFactory { $script:VmfRunCommandPollMs }
+        $script:rcTestFile = Join-Path $PSScriptRoot 'AzureOps.Tests.ps1'
     }
-    AfterAll { Remove-Item 'function:\New-RcJob', 'function:\Complete-RcJob', 'function:\Step-RcClock' -ErrorAction SilentlyContinue }
+    AfterAll {
+        Remove-Item 'function:\New-RcJob', 'function:\Complete-RcJob', 'function:\Step-RcClock' -ErrorAction SilentlyContinue
+        Remove-Variable -Scope Global -Name RcStartLimitMs, RcEndLimitMs, RcHelperFaults -ErrorAction SilentlyContinue
+    }
     BeforeEach {
         $global:RcJobs = [System.Collections.Generic.List[object]]::new()
         $global:RcPending = [System.Collections.Generic.List[object]]::new()
+        # TEST-SILENT-CARRY-ON-1: the limits of the stand-in job, and each
+        # fault of New-RcJob or Complete-RcJob, which AfterEach fails on.
+        $global:RcStartLimitMs = 30000
+        $global:RcEndLimitMs = 30000
+        $global:RcHelperFaults = [System.Collections.Generic.List[string]]::new()
         InModuleScope VmMigrationFactory { $script:VmfRunCommandPollMs = 40; $script:VmfRunCommandAnswerLimitMs = 20000; $script:rcBeats = 0 }
         # The real clock of the wait, and each read counts for the job.
         Mock -ModuleName VmMigrationFactory Get-VmfRunCommandElapsedMs { Step-RcClock; $Clock.ElapsedMilliseconds }
@@ -701,6 +742,8 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
             $script:VmfRunCommandPollMs = 15000; $script:VmfRunCommandAnswerLimitMs = 5700000; $script:VmfOpHeartbeat = $null
         }
         foreach ($j in $global:RcJobs) { Remove-Job -Job $j -Force -ErrorAction SilentlyContinue }
+        # A fault that the wait or its caller caught still fails the test.
+        @($global:RcHelperFaults) | Should -BeNullOrEmpty -Because 'the stand-in Run Command job must start, and end when the test lets it'
     }
 
     It 'the wait outlasts the 90 minutes of Run Command, and the heartbeat ticks well inside the 900-second lease' {
@@ -723,6 +766,66 @@ Describe 'Invoke-VmfRunCommand: the lease is renewed while the guest script runs
         (Receive-Job -Job $j).Value[0].Message | Should -Be 'the answer'
         $now = New-RcJob -Message 'at once'
         $now.State | Should -Be 'Completed' -Because 'a job with no reads has answered before the wait starts'
+    }
+
+    # TEST-SILENT-CARRY-ON-1: a stand-in job that did not start, or did not
+    # end when the test let it, fails the test by name (VmfRcStuckJob, made
+    # in BeforeAll, never starts and never ends).
+    It 'New-RcJob fails, by name, when its job does not start, and keeps the fault' {
+        Mock Start-ThreadJob { [VmfRcStuckJob]::new() }
+        $global:RcStartLimitMs = 100
+        { New-RcJob -Reads 2 } | Should -Throw '*The stand-in Run Command job (New-RcJob) did not start*'
+        $global:RcHelperFaults.Count | Should -Be 1 -Because 'a caller that catches the throw must not hide it'
+        $global:RcHelperFaults.Clear()
+    }
+
+    # TEST-SILENT-CARRY-ON-1, review of this item: the check in AfterEach
+    # had no test of its own (the two tests above clear the faults before
+    # it), so its removal failed nothing. This test is there only in the
+    # nested run below, which sets VMF_RC_FAULT_PROBE: a fault that the
+    # test caught must still fail it, through AfterEach.
+    if ($env:VMF_RC_FAULT_PROBE -eq '1') {
+        It 'fault probe: a helper fault that the test caught' {
+            Mock Start-ThreadJob { [VmfRcStuckJob]::new() }
+            $global:RcStartLimitMs = 100
+            try { $null = New-RcJob -Reads 2 } catch { $null = $_ }
+        }
+    }
+
+    It 'a helper fault that the test caught fails the test, through AfterEach' {
+        # By version, as the test runner loads it: a module loaded from its
+        # .psm1 path has no version, so the version line at the top of this
+        # file loaded the newest Pester beside it, and the nested run found
+        # no test.
+        $pester = [string]((Get-Module Pester | Sort-Object Version -Descending | Select-Object -First 1).Version)
+        $file = $script:rcTestFile -replace "'", "''"
+        Test-Path -LiteralPath $script:rcTestFile | Should -BeTrue
+        $command = @"
+`$env:VMF_RC_FAULT_PROBE = '1'
+Import-Module Pester -RequiredVersion '$pester'
+`$c = New-PesterConfiguration
+`$c.Run.Path = '$file'
+`$c.Run.PassThru = `$true
+`$c.Filter.FullName = '*fault probe*'
+`$c.Output.Verbosity = 'None'
+`$r = Invoke-Pester -Configuration `$c
+[Console]::Out.WriteLine('VMF-PROBE ' + `$r.PassedCount + ' ' + `$r.FailedCount)
+foreach (`$t in `$r.Failed) { [Console]::Out.WriteLine('VMF-PROBE-FAIL ' + ((`$t.ErrorRecord | ForEach-Object { `$_.Exception.Message }) -join ' | ')) }
+"@
+        $run = Invoke-VmfBoundedProcess -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile', '-NonInteractive', '-Command', $command) -TimeoutSeconds 300
+        $run.TimedOut | Should -BeFalse -Because $run.Text
+        $run.Text | Should -Match 'VMF-PROBE 0 1' -Because $run.Text
+        $run.Text | Should -Match 'VMF-PROBE-FAIL .*the stand-in Run Command job must start' -Because $run.Text
+        $run.Text | Should -Match 'did not start' -Because 'the failure gives the fault'
+    }
+
+    It 'Complete-RcJob fails, by name, when the job does not end, and keeps the fault' {
+        $entry = [pscustomobject]@{ Job = [VmfRcStuckJob]::new(); Gate = [System.Threading.ManualResetEventSlim]::new($false); Reads = 1; Count = 0; Never = $false }
+        $global:RcPending.Add($entry)
+        $global:RcEndLimitMs = 100
+        { Complete-RcJob $entry } | Should -Throw '*did not end in 0.1 s*'
+        $global:RcHelperFaults.Count | Should -Be 1
+        $global:RcHelperFaults.Clear()
     }
 
     It 'sends the call as a job and renews the lease while the script runs, then gives the answer' {

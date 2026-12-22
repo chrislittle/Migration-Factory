@@ -47,24 +47,12 @@ BeforeAll {
         $global:FrlHandle = [System.IO.FileStream]::new($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]$Share)
         $global:FrlRelease = { if ($global:FrlHandle) { $global:FrlHandle.Dispose(); $global:FrlHandle = $null } }
     }
-    # Hold $Path from another thread for $Milliseconds; returns once it IS held.
-    function Global:FrlHoldThread([string]$Path, [string]$Share, [int]$Milliseconds) {
-        $flag = "$Path.held.$([guid]::NewGuid().ToString('N').Substring(0,6))"
-        $job = Start-ThreadJob -Name 'vmf-frl-hold' -ArgumentList $Path, $Share, $Milliseconds, $flag -ScriptBlock {
-            param($file, $share, $ms, $flag)
-            $fs = [System.IO.FileStream]::new($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]$share)
-            try { [System.IO.File]::WriteAllText($flag, 'held'); [System.Threading.Thread]::Sleep($ms) }
-            finally { $fs.Dispose() }
-        }
-        $deadline = [DateTime]::UtcNow.AddSeconds(20)
-        while (-not [System.IO.File]::Exists($flag) -and [DateTime]::UtcNow -lt $deadline) { [System.Threading.Thread]::Sleep(5) }
-        Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue
-        $job
-    }
+    # Hold a file from another thread until a signal (FILE-HOLD-SIGNAL-1).
+    . (Join-Path $PSScriptRoot '_FileHold.ps1')
     $script:wasWait = InModuleScope VmMigrationFactory { $script:VmfFileWaitMilliseconds }
     $script:wasTries = InModuleScope VmMigrationFactory { $script:VmfFileMinAttempts }
 }
-AfterAll { Remove-Item function:FrlRun, function:FrlHold, function:FrlHoldThread -ErrorAction SilentlyContinue }
+AfterAll { Clear-VmfFileHolds; Remove-Item function:FrlRun, function:FrlHold -ErrorAction SilentlyContinue }
 
 Describe 'FILE-RACE-LOAD-1: the wait for a held file' {
     It 'is 10 seconds and at least 20 tries' {
@@ -280,36 +268,50 @@ Describe 'FILE-LOCK-DENIED-FLAKE-1: a lock file that is delete pending' -Skip:(-
     }
 }
 
+# The store waits for a holder that keeps the file for longer than one second.
+# The holder lets go at the first pause of the store that comes 1500 ms or more
+# after its first pause (FILE-HOLD-SIGNAL-1): so the store has met the held
+# file and kept trying for at least 1.5 s, whatever the speed of the computer.
+# A hold of a fixed 1500 ms started when the holder opened the file, before
+# the store call, and proved nothing on a slow computer. The pauses here are
+# real (25 ms each), and the clock bound of the store is the module's own.
 Describe 'FILE-RACE-LOAD-1: a holder that keeps a lease for longer than one second' {
-    BeforeEach { $script:rp = FrlRun }
-    AfterEach {
-        Get-Job -Name 'vmf-frl-hold' -ErrorAction SilentlyContinue | Wait-Job -Timeout 20 | Remove-Job -Force -ErrorAction SilentlyContinue
+    BeforeEach {
+        $script:rp = FrlRun
+        Mock -ModuleName VmMigrationFactory Wait-VmfFileRetry { Step-VmfFileHold; [System.Threading.Thread]::Sleep(25) }
     }
+    AfterEach { Clear-VmfFileHolds }
 
     It 'a read waits for it and reads the lease' {
         $file = Join-Path $script:rp 'leases' 'g.lease'
         [System.IO.File]::WriteAllText($file, '{"vmId":"g","workerId":"w1"}')
-        $job = FrlHoldThread $file 'None' 1500
+        $hold = Start-VmfFileHold -Path $file -Share 'None' -Access 'Read' -ReleaseAfterTries 1 -ReleaseAfterMilliseconds 1500
         $text = InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } { param($rp) Read-VmfStoreText -RunPath $rp -RelPath 'leases/g.lease' }
-        $job | Wait-Job | Out-Null
+        Stop-VmfFileHold -Hold $hold
         $text | Should -Match '"workerId":"w1"'
+        $hold.ReleasedBy | Should -Be 'store' -Because 'the store kept trying until the holder let go'
+        $hold.ReleasedAfterMilliseconds | Should -BeGreaterOrEqual 1500
     }
 
     It 'a release waits for it and removes the lease' {
         $file = Join-Path $script:rp 'leases' 'h.lease'
         [System.IO.File]::WriteAllText($file, '{}')
-        $job = FrlHoldThread $file 'Read' 1500
+        $hold = Start-VmfFileHold -Path $file -Share 'Read' -Access 'Read' -ReleaseAfterTries 1 -ReleaseAfterMilliseconds 1500
         InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } { param($rp) Remove-VmfStoreItem -RunPath $rp -RelPath 'leases/h.lease' }
-        $job | Wait-Job | Out-Null
+        Stop-VmfFileHold -Hold $hold
         Test-Path -LiteralPath $file | Should -BeFalse
+        $hold.ReleasedBy | Should -Be 'store'
+        $hold.ReleasedAfterMilliseconds | Should -BeGreaterOrEqual 1500
     }
 
     It 'a renewal waits for it and replaces the lease' {
         $file = Join-Path $script:rp 'leases' 'i.lease'
         [System.IO.File]::WriteAllText($file, 'old')
-        $job = FrlHoldThread $file 'Read' 1500
+        $hold = Start-VmfFileHold -Path $file -Share 'Read' -Access 'Read' -ReleaseAfterTries 1 -ReleaseAfterMilliseconds 1500
         InModuleScope VmMigrationFactory -Parameters @{ rp = $script:rp } { param($rp) Write-VmfStoreText -RunPath $rp -RelPath 'leases/i.lease' -Content 'new' }
-        $job | Wait-Job | Out-Null
+        Stop-VmfFileHold -Hold $hold
         [System.IO.File]::ReadAllText($file) | Should -Be 'new'
+        $hold.ReleasedBy | Should -Be 'store'
+        $hold.ReleasedAfterMilliseconds | Should -BeGreaterOrEqual 1500
     }
 }

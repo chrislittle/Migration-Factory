@@ -111,7 +111,7 @@ async function bootLive(page) {
   let failure = null;
   try { await boot(); } catch (e) { failure = e; }
   await new Promise(r => setTimeout(r, 20));
-  return { log, failure };
+  return { log, failure, app: sandbox.msalApp };
 }
 
 test('found the pages that sign in', () => {
@@ -125,6 +125,23 @@ for (const page of PAGES) {
     eq(log.early, [], 'calls made before initialize() had finished');
     ok(log.calls.includes('handleRedirectPromise'), 'the boot went on to take the account a redirect brings back');
     ok(!failure || !/uninitialized/.test(String(failure.message)), `the boot failed: ${failure && failure.message}`);
+  });
+}
+
+/* ---------- DRIFT-MSAL-5-32-0-1: the platform broker stays off ----------
+ *
+ * From v5.32.0 the library's default for system.allowPlatformBroker is true
+ * (false only in the OIDC protocol mode); up to v5.31.2 it was false. With it
+ * on, initialize() looks for a platform broker in the browser, and a sign-in
+ * or a token can come from it. Every sign-in walk of an install was made with
+ * it off, so each page says false, and the library update changes nothing in
+ * how a page signs in. msal-stand-in.test.js holds the library's new default. */
+for (const page of PAGES) {
+  test(`${page}: builds the library object with the platform broker off`, async () => {
+    const { app } = await bootLive(page);
+    ok(app && app.config, 'the boot built the library object');
+    const system = app.config.system || {};
+    eq(system.allowPlatformBroker, false, 'system.allowPlatformBroker');
   });
 }
 

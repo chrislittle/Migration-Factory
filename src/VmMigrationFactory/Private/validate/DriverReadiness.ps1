@@ -138,9 +138,10 @@ function Find-VmfManaTableEntry {
         (KERNEL-MINOR-ROW-1), and SUSE 15 SP8 is not covered by the SP7 row -
         each SUSE service pack has its own row and kernel series, and no
         published source gives the series of SP8 (SLES-SP-ROW-1). An earlier release
-        is not covered: SUSE 15 SP4, Red Hat 8 - except an earlier minor on a
-        distribution where a normal update reaches the row (Red Hat 9.4, Rocky
-        and Alma 9.x: minorReachedByUpdate, AN-MANA-DRIVER-RULE-1), which is
+        is not covered: SUSE 15 SP4, Rocky Linux 8 - except an earlier minor
+        on a distribution where a normal update reaches the row (Red Hat 9.4,
+        Rocky and Alma 9.x: minorReachedByUpdate, AN-MANA-DRIVER-RULE-1; Red
+        Hat 8.0 to 8.9 by the 8.10 row, DRIFT-RHEL810-MANA-1), which is
         judged against the lowest row of its major above it. A release the row
         names with no minor (Debian 12, Oracle Linux 9) covers every minor of it.
 
@@ -466,10 +467,13 @@ function Get-VmfManaDriverPresence {
     if ([string]$check.status -eq 'WARN') { return 'absent' }
     if ([string]$check.status -ne 'PASS') { return 'unknown' }
 
-    # RHEL8-MANA-1: a module is not support. Red Hat 8.10's kernel carries
-    # mana.ko, it loaded on D2ds_v6, and nothing bound - and Microsoft's table
-    # does not list Red Hat 8. So the table decides: 'unlisted' is handled
-    # exactly as 'absent' is.
+    # RHEL8-MANA-1: a module is not support. Red Hat 8.10's kernel
+    # 4.18.0-553.134.1 carries mana.ko, it loaded on D2ds_v6, and nothing
+    # bound - and Microsoft's table did not list Red Hat 8 then. It lists Red
+    # Hat 8.10 from kernel 4.18.0-553.200.1 since 2026-12-21
+    # (DRIFT-RHEL810-MANA-1), so that kernel is below the floor, which the
+    # floor check judges. The table decides: 'unlisted' is handled exactly as
+    # 'absent' is.
     if (-not $Facts -or -not [string]$Facts.distroId) { return 'present' }
     $f = if ($Floors) { $Floors } else { Get-VmfDriverFloors }
     $kernel = [string]$Facts.kernelVersion

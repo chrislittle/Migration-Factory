@@ -11,6 +11,7 @@
 # test exercises the changed logic instead of quietly passing on a stale string.
 BeforeAll {
     . (Join-Path $PSScriptRoot '_PageSource.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedNode.ps1')
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..'))
     $script:page = (Get-VmfPageSource -Path (Join-Path $script:repoRoot 'src' 'dashboard' 'migrations.html'))
     $script:node = (Get-Command node -ErrorAction SilentlyContinue)?.Source
@@ -21,7 +22,7 @@ BeforeAll {
         '(?ms)^  const recovered = new Set\(\);\r?\n  \{.*?^  \}\r?$').Value
 
     function Global:WhichRecovered {
-        param([Parameter(Mandatory)][string]$EventsJson)
+        param([Parameter(Mandatory)][string]$EventsJson, [double]$NodeTimeoutSeconds)
         $js = @"
 const events = $EventsJson;
 $script:block
@@ -30,8 +31,11 @@ console.log(JSON.stringify([...recovered].sort((a, b) => a - b)));
         $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "vmf-retry-$([guid]::NewGuid().ToString('N').Substring(0,8)).mjs"
         try {
             Set-Content -LiteralPath $tmp -Value $js -Encoding utf8
-            $out = & $script:node $tmp 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "node failed: $out" }
+            # The limit of Invoke-VmfNode, unless a test gives its own.
+            $limit = @{}; if ($PSBoundParameters.ContainsKey('NodeTimeoutSeconds')) { $limit.TimeoutSeconds = $NodeTimeoutSeconds }
+            $r = Invoke-VmfNode -What 'RETRY-UI-1 recovery block (WhichRecovered)' -Node $script:node -ArgumentList @($tmp) @limit
+            $out = $r.Lines
+            if ($r.ExitCode -ne 0) { throw "node failed: $out" }
             @(($out | Out-String).Trim() | ConvertFrom-Json)
         }
         finally { if (Test-Path $tmp) { Remove-Item $tmp -Force } }
@@ -49,6 +53,15 @@ Describe 'RETRY-UI-1: the feed can tell recovered from failed' {
 
     It 'needs node, and does not skip when it is missing' {
         $script:node | Should -Not -BeNullOrEmpty -Because 'a guard that quietly does not run is worse than no guard'
+    }
+
+    It 'TEST-NODE-CALL-LIMIT-1: a node call that does not end stops at its limit, and names the call' {
+        # The events keep node alive, and end it after 8 s with code 7. With
+        # the limit, the call stops at 2 s; with none, it ends with code 7 and
+        # this fails on the message.
+        $hang = '(setInterval(() => {}, 1000), setTimeout(() => process.exit(7), 8000), [])'
+        { WhichRecovered -EventsJson $hang -NodeTimeoutSeconds 2 } |
+            Should -Throw -ExpectedMessage 'node did not end in 2 s and was stopped: RETRY-UI-1 recovery block (WhichRecovered)*'
     }
 
     It 'marks the drill sequence actually seen as recovered' {

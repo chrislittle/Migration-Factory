@@ -22,6 +22,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     Block-VmfAzureCalls -TestFile $PSCommandPath
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedNode.ps1')
 
     # v1.1.0, src/VmMigrationFactory/Private/state/MachineLease.ps1:77 (Test-VmfPutBackLeaseHolder).
     $script:v110PutBack = { param($WorkerId) [bool]($WorkerId -match '^restore:') }
@@ -51,8 +52,9 @@ Describe 'HOLD-KIND-MIXED-DEPLOY-1: an engine of 1.1.0 reads every new hold as a
     It 'the 1.1.0 reader of the pages takes every new hold as a restore''s (node)' {
         $js = "const re = $($script:v110Js); const hs = $(ConvertTo-Json -Compress @($script:holders)); " +
               "const bad = hs.filter(h => !re.test(h)); if (bad.length) { console.log('NOT A RESTORE: ' + bad.join(',')); process.exit(1); } console.log('ok');"
-        $out = node -e $js 2>&1
-        $LASTEXITCODE | Should -Be 0 -Because ([string]$out)
+        $r = Invoke-VmfNode -What 'HOLD-KIND-MIXED-DEPLOY-1 page reader of 1.1.0' -ArgumentList @('-e', $js)
+        $out = $r.Lines
+        $r.ExitCode | Should -Be 0 -Because ([string]$out)
     }
 
     It 'the pages read a put-back hold with the same pattern as 1.1.0, so the two versions agree' {

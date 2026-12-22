@@ -196,3 +196,119 @@ Describe 'TEST-BASH-WSL-1: a script run through the helper' -Skip:(-not $script:
         [System.IO.File]::ReadAllText($outFile) | Should -BeExactly "line`n"
     }
 }
+
+# SHELL-STANDIN-LIMIT-1: every call of the test bash has a time limit. Before,
+# Invoke-VmfTestBash started bash with `& $Bash.Exe` and waited for ever: a
+# bash that hung held the test file, its CI share and every builder waiting
+# for a suite slot, and no line named bash. The call now goes through
+# Invoke-VmfBoundedProcess (tests/unit/_BoundedProcess.ps1), and gives back
+# what the native call gave: stdout lines, stderr on the error stream, and
+# $LASTEXITCODE.
+Describe 'SHELL-STANDIN-LIMIT-1: a call of the test bash has a fixed time limit' -Skip:(-not $script:testBash) {
+
+    # 60 seconds of sleep against a limit of 2: with no limit the call ends
+    # after 60 seconds with no error, and fails both assertions.
+    It 'a bash that does not end in its limit is stopped, and the call says the limit' -Tag 'TimeBound' {
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $err = $null
+        try { $null = Invoke-VmfTestBash -ArgumentList @('-c', 'sleep 60') -TimeoutSeconds 2 } catch { $err = $_.Exception.Message }
+        $clock.Stop()
+        $err | Should -BeLike 'SHELL-STANDIN-LIMIT-1: the test bash did not end in 2 seconds, and it was stopped.*'
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 40 -Because 'the call ends at its limit, not when the sleep of 60 seconds ends'
+    }
+    # bash ends at once, but leaves a sleep of 40 seconds in the background.
+    # Under Git's bash (measured) and, not measured, a Linux bash the sleep holds the output pipe open: the
+    # native call waited for it, and this call reads for 10 seconds, then
+    # says so. Under WSL, wsl.exe ends with bash and the pipe closes
+    # (measured), so the call gives the output at once.
+    It 'a bash that leaves a process holding its output open: the call says so after 10 seconds, not 40' -Tag 'TimeBound' {
+        # The sleep writes its process id, in the process table of this bash,
+        # and the finally stops it there, also when an assertion fails: under
+        # Git's bash it outlives bash and the kill of its tree
+        # (TEST-BASH-KILL-ORPHAN-1).
+        $pidFile = Join-Path $TestDrive ('held-{0}.pid' -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $pidUnix = ConvertTo-VmfTestBashPath -Path $pidFile -Kind $script:testBash.Kind -MountRoot $script:testBash.MountRoot
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $err = $null
+        $out = $null
+        try {
+            try { $out = Invoke-VmfTestBash -ArgumentList @('-c', "sleep 40 & echo `$! > '$pidUnix'; echo started") } catch { $err = $_.Exception.Message }
+            $clock.Stop()
+            if ($script:testBash.Kind -ne 'wsl') {
+                $err | Should -BeLike 'SHELL-STANDIN-LIMIT-1: the test bash ended, but a process it started kept its output open.*'
+            }
+            else {
+                $err | Should -BeNullOrEmpty
+                @($out) | Should -Be @('started')
+            }
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 32 -Because 'the read of the output has a limit of 10 seconds'
+        }
+        finally {
+            if (Test-Path -LiteralPath $pidFile) {
+                $held = ([System.IO.File]::ReadAllText($pidFile)).Trim()
+                if ($held -match '^[0-9]+$') { $null = Invoke-VmfTestBash -ArgumentList @('-c', "kill -KILL $held 2>/dev/null; true") -TimeoutSeconds 30 }
+            }
+        }
+    }
+
+
+    It 'a call that gives no limit has one of 300 seconds' {
+        $param = @((Get-Command Invoke-VmfTestBash).ScriptBlock.Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.ParameterAst] -and $a.Name.VariablePath.UserPath -eq 'TimeoutSeconds' }, $true))
+        $param.Count | Should -Be 1
+        $param[0].DefaultValue.Extent.Text | Should -Be '300'
+    }
+
+    It 'stderr is on the error stream as before: 2>&1 keeps it, and ErrorActionPreference Stop does not stop on it' {
+        $ErrorActionPreference = 'Stop'
+        $all = @(Invoke-VmfTestBash -ArgumentList @('-c', 'echo out; echo err >&2; exit 3') 2>&1)
+        $LASTEXITCODE | Should -Be 3
+        @($all | Where-Object { $_ -is [string] }) | Should -Be @('out')
+        @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) | Should -Be @('err')
+    }
+
+    It 'stdout comes back line by line, as the native call gave it: a blank line kept, no line for the last line break' {
+        $out = @(Invoke-VmfTestBash -ArgumentList @('-c', 'printf "a\n\nb\n"'))
+        $out | Should -Be @('a', '', 'b')
+        $out = @(Invoke-VmfTestBash -ArgumentList @('-c', 'printf "a\r\nb"'))
+        $out | Should -Be @('a', 'b')
+        $out = Invoke-VmfTestBash -ArgumentList @('-c', 'true')
+        $out | Should -BeNullOrEmpty
+    }
+
+    It 'a variable given an empty value is not set in bash, as before' {
+        $env:VMF_TBW_EMPTY = 'outside'
+        try {
+            $out = Invoke-VmfTestBash -ArgumentList @('-c', 'printf "[%s]" "${VMF_TBW_EMPTY-unset}"') -Environment @{ VMF_TBW_EMPTY = '' }
+            ($out -join '') | Should -BeExactly '[unset]'
+            $env:VMF_TBW_EMPTY | Should -Be 'outside'
+        }
+        finally { Remove-Item env:VMF_TBW_EMPTY -ErrorAction SilentlyContinue }
+    }
+}
+
+# TEST-BASH-KILL-ORPHAN-1: the caller path. Invoke-VmfTestBash with Git's bash
+# at its limit: before, the sleep that bash had started stayed after the kill.
+Describe 'TEST-BASH-KILL-ORPHAN-1: Invoke-VmfTestBash at its limit leaves no process of Git''s bash' -Skip:(-not ($IsWindows -and (Get-VmfGitBashPath))) {
+    It 'the call says the limit, and the sleep that bash started is gone' {
+        $git = Select-VmfTestBash -OnWindows $true -Want 'git' -GitBash (Get-VmfGitBashPath)
+        $token = [string](Get-Random -Minimum 1000000 -Maximum 9999999)
+        $mark = Join-Path $TestDrive "started-$token"
+        $markBash = ConvertTo-VmfTestBashPath -Path $mark -Kind $git.Kind -MountRoot $git.MountRoot
+        try {
+            $err = $null
+            try { $null = Invoke-VmfTestBash -Bash $git -ArgumentList @('-c', "sleep $token & echo `$! > '$markBash'; wait") -TimeoutSeconds 8 } catch { $err = $_.Exception.Message }
+            $err | Should -BeLike 'SHELL-STANDIN-LIMIT-1: the test bash did not end in 8 seconds, and it was stopped.*'
+            Test-Path -LiteralPath $mark | Should -BeTrue -Because 'bash started the sleep before the limit, or this measured nothing'
+            $left = @()
+            for ($i = 0; $i -lt 50; $i++) {
+                $left = @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%$token%'" | Where-Object { $_.CommandLine -notmatch 'Win32_Process' })
+                if ($left.Count -eq 0) { break }
+                [System.Threading.Thread]::Sleep(200)
+            }
+            ($left | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join '; ' | Should -BeNullOrEmpty -Because 'the kill at the limit ends every process that bash started'
+        }
+        finally {
+            Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%$token%'" | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}

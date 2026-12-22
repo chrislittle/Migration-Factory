@@ -358,6 +358,9 @@ Describe 'MELLANOX-DRIVER-READ-1: mana-check.sh, run here with stand-ins' {
         $script:mdBash = @(@(Get-Command bash -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source) +
             @(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Git' 'bin' 'bash.exe' }) |
             Where-Object { $_ -and (Test-Path $_) -and $_ -notmatch 'WindowsApps|System32' }) | Select-Object -First 1
+        # SHELL-STANDIN-LIMIT-1: this bash runs through Invoke-VmfTestBash,
+        # with its time limit; the same bash and the same path form as before.
+        $script:mdBashChoice = if ($script:mdBash) { Select-VmfTestBash -OnWindows ([bool]$IsWindows) -Want 'git' -GitBash $script:mdBash -NativeBash $script:mdBash }
         # Runs the script with a fake root. -Modinfo names the modules the
         # modinfo stand-in finds; -ModinfoExit is its exit code for any other
         # (127 is the shell's code for a command that is not there).
@@ -386,7 +389,7 @@ Describe 'MELLANOX-DRIVER-READ-1: mana-check.sh, run here with stand-ins' {
                 $unixBin = & $u (Join-Path $work 'bin')
                 $unixRoot = & $u (Join-Path $work 'root')
                 $unixScript = & $u (Join-Path $script:repoRoot 'src' 'guest' 'linux' 'mana-check.sh')
-                $out = & $script:mdBash -c "chmod +x '$unixBin'/*; PATH='$($unixBin):/usr/bin:/bin' VMF_TEST_ROOT='$unixRoot' bash '$unixScript'"
+                $out = Invoke-VmfTestBash -Bash $script:mdBashChoice -ArgumentList @('-c', "chmod +x '$unixBin'/*; PATH='$($unixBin):/usr/bin:/bin' VMF_TEST_ROOT='$unixRoot' bash '$unixScript'")
                 ($out | Out-String).Trim()
             }
             finally { [System.IO.Directory]::Delete($work, $true) }

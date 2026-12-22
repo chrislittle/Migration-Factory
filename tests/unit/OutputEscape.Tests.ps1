@@ -26,6 +26,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '_CodeOnly.ps1')
     . (Join-Path $PSScriptRoot '_AzureGuard.ps1')
     . (Join-Path $PSScriptRoot '_RecordVersion.ps1')
+    . (Join-Path $PSScriptRoot '_BoundedNode.ps1')
     Block-VmfAzureCalls -TestFile $PSCommandPath
 
     $script:repo = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
@@ -44,8 +45,9 @@ Describe 'the reader of the dashboard reads code the way every other test does' 
     }
 
     It 'keeps exactly the code Get-VmfCodeOnly keeps, in every script of every page' {
-        $json = & $script:node (Join-Path $script:repo 'tests' 'js' '_html-sinks.js') --code-only
-        $LASTEXITCODE | Should -Be 0
+        $r = Invoke-VmfNode -What 'OUTPUT-ESCAPE-1 reader of the dashboard (--code-only)' -Node $script:node -ArgumentList @((Join-Path $script:repo 'tests' 'js' '_html-sinks.js'), '--code-only')
+        $json = $r.OutputLines
+        $r.ExitCode | Should -Be 0 -Because $r.Error
         $scripts = @($json | ConvertFrom-Json -Depth 4)
         $scripts.Count | Should -BeGreaterOrEqual 10 -Because 'eight pages and the two shared scripts'
         foreach ($s in $scripts) {

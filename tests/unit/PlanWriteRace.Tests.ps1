@@ -81,16 +81,20 @@ Describe 'PLAN-WRITE-RACE-1: the write checks the version in the same step' {
         # 50 ms, about 1 s), so a wait with no limit ends before it.
         $lock = New-Item -ItemType File -Path "$script:file.lock"
         $lock.LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-5)
+        # LIMIT-WATCH-START-1: the control starts inside InModuleScope, as the
+        # write starts, and the end is read as the write throws, not after
+        # InModuleScope and Should.
         $held = [System.IO.File]::Open("$script:file.lock", [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
-        $watch = [VmfLimitWatch]::new(2000)
+        $r = $null
         try {
-            { InModuleScope VmMigrationFactory -Parameters @{ f = $script:file; v = $script:v1 } {
-                    Write-VmfTextDocumentIfVersion -Path $f -Content '{"a":2}' -ExpectedVersion $v -WaitMilliseconds 2000 } } |
-                Should -Throw '409: The product is saving another change to the plan*'
-            $ended = $watch.Now
-            Assert-VmfEndedAtLimit -Watch $watch -Ended $ended
+            $r = InModuleScope VmMigrationFactory -Parameters @{ f = $script:file; v = $script:v1 } {
+                Measure-VmfBoundedCall -LimitMs 2000 -Bounded { Write-VmfTextDocumentIfVersion -Path $f -Content '{"a":2}' -ExpectedVersion $v -WaitMilliseconds 2000 }
+            }
+            $r.Error | Should -Not -BeNullOrEmpty -Because 'the write that cannot take the lock is refused'
+            $r.Error.Exception.Message | Should -BeLike '409: The product is saving another change to the plan*'
+            Assert-VmfEndedAtLimit -Watch $r.Watch -Ended $r.Ended
         }
-        finally { $held.Dispose(); $watch.Dispose() }
+        finally { $held.Dispose(); if ($r) { $r.Watch.Dispose() } }
     }
 
     It 'a lock that is not ours is never removed by our write' {

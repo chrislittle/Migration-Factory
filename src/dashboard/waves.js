@@ -3084,6 +3084,9 @@ async function boot() {
     auth: { clientId: cfg.clientId, authority: `https://login.microsoftonline.com/${cfg.tenantId}`,
             redirectUri: location.origin + location.pathname },
     cache: { cacheLocation: 'sessionStorage' },
+    /* DRIFT-MSAL-5-32-0-1: from v5.32.0 the library turns the platform broker on
+       by default. Off keeps the sign-in that each install walk proved. */
+    system: { allowPlatformBroker: false },
   });
   await msalApp.initialize();
   /* POPUP-3: takes the account a sign-in redirect brought back, when this load
